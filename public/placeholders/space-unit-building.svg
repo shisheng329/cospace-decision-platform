@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="180" viewBox="0 0 240 180" role="img" aria-label="Building space unit placeholder">
+  <rect width="240" height="180" fill="#eff6ff"/>
+  <rect x="55" y="60" width="55" height="80" rx="6" fill="#2563eb"/>
+  <rect x="125" y="35" width="60" height="105" rx="6" fill="#3b82f6"/>
+</svg>

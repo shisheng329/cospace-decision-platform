@@ -1,0 +1,16 @@
+{
+  "id": "dtwin-site-wut-student-community",
+  "mock": true,
+  "name": {
+    "zh": "DTwin 学生社区示范场地",
+    "en": "DTwin Student Community Demonstration Site"
+  },
+  "description": {
+    "zh": "Prototype 0.1 mock 场地数据，仅用于演示平台流程。",
+    "en": "Prototype 0.1 mock site data for demonstrating the platform flow."
+  },
+  "widthM": 216,
+  "heightM": 156,
+  "northAngleDeg": 0,
+  "basemapAssetId": "dtwin-basemap-placeholder"
+}

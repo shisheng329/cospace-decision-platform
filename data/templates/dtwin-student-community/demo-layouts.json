@@ -1,0 +1,20 @@
+[
+  {
+    "designId": "demo-layout-dtwin-001",
+    "projectId": "dtwin-student-community",
+    "title": "Mock baseline layout",
+    "nickname": "Prototype",
+    "role": "designer",
+    "placedUnits": [
+      { "id": "placed-learning-1", "spaceUnitId": "space-learning-hub", "row": 2, "col": 3, "rotationDeg": 0 },
+      { "id": "placed-green-1", "spaceUnitId": "space-green-yard", "row": 5, "col": 7, "rotationDeg": 0 },
+      { "id": "placed-plaza-1", "spaceUnitId": "space-campus-plaza", "row": 7, "col": 10, "rotationDeg": 0 }
+    ],
+    "createdAt": "2026-05-29T00:00:00.000Z",
+    "updatedAt": "2026-05-29T00:00:00.000Z",
+    "schemaVersion": "0.1.0",
+    "projectVersion": "0.1.0-mock",
+    "ruleSetVersion": "0.1.0-mock",
+    "simulationVersion": "0.1.0-mock"
+  }
+]

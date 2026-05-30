@@ -1,0 +1,47 @@
+{
+  "id": "dtwin-student-community",
+  "mock": true,
+  "name": {
+    "zh": "DTwin 学生社区协同决策项目",
+    "en": "DTwin Student Community Collaborative Decision Project"
+  },
+  "description": {
+    "zh": "Prototype 0.1 内置 mock 模板项目，用于演示 CoSpace 的项目、网格、空间单元、评分、模拟和方案保存流程。",
+    "en": "Prototype 0.1 built-in mock template project for demonstrating CoSpace project, grid, unit, scoring, simulation, and design saving flows."
+  },
+  "status": "active",
+  "visibility": "public",
+  "type": "student-community",
+  "templateId": "template-dtwin-student-community",
+  "coverImage": "/placeholders/dtwin-cover.svg",
+  "participationConfig": {
+    "id": "dtwin-participation",
+    "mock": true,
+    "allowGuestSubmission": true,
+    "nicknameRequired": true,
+    "roleRecommended": true,
+    "enabledRoles": ["student", "designer", "manager", "public", "other"]
+  },
+  "assets": [
+    {
+      "id": "dtwin-basemap-placeholder",
+      "mock": true,
+      "type": "basemap",
+      "name": { "zh": "场地底图占位", "en": "Basemap Placeholder" },
+      "description": { "zh": "第一版不接真实上传。", "en": "Real upload is not connected in v0.1." },
+      "url": "/placeholders/basemap.svg"
+    }
+  ],
+  "projectLimits": {
+    "maxPlacedUnits": 80,
+    "enableUnitBuilder": true,
+    "unitBuilderAllowedRoles": ["owner", "admin", "designer"],
+    "unitBuilderRules": {
+      "zh": "Prototype 0.1 默认允许 owner/admin/designer 使用 Unit Builder。",
+      "en": "Prototype 0.1 allows owner/admin/designer to use Unit Builder by default."
+    }
+  },
+  "projectVersion": "0.1.0-mock",
+  "createdAt": "2026-05-29T00:00:00.000Z",
+  "updatedAt": "2026-05-29T00:00:00.000Z"
+}

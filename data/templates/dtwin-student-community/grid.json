@@ -1,0 +1,16 @@
+{
+  "id": "dtwin-grid-18x13",
+  "mock": true,
+  "rows": 13,
+  "cols": 18,
+  "cellSizeM": 12,
+  "showCellLabels": true,
+  "allowOutOfBoundaryPlacement": false,
+  "allowedCells": [],
+  "blockedCells": [
+    { "row": 0, "col": 0 },
+    { "row": 0, "col": 17 },
+    { "row": 12, "col": 0 },
+    { "row": 12, "col": 17 }
+  ]
+}

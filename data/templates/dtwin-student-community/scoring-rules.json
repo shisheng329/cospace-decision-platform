@@ -1,0 +1,82 @@
+{
+  "id": "dtwin-scoring-v0-1",
+  "mock": true,
+  "name": { "zh": "DTwin 五维十二指标评分体系", "en": "DTwin Five-Dimension Twelve-Indicator Scoring System" },
+  "description": { "zh": "Prototype 0.1 mock 评分规则；真实公式待后续提供。", "en": "Prototype 0.1 mock scoring rules; real formulas are TODO." },
+  "version": "0.1.0-mock",
+  "formulaTemplates": [
+    {
+      "id": "formula-todo-normalized",
+      "mock": true,
+      "name": { "zh": "归一化占位公式", "en": "Normalized Placeholder Formula" },
+      "description": { "zh": "TODO：替换为项目创建者配置的真实公式。", "en": "TODO: replace with real formula configured by the project owner." },
+      "expression": "TODO_REAL_FORMULA",
+      "todo": "Do not use this mock expression as a real evaluation formula."
+    }
+  ],
+  "dimensions": [
+    {
+      "id": "spatial-efficiency",
+      "mock": true,
+      "name": { "zh": "空间效率", "en": "Spatial Efficiency" },
+      "description": { "zh": "关注布局紧凑度、面积利用和功能复合。", "en": "Evaluates compactness, area use, and functional mix." },
+      "helpText": { "zh": "真实权重和公式待配置。", "en": "Real weights and formulas are pending." },
+      "weight": 0.2,
+      "indicators": [
+        { "id": "floor-area-efficiency", "mock": true, "name": { "zh": "面积效率", "en": "Floor Area Efficiency" }, "description": { "zh": "面积利用占位指标。", "en": "Placeholder for floor area use." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.34, "formulaTemplateId": "formula-todo-normalized" },
+        { "id": "functional-mix", "mock": true, "name": { "zh": "功能复合度", "en": "Functional Mix" }, "description": { "zh": "功能多样性占位指标。", "en": "Placeholder for functional diversity." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.33, "formulaTemplateId": "formula-todo-normalized" },
+        { "id": "grid-compactness", "mock": true, "name": { "zh": "布局紧凑度", "en": "Layout Compactness" }, "description": { "zh": "布局连续性占位指标。", "en": "Placeholder for layout continuity." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.33, "formulaTemplateId": "formula-todo-normalized" }
+      ]
+    },
+    {
+      "id": "public-life",
+      "mock": true,
+      "name": { "zh": "公共生活", "en": "Public Life" },
+      "description": { "zh": "关注公共空间、活动和可达性。", "en": "Evaluates public space, activity, and accessibility." },
+      "helpText": { "zh": "真实权重和公式待配置。", "en": "Real weights and formulas are pending." },
+      "weight": 0.2,
+      "indicators": [
+        { "id": "public-space-ratio", "mock": true, "name": { "zh": "公共空间占比", "en": "Public Space Ratio" }, "description": { "zh": "公共空间占比占位指标。", "en": "Placeholder for public space ratio." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.34, "formulaTemplateId": "formula-todo-normalized" },
+        { "id": "activity-support", "mock": true, "name": { "zh": "活动支持度", "en": "Activity Support" }, "description": { "zh": "活动功能支持占位指标。", "en": "Placeholder for activity support." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.33, "formulaTemplateId": "formula-todo-normalized" },
+        { "id": "circulation-access", "mock": true, "name": { "zh": "动线可达性", "en": "Circulation Access" }, "description": { "zh": "路径连接占位指标。", "en": "Placeholder for circulation access." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.33, "formulaTemplateId": "formula-todo-normalized" }
+      ]
+    },
+    {
+      "id": "ecological-comfort",
+      "mock": true,
+      "name": { "zh": "生态舒适", "en": "Ecological Comfort" },
+      "description": { "zh": "关注绿化、日照和通风。", "en": "Evaluates greenery, sunlight, and wind comfort." },
+      "helpText": { "zh": "真实权重和公式待配置。", "en": "Real weights and formulas are pending." },
+      "weight": 0.2,
+      "indicators": [
+        { "id": "green-ratio", "mock": true, "name": { "zh": "绿化贡献", "en": "Green Contribution" }, "description": { "zh": "绿化占位指标。", "en": "Placeholder for greenery." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.34, "formulaTemplateId": "formula-todo-normalized" },
+        { "id": "sunlight-potential", "mock": true, "name": { "zh": "日照潜力", "en": "Sunlight Potential" }, "description": { "zh": "日照影响占位指标。", "en": "Placeholder for sunlight effects." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.33, "formulaTemplateId": "formula-todo-normalized" },
+        { "id": "wind-potential", "mock": true, "name": { "zh": "通风潜力", "en": "Wind Potential" }, "description": { "zh": "通风影响占位指标。", "en": "Placeholder for wind effects." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.33, "formulaTemplateId": "formula-todo-normalized" }
+      ]
+    },
+    {
+      "id": "participation-fairness",
+      "mock": true,
+      "name": { "zh": "参与公平", "en": "Participation Fairness" },
+      "description": { "zh": "关注不同使用者对方案的理解和反馈。", "en": "Evaluates how different users can understand and respond to a design." },
+      "helpText": { "zh": "真实权重和公式待配置。", "en": "Real weights and formulas are pending." },
+      "weight": 0.2,
+      "indicators": [
+        { "id": "readability", "mock": true, "name": { "zh": "方案可读性", "en": "Design Readability" }, "description": { "zh": "方案表达占位指标。", "en": "Placeholder for design readability." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.5, "formulaTemplateId": "formula-todo-normalized" },
+        { "id": "choice-diversity", "mock": true, "name": { "zh": "选择多样性", "en": "Choice Diversity" }, "description": { "zh": "空间选择占位指标。", "en": "Placeholder for choice diversity." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.5, "formulaTemplateId": "formula-todo-normalized" }
+      ]
+    },
+    {
+      "id": "implementation-feasibility",
+      "mock": true,
+      "name": { "zh": "实施可行", "en": "Implementation Feasibility" },
+      "description": { "zh": "关注复杂度和规则约束。", "en": "Evaluates complexity and rule constraints." },
+      "helpText": { "zh": "真实权重和公式待配置。", "en": "Real weights and formulas are pending." },
+      "weight": 0.2,
+      "indicators": [
+        { "id": "construction-complexity", "mock": true, "name": { "zh": "建造复杂度", "en": "Construction Complexity" }, "description": { "zh": "建造难度占位指标。", "en": "Placeholder for construction complexity." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.5, "formulaTemplateId": "formula-todo-normalized" },
+        { "id": "limit-compliance", "mock": true, "name": { "zh": "限制符合度", "en": "Limit Compliance" }, "description": { "zh": "项目限制占位指标。", "en": "Placeholder for project limit compliance." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.5, "formulaTemplateId": "formula-todo-normalized" }
+      ]
+    }
+  ]
+}

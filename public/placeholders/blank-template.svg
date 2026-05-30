@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675" role="img" aria-label="Blank template placeholder">
+  <rect width="1200" height="675" fill="#f8fafc"/>
+  <g stroke="#cbd5e1">
+    <rect x="220" y="130" width="760" height="416" fill="#fff"/>
+    <path d="M220 182h760M220 234h760M220 286h760M220 338h760M220 390h760M220 442h760M220 494h760"/>
+    <path d="M272 130v416M324 130v416M376 130v416M428 130v416M480 130v416M532 130v416M584 130v416M636 130v416M688 130v416M740 130v416M792 130v416M844 130v416M896 130v416M948 130v416"/>
+  </g>
+  <text x="440" y="600" font-family="Arial" font-size="36" font-weight="700" fill="#475569">Blank Grid Template</text>
+</svg>

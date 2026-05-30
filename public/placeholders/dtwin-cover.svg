@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675" role="img" aria-label="DTwin placeholder cover">
+  <rect width="1200" height="675" fill="#f8fafc"/>
+  <rect x="110" y="90" width="980" height="495" rx="24" fill="#ffffff" stroke="#cbd5e1"/>
+  <g fill="#2563eb" opacity="0.9">
+    <rect x="250" y="260" width="110" height="150" rx="8"/>
+    <rect x="390" y="220" width="110" height="190" rx="8"/>
+    <rect x="530" y="300" width="110" height="110" rx="8"/>
+  </g>
+  <g fill="#22c55e">
+    <rect x="690" y="285" width="90" height="90" rx="18"/>
+    <rect x="805" y="245" width="120" height="130" rx="18"/>
+  </g>
+  <text x="250" y="475" font-family="Arial" font-size="42" font-weight="700" fill="#0f172a">CoSpace DTwin</text>
+</svg>

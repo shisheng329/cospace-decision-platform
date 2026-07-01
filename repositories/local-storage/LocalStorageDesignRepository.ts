@@ -2,14 +2,32 @@ import type { DesignLayout } from "@/domain/types";
 
 const STORAGE_KEY = "cospace.design-layouts.v0";
 
-export class LocalStorageDesignRepository {
-  listDesigns(projectId?: string): DesignLayout[] {
-    if (typeof window === "undefined") {
+function readStoredDesigns(): DesignLayout[] {
+  if (typeof window === "undefined") {
+    return [];
+  }
+
+  const raw = window.localStorage.getItem(STORAGE_KEY);
+  if (!raw) {
+    return [];
+  }
+
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      window.localStorage.removeItem(STORAGE_KEY);
       return [];
     }
+    return parsed as DesignLayout[];
+  } catch {
+    window.localStorage.removeItem(STORAGE_KEY);
+    return [];
+  }
+}
 
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    const designs = raw ? (JSON.parse(raw) as DesignLayout[]) : [];
+export class LocalStorageDesignRepository {
+  listDesigns(projectId?: string): DesignLayout[] {
+    const designs = readStoredDesigns();
     return projectId ? designs.filter((design) => design.projectId === projectId) : designs;
   }
 

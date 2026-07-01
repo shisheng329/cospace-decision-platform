@@ -1,6 +1,9 @@
 {
   "id": "dtwin-student-community",
   "mock": true,
+  "dataStatus": "mock",
+  "source": "demo",
+  "simulationStatus": "mock",
   "name": {
     "zh": "DTwin 学生社区协同决策项目",
     "en": "DTwin Student Community Collaborative Decision Project"

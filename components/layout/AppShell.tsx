@@ -3,10 +3,10 @@ import { FolderOpen, HelpCircle, Home, LayoutTemplate, UserRound } from "lucide-
 import type { ReactNode } from "react";
 
 const navItems = [
-  { href: "/", label: "Home", icon: Home },
-  { href: "/templates", label: "Templates", icon: LayoutTemplate },
-  { href: "/projects", label: "Projects", icon: FolderOpen },
-  { href: "/docs", label: "Help", icon: HelpCircle }
+  { href: "/", label: "首页", icon: Home },
+  { href: "/templates", label: "模板库", icon: LayoutTemplate },
+  { href: "/projects", label: "项目", icon: FolderOpen },
+  { href: "/docs", label: "帮助", icon: HelpCircle }
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -29,7 +29,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="flex items-center gap-2 text-xs text-slate-500">
             <span className="rounded-full border border-slate-200 px-2.5 py-1">中文 / English</span>
             <span className="hidden items-center gap-1 rounded-full border border-slate-200 px-2.5 py-1 md:flex">
-              <UserRound size={14} /> Guest Mode
+              <UserRound size={14} /> 访客模式
             </span>
           </div>
         </div>
@@ -38,3 +38,4 @@ export function AppShell({ children }: { children: ReactNode }) {
     </div>
   );
 }
+

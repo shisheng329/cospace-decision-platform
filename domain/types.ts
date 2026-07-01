@@ -10,6 +10,9 @@ export type ProjectVisibility = "private" | "public" | "unlisted";
 export type UnitCategory = "building" | "landscape" | "custom";
 export type ViewMode = "2d" | "3d" | "axonometric" | "split";
 export type PlacementStatus = "valid" | "out_of_boundary" | "blocked" | "collision" | "invalid_by_rule";
+export type DataStatus = "mock" | "real" | "mixed";
+export type ProjectDataSource = "demo" | "user-upload" | "research-data";
+export type SimulationStatus = "mock" | "rule-based" | "external-simulation";
 
 export type ProjectAsset = {
   id: string;
@@ -246,6 +249,9 @@ export type PlatformLimits = {
 export type Project = {
   id: string;
   mock?: boolean;
+  dataStatus?: DataStatus;
+  source?: ProjectDataSource;
+  simulationStatus?: SimulationStatus;
   name: LocalizedText;
   description: LocalizedText;
   status: ProjectStatus;
@@ -282,3 +288,5 @@ export type ProjectTemplate = {
   containsSimulationRuleSet: boolean;
   projectId: string;
 };
+
+

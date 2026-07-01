@@ -39,7 +39,7 @@ export function StudioLayout({ project, onSave }: { project: Project; onSave: ()
   return (
     <>
       <ProjectNav projectId={project.id} />
-      <div className="flex h-[calc(100vh-119px)] flex-col overflow-hidden bg-slate-50">
+      <div className="flex h-[calc(100vh-104px)] flex-col overflow-hidden bg-slate-50">
         <StudioToolbar project={project} onSave={onSave} />
         <div className="grid min-h-0 flex-1 grid-cols-[300px_1fr_340px] overflow-hidden">
           <aside className="min-h-0 border-r border-slate-200 bg-white">
@@ -58,3 +58,4 @@ export function StudioLayout({ project, onSave }: { project: Project; onSave: ()
     </>
   );
 }
+

@@ -35,9 +35,10 @@ export function StudioToolbar({ project, onSave }: { project: Project; onSave: (
           <RotateCw size={14} /> 旋转视图
         </button>
         <button onClick={onSave} className="flex items-center gap-1 rounded-lg bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700">
-          <CheckCircle2 size={14} /> Save & Submit
+          <CheckCircle2 size={14} /> 保存方案
         </button>
       </div>
     </div>
   );
 }
+

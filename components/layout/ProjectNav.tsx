@@ -16,11 +16,11 @@ const items = [
 export function ProjectNav({ projectId }: { projectId: string }) {
   return (
     <div className="border-b border-slate-200 bg-white">
-      <div className="mx-auto max-w-7xl px-4 py-3">
-        <div className="mb-2 text-xs text-slate-400">CoSpace / Projects / {projectId}</div>
+      <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-2 lg:flex-row lg:items-center lg:justify-between">
+        <div className="shrink-0 text-xs text-slate-400">CoSpace / Projects / {projectId}</div>
         <div className="flex gap-1 overflow-x-auto">
           {items.map((item) => (
-            <Link key={item.suffix} href={`/projects/${projectId}${item.suffix}`} className="flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100">
+            <Link key={item.suffix} href={`/projects/${projectId}${item.suffix}`} className="flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100">
               <item.icon size={14} />
               {item.label}
             </Link>

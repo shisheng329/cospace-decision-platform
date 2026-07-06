@@ -16,6 +16,7 @@ type StudioState = {
   placedUnits: PlacedSpaceUnit[];
   viewMode: ViewMode;
   rotationMode: boolean;
+  viewportScale: number;
   activeLayers: Record<string, boolean>;
   scoreResult?: ScoreResult;
   simulationResult?: SimulationResult;
@@ -29,6 +30,8 @@ type StudioState = {
   duplicateSelectedSpaceUnit: (project: Project) => void;
   setViewMode: (viewMode: ViewMode) => void;
   toggleRotationMode: () => void;
+  setViewportScale: (scale: number) => void;
+  resetViewportScale: () => void;
   toggleLayer: (layerId: SimulationLayerType) => void;
   setContextMenu: (contextMenu: ContextMenuState) => void;
   recompute: (project: Project) => void;
@@ -43,10 +46,15 @@ function compute(project: Project, placedUnits: PlacedSpaceUnit[]) {
   return { simulationResult, scoreResult };
 }
 
+function clampScale(scale: number) {
+  return Math.max(0.6, Math.min(1.8, scale));
+}
+
 export const useStudioStore = create<StudioState>((set, get) => ({
   placedUnits: [],
   viewMode: "2d",
   rotationMode: false,
+  viewportScale: 1,
   activeLayers: {},
   contextMenu: { visible: false },
   setInitialLayout: (project) => {
@@ -74,7 +82,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       return status;
     }
     const placedUnits = [...get().placedUnits, draft];
-    set({ placedUnits, selectedPlacedId: draft.id, selectedSpaceUnitId: undefined, ...compute(project, placedUnits) });
+    set({ placedUnits, selectedPlacedId: draft.id, selectedSpaceUnitId, ...compute(project, placedUnits) });
     return status;
   },
   rotateSelectedSpaceUnit: (project) => {
@@ -107,6 +115,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
   setViewMode: (viewMode) => set({ viewMode, rotationMode: viewMode === "2d" ? false : get().rotationMode }),
   toggleRotationMode: () => set({ rotationMode: get().viewMode === "2d" ? false : !get().rotationMode }),
+  setViewportScale: (scale) => set({ viewportScale: clampScale(scale) }),
+  resetViewportScale: () => set({ viewportScale: 1 }),
   toggleLayer: (layerId) => set({ activeLayers: { ...get().activeLayers, [layerId]: !get().activeLayers[layerId] } }),
   setContextMenu: (contextMenu) => set({ contextMenu }),
   recompute: (project) => set(compute(project, get().placedUnits))

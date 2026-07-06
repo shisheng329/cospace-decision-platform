@@ -9,7 +9,7 @@ export default async function Page({ params }: { params: Promise<{ projectId: st
   if (!project) notFound();
   return (
     <>
-      <ProjectNav projectId={project.id} />
+      <ProjectNav project={project} />
       <div className="mx-auto max-w-7xl px-4 py-8">
         <SectionTitle eyebrow="Settings" title="项目设置" description="项目配置占位，后续可接入真实上传、权限和 Supabase。" />
         <Card className="p-6">

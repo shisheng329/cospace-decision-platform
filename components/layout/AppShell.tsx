@@ -1,35 +1,71 @@
+"use client";
+
 import Link from "next/link";
 import { FolderOpen, HelpCircle, Home, LayoutTemplate, UserRound } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
+import { useEffect, useState } from "react";
+import { LocaleProvider, useLocale } from "./LocaleProvider";
 
 const navItems = [
-  { href: "/", label: "首页", icon: Home },
-  { href: "/templates", label: "模板库", icon: LayoutTemplate },
-  { href: "/projects", label: "项目", icon: FolderOpen },
-  { href: "/docs", label: "帮助", icon: HelpCircle }
+  { href: "/", label: { zh: "首页", en: "Home" }, icon: Home },
+  { href: "/projects", label: { zh: "项目", en: "Projects" }, icon: FolderOpen },
+  { href: "/templates", label: { zh: "模板", en: "Templates" }, icon: LayoutTemplate },
+  { href: "/docs", label: { zh: "帮助", en: "Help" }, icon: HelpCircle }
 ];
 
-export function AppShell({ children }: { children: ReactNode }) {
+function AppShellContent({ children }: { children: ReactNode }) {
+  const { locale, setLocale, t } = useLocale();
+  const pathname = usePathname();
+  const router = useRouter();
+  const [pendingHref, setPendingHref] = useState<string>();
+
+  useEffect(() => {
+    [...navItems.map((item) => item.href), "/projects/dtwin-student-community"].forEach((href) => {
+      router.prefetch(href);
+    });
+  }, [router]);
+
+  useEffect(() => {
+    setPendingHref(undefined);
+  }, [pathname]);
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4">
-          <Link href="/" className="flex items-center gap-3 font-bold">
+          <Link href="/" onClick={() => setPendingHref("/")} className="flex items-center gap-3 font-bold">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-sm text-white">CS</span>
             <span>CoSpace Decision Platform</span>
           </Link>
           <nav className="hidden items-center gap-1 md:flex">
-            {navItems.map((item) => (
-              <Link key={item.href} href={item.href} className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-950">
-                <item.icon size={16} />
-                {item.label}
-              </Link>
-            ))}
+            {navItems.map((item) => {
+              const active = pathname === item.href;
+              const pending = pendingHref === item.href;
+              const Icon = item.icon;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setPendingHref(item.href)}
+                  className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition ${active || pending ? "bg-blue-50 text-blue-700" : "text-slate-600 hover:bg-slate-100 hover:text-slate-950"}`}
+                >
+                  <Icon size={16} />
+                  {t(item.label)}
+                </Link>
+              );
+            })}
           </nav>
           <div className="flex items-center gap-2 text-xs text-slate-500">
-            <span className="rounded-full border border-slate-200 px-2.5 py-1">中文 / English</span>
+            <button
+              type="button"
+              onClick={() => setLocale(locale === "zh" ? "en" : "zh")}
+              className="rounded-full border border-slate-200 px-2.5 py-1 font-semibold hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+            >
+              {locale === "zh" ? "中文 / English" : "English / 中文"}
+            </button>
             <span className="hidden items-center gap-1 rounded-full border border-slate-200 px-2.5 py-1 md:flex">
-              <UserRound size={14} /> 访客模式
+              <UserRound size={14} /> {locale === "zh" ? "访客模式" : "Guest mode"}
             </span>
           </div>
         </div>
@@ -39,3 +75,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   );
 }
 
+export function AppShell({ children }: { children: ReactNode }) {
+  return (
+    <LocaleProvider>
+      <AppShellContent>{children}</AppShellContent>
+    </LocaleProvider>
+  );
+}

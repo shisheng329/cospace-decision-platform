@@ -15,7 +15,7 @@ export function GalleryPage({ project }: { project: Project }) {
 
   return (
     <>
-      <ProjectNav projectId={project.id} />
+      <ProjectNav project={project} />
       <div className="mx-auto max-w-7xl px-4 py-8">
         <SectionTitle eyebrow="Gallery" title="方案库" description="读取 localStorage 中保存的 DesignLayout；mock demo 方案不假装为真实提交。" />
         {designs.length === 0 ? (
@@ -26,7 +26,7 @@ export function GalleryPage({ project }: { project: Project }) {
         ) : (
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {designs.map((design) => (
-              <Card key={design.designId} className="p-4">
+              <Card key={design.designId} className="p-5">
                 <div className="text-xs font-bold text-blue-600">{design.nickname} / {design.role ?? "role not set"}</div>
                 <h2 className="mt-2 text-lg font-bold">{design.title}</h2>
                 <p className="mt-2 text-sm text-slate-500">{design.placedUnits.length} placed units / score {design.scoreResult?.overallScore ?? 0}</p>

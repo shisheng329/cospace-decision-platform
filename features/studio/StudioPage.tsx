@@ -1,19 +1,29 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { Project } from "@/domain/types";
+import type { ParticipantRole, Project } from "@/domain/types";
+import { useLocale } from "@/components/layout/LocaleProvider";
 import { LocalStorageDesignRepository } from "@/repositories";
 import { useStudioStore } from "./studio-store";
 import { StudioLayout } from "./StudioLayout";
 
+const roleOptions: Array<{ value: ParticipantRole; label: { zh: string; en: string } }> = [
+  { value: "student", label: { zh: "学生", en: "Student" } },
+  { value: "designer", label: { zh: "设计师", en: "Designer" } },
+  { value: "manager", label: { zh: "管理者", en: "Manager" } },
+  { value: "public", label: { zh: "公众参与者", en: "Public participant" } },
+  { value: "other", label: { zh: "其他", en: "Other" } }
+];
+
 export function StudioPage({ project }: { project: Project }) {
+  const { locale, t } = useLocale();
   const setInitialLayout = useStudioStore((state) => state.setInitialLayout);
   const placedUnits = useStudioStore((state) => state.placedUnits);
   const scoreResult = useStudioStore((state) => state.scoreResult);
   const simulationResult = useStudioStore((state) => state.simulationResult);
   const [saveOpen, setSaveOpen] = useState(false);
   const [nickname, setNickname] = useState("");
-  const [role, setRole] = useState("");
+  const [role, setRole] = useState<"" | ParticipantRole>("");
   const [title, setTitle] = useState("Untitled CoSpace layout");
   const [saveMessage, setSaveMessage] = useState("");
 
@@ -24,7 +34,7 @@ export function StudioPage({ project }: { project: Project }) {
   function saveDesign() {
     if (!nickname.trim()) {
       setSaveOpen(true);
-      setSaveMessage("保存方案前必须填写昵称。");
+      setSaveMessage(locale === "zh" ? "保存方案前必须填写昵称。" : "Enter a nickname before saving.");
       return;
     }
 
@@ -34,7 +44,7 @@ export function StudioPage({ project }: { project: Project }) {
       projectId: project.id,
       title: title.trim() || "Untitled CoSpace layout",
       nickname: nickname.trim(),
-      role: role ? (role as never) : undefined,
+      role: role || undefined,
       placedUnits,
       scoreResult,
       simulationResult,
@@ -45,7 +55,7 @@ export function StudioPage({ project }: { project: Project }) {
       ruleSetVersion: project.scoringRuleSet.version,
       simulationVersion: project.simulationRuleSet.version
     });
-    setSaveMessage("方案已保存到 localStorage。");
+    setSaveMessage(locale === "zh" ? "方案已保存到 localStorage。" : "Layout saved to localStorage.");
     setSaveOpen(false);
   }
 
@@ -55,14 +65,26 @@ export function StudioPage({ project }: { project: Project }) {
       {saveOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/30 p-4">
           <div className="w-full max-w-md rounded-lg bg-white p-5 shadow-panel">
-            <h2 className="text-lg font-bold">保存方案</h2>
+            <h2 className="text-lg font-bold">{locale === "zh" ? "保存方案" : "Save layout"}</h2>
             {saveMessage ? <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-700">{saveMessage}</p> : null}
-            <label className="mt-4 block text-sm font-semibold">方案标题<input value={title} onChange={(event) => setTitle(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2" /></label>
-            <label className="mt-4 block text-sm font-semibold">昵称（必填）<input value={nickname} onChange={(event) => setNickname(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2" placeholder="请输入昵称" /></label>
-            <label className="mt-4 block text-sm font-semibold">身份（推荐）<select value={role} onChange={(event) => setRole(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2"><option value="">暂不填写</option><option value="student">学生</option><option value="designer">设计师</option><option value="manager">管理者</option><option value="public">公众参与者</option><option value="other">其他</option></select></label>
+            <label className="mt-4 block text-sm font-semibold">
+              {locale === "zh" ? "方案标题" : "Layout title"}
+              <input value={title} onChange={(event) => setTitle(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2" />
+            </label>
+            <label className="mt-4 block text-sm font-semibold">
+              {locale === "zh" ? "昵称（必填）" : "Nickname (required)"}
+              <input value={nickname} onChange={(event) => setNickname(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2" placeholder={locale === "zh" ? "请输入昵称" : "Enter nickname"} />
+            </label>
+            <label className="mt-4 block text-sm font-semibold">
+              {locale === "zh" ? "身份（推荐）" : "Role (recommended)"}
+              <select value={role} onChange={(event) => setRole(event.target.value as "" | ParticipantRole)} className="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2">
+                <option value="">{locale === "zh" ? "暂不填写" : "Skip for now"}</option>
+                {roleOptions.map((option) => <option key={option.value} value={option.value}>{t(option.label)}</option>)}
+              </select>
+            </label>
             <div className="mt-5 flex justify-end gap-2">
-              <button className="rounded-lg px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100" onClick={() => setSaveOpen(false)}>取消</button>
-              <button className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700" onClick={saveDesign}>保存</button>
+              <button className="rounded-lg px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100" onClick={() => setSaveOpen(false)}>{locale === "zh" ? "取消" : "Cancel"}</button>
+              <button className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700" onClick={saveDesign}>{locale === "zh" ? "保存" : "Save"}</button>
             </div>
           </div>
         </div>

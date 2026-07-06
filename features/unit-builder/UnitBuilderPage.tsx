@@ -5,7 +5,7 @@ import type { Project } from "@/domain/types";
 export function UnitBuilderPage({ project }: { project: Project }) {
   return (
     <>
-      <ProjectNav projectId={project.id} />
+      <ProjectNav project={project} />
       <div className="mx-auto max-w-7xl px-4 py-8">
         <SectionTitle eyebrow="Unit Builder" title="空间单元构建器" description={project.projectLimits.unitBuilderRules.zh} />
         <div className="grid gap-4 lg:grid-cols-[260px_1fr_320px]">
@@ -14,8 +14,8 @@ export function UnitBuilderPage({ project }: { project: Project }) {
             <div className="space-y-2">
               {project.baseUnits.filter((unit) => unit.category === "building").map((unit) => (
                 <div key={unit.id} className="rounded-lg border border-slate-200 p-3 text-sm">
-                  <div className="font-semibold">{unit.name.zh}</div>
-                  <div className="text-xs text-slate-500">{unit.footprint.w}x{unit.footprint.h} / {unit.heightM}m</div>
+                  <div className="font-bold">{unit.name.zh}</div>
+                  <div className="text-xs text-slate-500">{unit.footprint.w} x {unit.footprint.h} / {unit.heightM}m</div>
                 </div>
               ))}
             </div>

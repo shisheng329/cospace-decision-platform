@@ -9,7 +9,7 @@ export default async function Page({ params }: { params: Promise<{ projectId: st
   if (!project) notFound();
   return (
     <>
-      <ProjectNav projectId={project.id} />
+      <ProjectNav project={project} />
       <div className="mx-auto max-w-7xl px-4 py-8">
         <SectionTitle eyebrow="Units" title="空间单元管理" description="SpaceUnit 是 Studio 中真实放置的对象；BaseUnit 是可选组合机制。" />
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">

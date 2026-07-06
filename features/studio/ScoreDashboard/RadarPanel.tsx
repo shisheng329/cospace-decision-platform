@@ -2,10 +2,12 @@
 
 import { PolarAngleAxis, PolarGrid, Radar, RadarChart, ResponsiveContainer } from "recharts";
 import type { Project, ScoreResult } from "@/domain/types";
+import { useLocale } from "@/components/layout/LocaleProvider";
 
 export function RadarPanel({ project, scoreResult }: { project: Project; scoreResult?: ScoreResult }) {
+  const { t } = useLocale();
   const data = project.scoringRuleSet.dimensions.map((dimension) => ({
-    dimension: dimension.name.zh,
+    dimension: t(dimension.name),
     score: scoreResult?.dimensions.find((item) => item.dimensionId === dimension.id)?.score ?? 0
   }));
 

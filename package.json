@@ -9,7 +9,12 @@
     "test": "npm run typecheck && npm run test:unit",
     "typecheck": "tsc --noEmit --incremental false",
     "lint": "eslint .",
-    "test:unit": "vitest run"
+    "test:unit": "vitest run",
+    "dev:cospace": "next dev -p 3001",
+    "fallow:audit": "fallow audit --brief --no-cache",
+    "fallow:dead": "fallow dead-code --no-cache",
+    "fallow:health": "fallow health --score --no-cache",
+    "quality": "npm run typecheck && npm run lint && npm run test:unit && npm run fallow:audit"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",
@@ -21,6 +26,8 @@
     "zustand": "^5.0.2"
   },
   "devDependencies": {
+    "@eslint/eslintrc": "^3.3.5",
+    "@eslint/js": "^9.39.4",
     "@types/node": "^22.10.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
@@ -28,6 +35,7 @@
     "autoprefixer": "^10.4.20",
     "eslint": "^9.17.0",
     "eslint-config-next": "^15.1.0",
+    "fallow": "^3.0.0",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.2",

@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
@@ -12,10 +12,17 @@ const cellPx = 34;
 const statusText: Record<PlacementStatus | "idle", { zh: string; en: string }> = {
   idle: { zh: "请选择空间单元或点击已放置单元", en: "Select a SpaceUnit or click a placed unit" },
   valid: { zh: "可放置，点击继续放置", en: "Placeable, click to place" },
-  out_of_boundary: { zh: "超出边界，不能放置", en: "Out of boundary" },
-  blocked: { zh: "阻挡格不可放置", en: "Blocked cell" },
-  collision: { zh: "与已有单元冲突", en: "Collision with an existing unit" },
-  invalid_by_rule: { zh: "不符合项目规则", en: "Invalid by rule" }
+  out_of_boundary: { zh: "超出边界，不能放置", en: "Out of boundary, cannot place" },
+  blocked: { zh: "阻挡格不可放置", en: "Blocked cell, cannot place" },
+  collision: { zh: "存在冲突，不能放置", en: "Conflict, cannot place" },
+  invalid_by_rule: { zh: "不符合项目规则，不能放置", en: "Invalid by rule, cannot place" }
+};
+
+const statusClass = {
+  idle: "bg-slate-100 text-slate-500",
+  placing: "bg-blue-50 text-blue-700",
+  valid: "bg-emerald-50 text-emerald-700",
+  conflict: "bg-rose-50 text-rose-700 ring-1 ring-rose-100"
 };
 
 export function Viewport2D({ project }: { project: Project }) {
@@ -34,7 +41,8 @@ export function Viewport2D({ project }: { project: Project }) {
   const [hoverCell, setHoverCell] = useState<{ row: number; col: number }>();
   const [panning, setPanning] = useState(false);
   const selectedUnit = project.spaceUnits.find((unit) => unit.id === selectedSpaceUnitId);
-  const previewStatus = selectedUnit && hoverCell ? validatePlacement(project, placedUnits, selectedUnit, { id: "__preview", row: hoverCell.row, col: hoverCell.col, rotationDeg: 0 }) : undefined;
+  const previewPlacement = selectedUnit && hoverCell ? { id: "__preview", row: hoverCell.row, col: hoverCell.col, rotationDeg: 0 } : undefined;
+  const previewStatus = selectedUnit && previewPlacement ? validatePlacement(project, placedUnits, selectedUnit, previewPlacement) : undefined;
 
   const occupiedByCell = useMemo(() => {
     const map = new Map<string, string>();
@@ -95,6 +103,8 @@ export function Viewport2D({ project }: { project: Project }) {
         ? `正在放置：${t(selectedUnit.name)}，按 Esc 退出`
         : `Placing: ${t(selectedUnit.name)}, Esc to exit`
     : t(statusText.idle);
+  const statusPillClass = previewStatus === "valid" ? statusClass.valid : previewStatus ? statusClass.conflict : selectedUnit ? statusClass.placing : statusClass.idle;
+  const previewFootprint = selectedUnit ? getRotatedFootprint(selectedUnit, 0) : undefined;
 
   return (
     <div
@@ -117,7 +127,7 @@ export function Viewport2D({ project }: { project: Project }) {
       <div className="mx-auto w-max rounded-lg border border-slate-300 bg-white p-5 shadow-panel" style={{ transform: `scale(${viewportScale})`, transformOrigin: "top center" }}>
         <div className="mb-3 flex items-center justify-between gap-4 text-xs text-slate-500">
           <span>2D Grid / {project.site.widthM}m x {project.site.heightM}m</span>
-          <span className={`rounded-full px-2 py-1 font-bold ${previewStatus === "valid" ? "bg-emerald-50 text-emerald-700" : previewStatus ? "bg-amber-50 text-amber-700" : selectedUnit ? "bg-blue-50 text-blue-700" : "bg-slate-100 text-slate-500"}`}>
+          <span className={`rounded-full px-2 py-1 font-bold ${statusPillClass}`}>
             {statusLabel}
           </span>
         </div>
@@ -176,8 +186,11 @@ export function Viewport2D({ project }: { project: Project }) {
               </button>
             );
           })}
-          {selectedUnit && hoverCell && previewStatus === "valid" ? (
-            <div className="pointer-events-none absolute rounded-md border-2 border-blue-500 bg-blue-500/20" style={{ left: hoverCell.col * cellPx, top: hoverCell.row * cellPx, width: selectedUnit.footprint.w * cellPx, height: selectedUnit.footprint.h * cellPx }} />
+          {selectedUnit && hoverCell && previewFootprint && previewStatus === "valid" ? (
+            <div className="pointer-events-none absolute rounded-md border-2 border-blue-500 bg-blue-500/20" style={{ left: hoverCell.col * cellPx, top: hoverCell.row * cellPx, width: previewFootprint.w * cellPx, height: previewFootprint.h * cellPx }} />
+          ) : null}
+          {selectedUnit && hoverCell && previewFootprint && previewStatus && previewStatus !== "valid" ? (
+            <div className="pointer-events-none absolute rounded-md border-2 border-rose-500 bg-rose-500/25" style={{ left: hoverCell.col * cellPx, top: hoverCell.row * cellPx, width: previewFootprint.w * cellPx, height: previewFootprint.h * cellPx }} />
           ) : null}
         </div>
         <div className="mt-3 text-[11px] text-slate-400">

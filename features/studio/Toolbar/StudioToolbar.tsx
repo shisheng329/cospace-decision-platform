@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import type { LucideIcon } from "lucide-react";
 import { Box, CheckCircle2, Copy, MousePointer2, Move3d, RotateCcw, RotateCw, Share2, Square, SplitSquareHorizontal } from "lucide-react";
@@ -15,11 +15,11 @@ const modes: Array<{ id: ViewMode; label: { zh: string; en: string }; icon: Luci
 ];
 
 function toolButtonClass(active = false) {
-  return `inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-bold transition ${active ? "bg-blue-600 text-white shadow-sm" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 hover:text-slate-950"}`;
+  return `inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-bold transition ${active ? "bg-blue-600 text-white shadow-sm" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 hover:text-slate-950"}`;
 }
 
 export function StudioToolbar({ onSave, onResetLayout }: { onSave: () => void; onResetLayout: () => void }) {
-  const { locale, t } = useLocale();
+  const { locale, t, ui } = useLocale();
   const [shareCopied, setShareCopied] = useState(false);
   const viewMode = useStudioStore((state) => state.viewMode);
   const rotationMode = useStudioStore((state) => state.rotationMode);
@@ -46,38 +46,37 @@ export function StudioToolbar({ onSave, onResetLayout }: { onSave: () => void; o
   }
 
   return (
-    <div className="pointer-events-none absolute inset-x-4 top-3 z-20 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-3">
-      <div className="pointer-events-auto flex min-w-0 flex-wrap items-center gap-1.5 rounded-lg border border-slate-200/80 bg-white/95 p-1 shadow-sm backdrop-blur">
+    <div className="pointer-events-none absolute left-4 right-4 top-3 z-20 flex items-start justify-between gap-3">
+      <div className="pointer-events-auto flex min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto rounded-lg border border-slate-200/80 bg-white/95 p-1 shadow-sm backdrop-blur [scrollbar-width:none]">
         <button type="button" onClick={activateSelectTool} className={toolButtonClass(!selectedSpaceUnitId)} title={locale === "zh" ? "选择工具，退出连续放置" : "Select tool, exit placement"}>
-          <MousePointer2 size={14} /> {locale === "zh" ? "选择" : "Select"}
+          <MousePointer2 size={14} /> <span>{ui("select")}</span>
         </button>
         {modes.map((mode) => {
           const Icon = mode.icon;
           return (
             <button key={mode.id} type="button" onClick={() => setViewMode(mode.id)} className={toolButtonClass(viewMode === mode.id)}>
-              <Icon size={14} /> {t(mode.label)}
+              <Icon size={14} /> <span>{t(mode.label)}</span>
             </button>
           );
         })}
         <button type="button" disabled={viewMode === "2d"} onClick={toggleRotationMode} className={`${toolButtonClass(rotationMode)} disabled:cursor-not-allowed disabled:opacity-40`}>
-          <RotateCw size={14} /> {locale === "zh" ? "旋转视图" : "Rotate"}
+          <RotateCw size={14} /> <span className="hidden xl:inline">{ui("rotateView")}</span><span className="xl:hidden">{locale === "zh" ? "旋转" : "Rotate"}</span>
         </button>
         <button type="button" onClick={resetViewportScale} className={toolButtonClass(false)}>
-          <RotateCcw size={14} /> {locale === "zh" ? "重置缩放" : "Reset"}
+          <RotateCcw size={14} /> <span className="hidden xl:inline">{ui("resetZoom")}</span><span className="xl:hidden">{locale === "zh" ? "缩放" : "Reset"}</span>
         </button>
       </div>
 
-      <button type="button" onClick={onSave} className="pointer-events-auto inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-4 text-xs font-bold text-white shadow-sm transition hover:bg-blue-700">
-        <CheckCircle2 size={15} /> {locale === "zh" ? "保存方案" : "Save"}
-      </button>
-
-      <div className="pointer-events-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+      <div className="pointer-events-auto flex shrink-0 flex-nowrap items-center justify-end gap-1.5 rounded-lg border border-slate-200/80 bg-white/95 p-1 shadow-sm backdrop-blur">
+        <button type="button" onClick={onSave} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-blue-600 px-3 text-xs font-bold text-white shadow-sm transition hover:bg-blue-700">
+          <CheckCircle2 size={15} /> {ui("saveLayout")}
+        </button>
         <button type="button" onClick={shareCurrentView} className={toolButtonClass(false)}>
           {shareCopied ? <Copy size={14} /> : <Share2 size={14} />}
-          {shareCopied ? (locale === "zh" ? "已复制" : "Copied") : (locale === "zh" ? "分享" : "Share")}
+          <span>{shareCopied ? ui("copied") : ui("share")}</span>
         </button>
         <button type="button" onClick={onResetLayout} className={toolButtonClass(false)}>
-          {locale === "zh" ? "恢复默认布局" : "Reset layout"}
+          <span className="hidden xl:inline">{ui("resetLayout")}</span><span className="xl:hidden">{locale === "zh" ? "布局" : "Layout"}</span>
         </button>
       </div>
     </div>

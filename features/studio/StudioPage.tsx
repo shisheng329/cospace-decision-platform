@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useState } from "react";
 import type { ParticipantRole, Project } from "@/domain/types";
@@ -16,7 +16,7 @@ const roleOptions: Array<{ value: ParticipantRole; label: { zh: string; en: stri
 ];
 
 export function StudioPage({ project }: { project: Project }) {
-  const { locale, t } = useLocale();
+  const { locale, t, ui } = useLocale();
   const setInitialLayout = useStudioStore((state) => state.setInitialLayout);
   const placedUnits = useStudioStore((state) => state.placedUnits);
   const scoreResult = useStudioStore((state) => state.scoreResult);
@@ -65,7 +65,7 @@ export function StudioPage({ project }: { project: Project }) {
       {saveOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/30 p-4">
           <div className="w-full max-w-md rounded-lg bg-white p-5 shadow-panel">
-            <h2 className="text-lg font-bold">{locale === "zh" ? "保存方案" : "Save layout"}</h2>
+            <h2 className="text-lg font-bold">{ui("saveLayout")}</h2>
             {saveMessage ? <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-700">{saveMessage}</p> : null}
             <label className="mt-4 block text-sm font-semibold">
               {locale === "zh" ? "方案标题" : "Layout title"}
@@ -84,7 +84,7 @@ export function StudioPage({ project }: { project: Project }) {
             </label>
             <div className="mt-5 flex justify-end gap-2">
               <button className="rounded-lg px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100" onClick={() => setSaveOpen(false)}>{locale === "zh" ? "取消" : "Cancel"}</button>
-              <button className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700" onClick={saveDesign}>{locale === "zh" ? "保存" : "Save"}</button>
+              <button className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700" onClick={saveDesign}>{ui("save")}</button>
             </div>
           </div>
         </div>

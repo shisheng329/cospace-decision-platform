@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { FolderOpen, HelpCircle, Home, LayoutTemplate, UserRound } from "lucide-react";
@@ -15,7 +15,7 @@ const navItems = [
 ];
 
 function AppShellContent({ children }: { children: ReactNode }) {
-  const { locale, setLocale, t } = useLocale();
+  const { locale, setLocale, t, ui } = useLocale();
   const pathname = usePathname();
   const router = useRouter();
   const [pendingHref, setPendingHref] = useState<string>();
@@ -62,10 +62,10 @@ function AppShellContent({ children }: { children: ReactNode }) {
               onClick={() => setLocale(locale === "zh" ? "en" : "zh")}
               className="rounded-full border border-slate-200 px-2.5 py-1 font-semibold hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
             >
-              {locale === "zh" ? "中文 / English" : "English / 中文"}
+              {ui("languageSwitch")}
             </button>
             <span className="hidden items-center gap-1 rounded-full border border-slate-200 px-2.5 py-1 md:flex">
-              <UserRound size={14} /> {locale === "zh" ? "访客模式" : "Guest mode"}
+              <UserRound size={14} /> {ui("guestMode")}
             </span>
           </div>
         </div>

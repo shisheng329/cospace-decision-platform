@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { Box, FolderOpen, Gauge, Home, Layers, Settings, SlidersHorizontal, Users, Wrench } from "lucide-react";
@@ -22,7 +22,7 @@ const projectItems = [
 export function ProjectNav({ project }: { project: Project }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { locale, t } = useLocale();
+  const { locale, t, ui } = useLocale();
   const [pendingHref, setPendingHref] = useState<string>();
 
   function itemHref(suffix: string) {
@@ -48,13 +48,13 @@ export function ProjectNav({ project }: { project: Project }) {
         <div className="min-w-0 lg:max-w-[360px] xl:max-w-[420px]">
           <div className="truncate text-[11px] font-semibold text-slate-400">
             <span>CoSpace / </span>
-            <Link href="/projects" className="hover:text-blue-700">Projects</Link>
+            <Link href="/projects" onClick={() => setPendingHref("/projects")} className="hover:text-blue-700">Projects</Link>
             <span> / {project.id}</span>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             <h1 className="truncate text-sm font-bold text-slate-950">{t(project.name)}</h1>
-            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">{locale === "zh" ? "Mock 数据" : "Mock data"}</span>
-            <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700">{locale === "zh" ? "方案共创阶段" : "Co-design phase"}</span>
+            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">{ui("mockData")}</span>
+            <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700">{ui("coDesignPhase")}</span>
           </div>
         </div>
 

@@ -1,214 +1,930 @@
 [
   {
-    "id": "space-learning-hub",
-    "mock": true,
+    "id": "arch-study-knowledge",
+    "mock": false,
     "source": "preset",
-    "name": { "zh": "学习共享组团", "en": "Learning Hub" },
-    "description": { "zh": "由学习与社群基础单元组合的学习共享空间。", "en": "A shared learning space composed from study and community base units." },
+    "name": {
+      "zh": "学习与活动空间",
+      "en": "Learning & Activity Space"
+    },
+    "description": {
+      "zh": "用于自习、阅读、讨论、公共活动的组合空间模块。",
+      "en": ""
+    },
     "category": "building",
-    "footprint": { "w": 2, "h": 2 },
-    "heightM": 16,
-    "previewImage": "/placeholders/space-unit-building.svg",
-    "visualModel": "/models/placeholders/learning-hub.glb",
-    "simulationGeometry": { "footprintCells": [{ "row": 0, "col": 0 }, { "row": 0, "col": 1 }, { "row": 1, "col": 0 }, { "row": 1, "col": 1 }], "heightM": 16, "simplifiedVolumeM3": 9216 },
+    "footprint": {
+      "w": 1,
+      "h": 2
+    },
+    "floors": 3,
+    "heightM": 9,
+    "previewImage": "/assets/dtwin/space-units/previews/ar1.png",
+    "visualModel": "/assets/dtwin/space-units/models/ar1.glb",
+    "simulationGeometry": {
+      "footprintCells": [
+        {
+          "row": 0,
+          "col": 0
+        },
+        {
+          "row": 1,
+          "col": 0
+        }
+      ],
+      "heightM": 9
+    },
     "composition": [
-      { "baseUnitId": "base-building-study", "quantity": 2, "offset": { "x": 0, "y": 0 }, "rotationDeg": 0 },
-      { "baseUnitId": "base-building-community", "quantity": 2, "offset": { "x": 1, "y": 0 }, "rotationDeg": 0 }
+      {
+        "instanceId": "study-A-01",
+        "baseUnitId": "base-arch-a",
+        "quantity": 1,
+        "offset": {
+          "x": 0,
+          "y": 1
+        },
+        "z": 0,
+        "rotationDeg": 0,
+        "scale": 1,
+        "role": "main_building",
+        "required": true,
+        "replaceable": false
+      },
+      {
+        "instanceId": "study-E-01",
+        "baseUnitId": "base-arch-e",
+        "quantity": 1,
+        "offset": {
+          "x": 0,
+          "y": 0
+        },
+        "z": 0,
+        "rotationDeg": 270,
+        "scale": 1,
+        "role": "main_building",
+        "required": true,
+        "replaceable": false
+      }
     ],
     "rotatable": true,
-    "tags": [{ "zh": "学习", "en": "Study" }, { "zh": "共享", "en": "Shared" }],
-    "metrics": { "floorAreaM2": 1512, "greenRatio": 0.09, "publicRatio": 0.44 },
-    "supportedSimulationLayers": ["sunlight", "wind", "visibility", "circulation"],
-    "color": "#2563eb"
+    "tags": [],
+    "metrics": {
+      "siteAreaM2": 288,
+      "floorAreaM2": 864,
+      "greenRatio": 0.15000000000000002,
+      "publicRatio": 0.125,
+      "readingRatio": 0.11666666666666667,
+      "dormitoryRatio": 0,
+      "publicServiceRatio": 0.13333333333333333,
+      "smallMedicalRatio": 0,
+      "studyRestRatio": 0.13333333333333333,
+      "indoorSportRatio": 0,
+      "diningRatio": 0.19999999999999998,
+      "commercialRatio": 0.3333333333333333,
+      "publicActivityRatio": 0.08333333333333333,
+      "functionShareTotal": 0.9999999999999999,
+      "formRichness": 3.5,
+      "campusCulturePoints": 2,
+      "activityCapacity": 50
+    },
+    "supportedSimulationLayers": []
   },
   {
-    "id": "space-community-lounge",
-    "mock": true,
+    "id": "arch-life-leisure",
+    "mock": false,
     "source": "preset",
-    "name": { "zh": "社群客厅", "en": "Community Lounge" },
-    "description": { "zh": "面向学生日常交流的小尺度公共建筑。", "en": "Small-scale public building for daily student interaction." },
+    "name": {
+      "zh": "住宿与服务空间",
+      "en": "Accommodation & Service Space"
+    },
+    "description": {
+      "zh": "生活服务与休闲活动模块。",
+      "en": ""
+    },
     "category": "building",
-    "footprint": { "w": 2, "h": 1 },
-    "heightM": 9,
-    "previewImage": "/placeholders/space-unit-building.svg",
-    "visualModel": "/models/placeholders/community-lounge.glb",
-    "simulationGeometry": { "footprintCells": [{ "row": 0, "col": 0 }, { "row": 0, "col": 1 }], "heightM": 9, "simplifiedVolumeM3": 2592 },
-    "composition": [{ "baseUnitId": "base-building-community", "quantity": 2, "offset": { "x": 0, "y": 0 }, "rotationDeg": 0 }],
-    "rotatable": true,
-    "tags": [{ "zh": "社交", "en": "Social" }],
-    "metrics": { "floorAreaM2": 648, "greenRatio": 0.08, "publicRatio": 0.6 },
-    "supportedSimulationLayers": ["visibility", "circulation"],
-    "color": "#6366f1"
-  },
-  {
-    "id": "space-service-bar",
-    "mock": true,
-    "source": "preset",
-    "name": { "zh": "生活服务条", "en": "Service Bar" },
-    "description": { "zh": "沿街或沿路径布置的生活服务空间。", "en": "Service space arranged along a street or path." },
-    "category": "building",
-    "footprint": { "w": 3, "h": 1 },
-    "heightM": 6,
-    "previewImage": "/placeholders/space-unit-building.svg",
-    "visualModel": "/models/placeholders/service-bar.glb",
-    "simulationGeometry": { "footprintCells": [{ "row": 0, "col": 0 }, { "row": 0, "col": 1 }, { "row": 0, "col": 2 }], "heightM": 6, "simplifiedVolumeM3": 2592 },
-    "composition": [{ "baseUnitId": "base-building-service", "quantity": 3, "offset": { "x": 0, "y": 0 }, "rotationDeg": 0 }],
-    "rotatable": true,
-    "tags": [{ "zh": "服务", "en": "Service" }],
-    "metrics": { "floorAreaM2": 648, "greenRatio": 0.04, "publicRatio": 0.42 },
-    "supportedSimulationLayers": ["circulation", "visibility"],
-    "color": "#0ea5e9"
-  },
-  {
-    "id": "space-residential-tower",
-    "mock": true,
-    "source": "preset",
-    "name": { "zh": "学生居住塔", "en": "Student Residential Tower" },
-    "description": { "zh": "高层居住功能占位，用于测试日照和通风影响。", "en": "High-rise residential placeholder for sunlight and wind testing." },
-    "category": "building",
-    "footprint": { "w": 1, "h": 1 },
+    "footprint": {
+      "w": 4,
+      "h": 1
+    },
+    "floors": 12,
     "heightM": 36,
-    "previewImage": "/placeholders/space-unit-building.svg",
-    "visualModel": "/models/placeholders/residential-tower.glb",
-    "simulationGeometry": { "footprintCells": [{ "row": 0, "col": 0 }], "heightM": 36, "simplifiedVolumeM3": 5184 },
-    "composition": [{ "baseUnitId": "base-building-dorm", "quantity": 1, "offset": { "x": 0, "y": 0 }, "rotationDeg": 0 }],
-    "rotatable": false,
-    "tags": [{ "zh": "居住", "en": "Residential" }],
-    "metrics": { "floorAreaM2": 1296, "greenRatio": 0.03, "publicRatio": 0.18 },
-    "supportedSimulationLayers": ["sunlight", "wind", "visibility"],
-    "color": "#1d4ed8"
+    "previewImage": "/assets/dtwin/space-units/previews/ar2.png",
+    "visualModel": "/assets/dtwin/space-units/models/ar2.glb",
+    "simulationGeometry": {
+      "footprintCells": [
+        {
+          "row": 0,
+          "col": 0
+        },
+        {
+          "row": 0,
+          "col": 1
+        },
+        {
+          "row": 0,
+          "col": 2
+        },
+        {
+          "row": 0,
+          "col": 3
+        }
+      ],
+      "heightM": 36
+    },
+    "composition": [
+      {
+        "instanceId": "life-A-01",
+        "baseUnitId": "base-arch-a",
+        "quantity": 1,
+        "offset": {
+          "x": 3,
+          "y": 0
+        },
+        "z": 0,
+        "rotationDeg": 0,
+        "scale": 1,
+        "role": "main_building",
+        "required": true,
+        "replaceable": false
+      },
+      {
+        "instanceId": "life-B-01",
+        "baseUnitId": "base-arch-b",
+        "quantity": 1,
+        "offset": {
+          "x": 2,
+          "y": 0
+        },
+        "z": 0,
+        "rotationDeg": 0,
+        "scale": 1,
+        "role": "main_building",
+        "required": true,
+        "replaceable": false
+      },
+      {
+        "instanceId": "life-B-02",
+        "baseUnitId": "base-arch-b",
+        "quantity": 1,
+        "offset": {
+          "x": 1,
+          "y": 0
+        },
+        "z": 0,
+        "rotationDeg": 0,
+        "scale": 1,
+        "role": "main_building",
+        "required": true,
+        "replaceable": false
+      },
+      {
+        "instanceId": "life-E-01",
+        "baseUnitId": "base-arch-e",
+        "quantity": 1,
+        "offset": {
+          "x": 0,
+          "y": 0
+        },
+        "z": 0,
+        "rotationDeg": 0,
+        "scale": 1,
+        "role": "main_building",
+        "required": true,
+        "replaceable": false
+      }
+    ],
+    "rotatable": true,
+    "tags": [],
+    "metrics": {
+      "siteAreaM2": 576,
+      "floorAreaM2": 4320,
+      "greenRatio": 0.1875,
+      "publicRatio": 0.13749999999999998,
+      "readingRatio": 0.023333333333333334,
+      "dormitoryRatio": 0.48,
+      "publicServiceRatio": 0.22666666666666668,
+      "smallMedicalRatio": 0,
+      "studyRestRatio": 0.02666666666666667,
+      "indoorSportRatio": 0,
+      "diningRatio": 0.039999999999999994,
+      "commercialRatio": 0.06666666666666667,
+      "publicActivityRatio": 0.13666666666666666,
+      "functionShareTotal": 1,
+      "formRichness": 2.25,
+      "campusCulturePoints": 8,
+      "activityCapacity": 170
+    },
+    "supportedSimulationLayers": []
   },
   {
-    "id": "space-sport-room",
-    "mock": true,
+    "id": "arch-health-sport",
+    "mock": false,
     "source": "preset",
-    "name": { "zh": "室内运动房", "en": "Indoor Sport Room" },
-    "description": { "zh": "小型运动与活动功能建筑。", "en": "Small sport and activity building." },
+    "name": {
+      "zh": "医疗与运动空间",
+      "en": "Medical & Sports Space"
+    },
+    "description": {
+      "zh": "健康、运动、室外活动模块。",
+      "en": ""
+    },
     "category": "building",
-    "footprint": { "w": 2, "h": 1 },
-    "heightM": 8,
-    "previewImage": "/placeholders/space-unit-building.svg",
-    "visualModel": "/models/placeholders/sport-room.glb",
-    "simulationGeometry": { "footprintCells": [{ "row": 0, "col": 0 }, { "row": 0, "col": 1 }], "heightM": 8, "simplifiedVolumeM3": 2304 },
-    "composition": [{ "baseUnitId": "base-building-sport", "quantity": 2, "offset": { "x": 0, "y": 0 }, "rotationDeg": 0 }],
+    "footprint": {
+      "w": 2,
+      "h": 1
+    },
+    "floors": 3,
+    "heightM": 9,
+    "previewImage": "/assets/dtwin/space-units/previews/ar3.png",
+    "visualModel": "/assets/dtwin/space-units/models/ar3.glb",
+    "simulationGeometry": {
+      "footprintCells": [
+        {
+          "row": 0,
+          "col": 0
+        },
+        {
+          "row": 0,
+          "col": 1
+        }
+      ],
+      "heightM": 9
+    },
+    "composition": [
+      {
+        "instanceId": "health-C-01",
+        "baseUnitId": "base-arch-c",
+        "quantity": 1,
+        "offset": {
+          "x": 1,
+          "y": 0
+        },
+        "z": 0,
+        "rotationDeg": 90,
+        "scale": 1,
+        "role": "main_building",
+        "required": true,
+        "replaceable": false
+      },
+      {
+        "instanceId": "health-E-01",
+        "baseUnitId": "base-arch-e",
+        "quantity": 1,
+        "offset": {
+          "x": 0,
+          "y": 0
+        },
+        "z": 0,
+        "rotationDeg": 0,
+        "scale": 1,
+        "role": "main_building",
+        "required": true,
+        "replaceable": false
+      }
+    ],
     "rotatable": true,
-    "tags": [{ "zh": "运动", "en": "Sport" }],
-    "metrics": { "floorAreaM2": 576, "greenRatio": 0.06, "publicRatio": 0.5 },
-    "supportedSimulationLayers": ["circulation", "visibility"],
-    "color": "#14b8a6"
+    "tags": [],
+    "metrics": {
+      "siteAreaM2": 288,
+      "floorAreaM2": 1008,
+      "greenRatio": 0.1375,
+      "publicRatio": 0,
+      "readingRatio": 0,
+      "dormitoryRatio": 0,
+      "publicServiceRatio": 0.2,
+      "smallMedicalRatio": 0.12857142857142856,
+      "studyRestRatio": 0,
+      "indoorSportRatio": 0.21428571428571427,
+      "diningRatio": 0.1714285714285714,
+      "commercialRatio": 0.2857142857142857,
+      "publicActivityRatio": 0,
+      "functionShareTotal": 0.9999999999999999,
+      "formRichness": 4,
+      "campusCulturePoints": 2,
+      "activityCapacity": 20
+    },
+    "supportedSimulationLayers": []
   },
   {
-    "id": "space-maker-box",
-    "mock": true,
+    "id": "arch-social-event",
+    "mock": false,
     "source": "preset",
-    "name": { "zh": "创客工坊盒子", "en": "Maker Workshop Box" },
-    "description": { "zh": "面向实践教学和学生创新的工坊模块。", "en": "Workshop module for practice learning and student innovation." },
+    "name": {
+      "zh": "社交与综合活动空间",
+      "en": "Social & Comprehensive Activity Space"
+    },
+    "description": {
+      "zh": "社交与综合活动模块。",
+      "en": ""
+    },
     "category": "building",
-    "footprint": { "w": 1, "h": 2 },
-    "heightM": 10,
-    "previewImage": "/placeholders/space-unit-building.svg",
-    "visualModel": "/models/placeholders/maker-box.glb",
-    "simulationGeometry": { "footprintCells": [{ "row": 0, "col": 0 }, { "row": 1, "col": 0 }], "heightM": 10, "simplifiedVolumeM3": 2880 },
-    "composition": [{ "baseUnitId": "base-building-maker", "quantity": 2, "offset": { "x": 0, "y": 0 }, "rotationDeg": 0 }],
+    "footprint": {
+      "w": 2,
+      "h": 2
+    },
+    "floors": 8,
+    "heightM": 24,
+    "previewImage": "/assets/dtwin/space-units/previews/ar4.png",
+    "visualModel": "/assets/dtwin/space-units/models/ar4.glb",
+    "simulationGeometry": {
+      "footprintCells": [
+        {
+          "row": 0,
+          "col": 0
+        },
+        {
+          "row": 0,
+          "col": 1
+        },
+        {
+          "row": 1,
+          "col": 1
+        }
+      ],
+      "heightM": 24
+    },
+    "composition": [
+      {
+        "instanceId": "social-A-01",
+        "baseUnitId": "base-arch-a",
+        "quantity": 1,
+        "offset": {
+          "x": 0,
+          "y": 0
+        },
+        "z": 0,
+        "rotationDeg": 0,
+        "scale": 1,
+        "role": "main_building",
+        "required": true,
+        "replaceable": false
+      },
+      {
+        "instanceId": "social-D-01",
+        "baseUnitId": "base-arch-d",
+        "quantity": 1,
+        "offset": {
+          "x": 1,
+          "y": 0
+        },
+        "z": 0,
+        "rotationDeg": 0,
+        "scale": 1,
+        "role": "main_building",
+        "required": true,
+        "replaceable": false
+      },
+      {
+        "instanceId": "social-E-01",
+        "baseUnitId": "base-arch-e",
+        "quantity": 1,
+        "offset": {
+          "x": 1,
+          "y": 1
+        },
+        "z": 0,
+        "rotationDeg": 270,
+        "scale": 1,
+        "role": "main_building",
+        "required": true,
+        "replaceable": false
+      }
+    ],
     "rotatable": true,
-    "tags": [{ "zh": "创客", "en": "Maker" }],
-    "metrics": { "floorAreaM2": 720, "greenRatio": 0.05, "publicRatio": 0.38 },
-    "supportedSimulationLayers": ["sunlight", "wind", "circulation"],
-    "color": "#8b5cf6"
+    "tags": [],
+    "metrics": {
+      "siteAreaM2": 432,
+      "floorAreaM2": 2016,
+      "greenRatio": 0.14166666666666666,
+      "publicRatio": 0.25,
+      "readingRatio": 0.049999999999999996,
+      "dormitoryRatio": 0,
+      "publicServiceRatio": 0.05714285714285714,
+      "smallMedicalRatio": 0,
+      "studyRestRatio": 0.22857142857142854,
+      "indoorSportRatio": 0,
+      "diningRatio": 0.0857142857142857,
+      "commercialRatio": 0.2571428571428571,
+      "publicActivityRatio": 0.32142857142857145,
+      "functionShareTotal": 1,
+      "formRichness": 4.333333333333333,
+      "campusCulturePoints": 5,
+      "activityCapacity": 170
+    },
+    "supportedSimulationLayers": []
   },
   {
-    "id": "space-green-yard",
-    "mock": true,
+    "id": "arch-business-catering",
+    "mock": false,
     "source": "preset",
-    "name": { "zh": "共享绿院", "en": "Shared Green Yard" },
-    "description": { "zh": "高绿化率的共享景观院落。", "en": "Shared landscape courtyard with high greenery ratio." },
-    "category": "landscape",
-    "footprint": { "w": 2, "h": 2 },
-    "heightM": 0,
-    "previewImage": "/placeholders/space-unit-landscape.svg",
-    "visualModel": "/models/placeholders/green-yard.glb",
-    "simulationGeometry": { "footprintCells": [{ "row": 0, "col": 0 }, { "row": 0, "col": 1 }, { "row": 1, "col": 0 }, { "row": 1, "col": 1 }], "heightM": 0 },
-    "composition": [{ "baseUnitId": "base-landscape-green", "quantity": 4, "offset": { "x": 0, "y": 0 }, "rotationDeg": 0 }],
+    "name": {
+      "zh": "商业与餐饮空间",
+      "en": "Commercial & Catering Space"
+    },
+    "description": {
+      "zh": "商业服务、餐饮与复合活动模块。",
+      "en": ""
+    },
+    "category": "building",
+    "footprint": {
+      "w": 2,
+      "h": 2
+    },
+    "floors": 8,
+    "heightM": 24,
+    "previewImage": "/assets/dtwin/space-units/previews/ar5.png",
+    "visualModel": "/assets/dtwin/space-units/models/ar5.glb",
+    "simulationGeometry": {
+      "footprintCells": [
+        {
+          "row": 0,
+          "col": 0
+        },
+        {
+          "row": 0,
+          "col": 1
+        },
+        {
+          "row": 1,
+          "col": 1
+        }
+      ],
+      "heightM": 24
+    },
+    "composition": [
+      {
+        "instanceId": "business-D-01",
+        "baseUnitId": "base-arch-d",
+        "quantity": 1,
+        "offset": {
+          "x": 1,
+          "y": 0
+        },
+        "z": 0,
+        "rotationDeg": 0,
+        "scale": 1,
+        "role": "main_building",
+        "required": true,
+        "replaceable": false
+      },
+      {
+        "instanceId": "business-E-01",
+        "baseUnitId": "base-arch-e",
+        "quantity": 1,
+        "offset": {
+          "x": 1,
+          "y": 1
+        },
+        "z": 0,
+        "rotationDeg": 270,
+        "scale": 1,
+        "role": "main_building",
+        "required": true,
+        "replaceable": false
+      },
+      {
+        "instanceId": "business-F-01",
+        "baseUnitId": "base-arch-f",
+        "quantity": 1,
+        "offset": {
+          "x": 0,
+          "y": 0
+        },
+        "z": 0,
+        "rotationDeg": 270,
+        "scale": 1,
+        "role": "main_building",
+        "required": true,
+        "replaceable": false
+      }
+    ],
     "rotatable": true,
-    "tags": [{ "zh": "绿化", "en": "Green" }],
-    "metrics": { "floorAreaM2": 0, "greenRatio": 0.95, "publicRatio": 0.8 },
-    "supportedSimulationLayers": ["green", "public_space", "visibility"],
-    "color": "#22c55e"
+    "tags": [],
+    "metrics": {
+      "siteAreaM2": 432,
+      "floorAreaM2": 2160,
+      "greenRatio": 0.13333333333333333,
+      "publicRatio": 0.16666666666666666,
+      "readingRatio": 0.06,
+      "dormitoryRatio": 0,
+      "publicServiceRatio": 0.05333333333333334,
+      "smallMedicalRatio": 0,
+      "studyRestRatio": 0.21999999999999997,
+      "indoorSportRatio": 0,
+      "diningRatio": 0.16,
+      "commercialRatio": 0.24,
+      "publicActivityRatio": 0.26666666666666666,
+      "functionShareTotal": 1,
+      "formRichness": 5,
+      "campusCulturePoints": 5,
+      "activityCapacity": 155
+    },
+    "supportedSimulationLayers": []
   },
   {
-    "id": "space-campus-plaza",
-    "mock": true,
+    "id": "arch-innovation-entrepreneurship",
+    "mock": false,
     "source": "preset",
-    "name": { "zh": "校园共享广场", "en": "Campus Shared Plaza" },
-    "description": { "zh": "面向集会和日常停留的公共空间。", "en": "Public space for gathering and everyday stay." },
-    "category": "landscape",
-    "footprint": { "w": 2, "h": 2 },
-    "heightM": 0,
-    "previewImage": "/placeholders/space-unit-landscape.svg",
-    "visualModel": "/models/placeholders/plaza.glb",
-    "simulationGeometry": { "footprintCells": [{ "row": 0, "col": 0 }, { "row": 0, "col": 1 }, { "row": 1, "col": 0 }, { "row": 1, "col": 1 }], "heightM": 0 },
-    "composition": [{ "baseUnitId": "base-landscape-plaza", "quantity": 4, "offset": { "x": 0, "y": 0 }, "rotationDeg": 0 }],
+    "name": {
+      "zh": "创新与创业空间",
+      "en": "Innovation & Entrepreneurship Space"
+    },
+    "description": {
+      "zh": "创新创业、学习交流、综合服务模块。",
+      "en": ""
+    },
+    "category": "building",
+    "footprint": {
+      "w": 3,
+      "h": 2
+    },
+    "floors": 8,
+    "heightM": 24,
+    "previewImage": "/assets/dtwin/space-units/previews/ar6.png",
+    "visualModel": "/assets/dtwin/space-units/models/ar6.glb",
+    "simulationGeometry": {
+      "footprintCells": [
+        {
+          "row": 0,
+          "col": 0
+        },
+        {
+          "row": 0,
+          "col": 1
+        },
+        {
+          "row": 1,
+          "col": 1
+        },
+        {
+          "row": 1,
+          "col": 2
+        }
+      ],
+      "heightM": 24
+    },
+    "composition": [
+      {
+        "instanceId": "innovation-A-01",
+        "baseUnitId": "base-arch-a",
+        "quantity": 1,
+        "offset": {
+          "x": 0,
+          "y": 0
+        },
+        "z": 0,
+        "rotationDeg": 0,
+        "scale": 1,
+        "role": "main_building",
+        "required": true,
+        "replaceable": false
+      },
+      {
+        "instanceId": "innovation-D-01",
+        "baseUnitId": "base-arch-d",
+        "quantity": 1,
+        "offset": {
+          "x": 1,
+          "y": 0
+        },
+        "z": 0,
+        "rotationDeg": 0,
+        "scale": 1,
+        "role": "main_building",
+        "required": true,
+        "replaceable": false
+      },
+      {
+        "instanceId": "innovation-E-01",
+        "baseUnitId": "base-arch-e",
+        "quantity": 1,
+        "offset": {
+          "x": 2,
+          "y": 1
+        },
+        "z": 0,
+        "rotationDeg": 180,
+        "scale": 1,
+        "role": "main_building",
+        "required": true,
+        "replaceable": false
+      },
+      {
+        "instanceId": "innovation-F-01",
+        "baseUnitId": "base-arch-f",
+        "quantity": 1,
+        "offset": {
+          "x": 1,
+          "y": 1
+        },
+        "z": 0,
+        "rotationDeg": 270,
+        "scale": 1,
+        "role": "main_building",
+        "required": true,
+        "replaceable": false
+      }
+    ],
     "rotatable": true,
-    "tags": [{ "zh": "公共空间", "en": "Public Space" }],
-    "metrics": { "floorAreaM2": 0, "greenRatio": 0.15, "publicRatio": 0.9 },
-    "supportedSimulationLayers": ["public_space", "circulation", "visibility"],
-    "color": "#f59e0b"
+    "tags": [],
+    "metrics": {
+      "siteAreaM2": 576,
+      "floorAreaM2": 2448,
+      "greenRatio": 0.15,
+      "publicRatio": 0.1875,
+      "readingRatio": 0.09411764705882351,
+      "dormitoryRatio": 0,
+      "publicServiceRatio": 0.047058823529411764,
+      "smallMedicalRatio": 0,
+      "studyRestRatio": 0.2411764705882353,
+      "indoorSportRatio": 0,
+      "diningRatio": 0.1411764705882353,
+      "commercialRatio": 0.21176470588235294,
+      "publicActivityRatio": 0.2647058823529412,
+      "functionShareTotal": 1,
+      "formRichness": 4.25,
+      "campusCulturePoints": 6,
+      "activityCapacity": 185
+    },
+    "supportedSimulationLayers": []
   },
   {
-    "id": "space-walkway",
-    "mock": true,
+    "id": "land-study-knowledge",
+    "mock": false,
     "source": "preset",
-    "name": { "zh": "慢行连廊", "en": "Slow Mobility Walkway" },
-    "description": { "zh": "连接不同功能空间的慢行景观单元。", "en": "Landscape unit connecting functional spaces." },
+    "name": {
+      "zh": "学习与知识共享空间",
+      "en": "Learning & Knowledge Sharing Space"
+    },
+    "description": {
+      "zh": "配备 WiFi 充电桩遮阳棚植物隔音带组合式座椅及智能照明支持学生学习与知识获取",
+      "en": ""
+    },
     "category": "landscape",
-    "footprint": { "w": 3, "h": 1 },
-    "heightM": 0,
-    "previewImage": "/placeholders/space-unit-landscape.svg",
-    "visualModel": "/models/placeholders/walkway.glb",
-    "simulationGeometry": { "footprintCells": [{ "row": 0, "col": 0 }, { "row": 0, "col": 1 }, { "row": 0, "col": 2 }], "heightM": 0 },
-    "composition": [{ "baseUnitId": "base-landscape-path", "quantity": 3, "offset": { "x": 0, "y": 0 }, "rotationDeg": 0 }],
+    "footprint": {
+      "w": 1,
+      "h": 1
+    },
+    "previewImage": "/assets/dtwin/space-units/previews/ld1.png",
+    "visualModel": "/assets/dtwin/space-units/models/ld1.glb",
+    "simulationGeometry": {
+      "footprintCells": [
+        {
+          "row": 0,
+          "col": 0
+        }
+      ]
+    },
+    "composition": [
+      {
+        "instanceId": "study-a-01",
+        "baseUnitId": "base-land-a",
+        "quantity": 1,
+        "offset": {
+          "x": 0,
+          "y": 0
+        },
+        "z": 0,
+        "rotationDeg": 0,
+        "scale": 1,
+        "role": "main_landscape",
+        "required": true,
+        "replaceable": false
+      }
+    ],
     "rotatable": true,
-    "tags": [{ "zh": "动线", "en": "Circulation" }],
-    "metrics": { "floorAreaM2": 0, "greenRatio": 0.1, "publicRatio": 0.85 },
-    "supportedSimulationLayers": ["circulation"],
-    "color": "#94a3b8"
+    "tags": [],
+    "metrics": {
+      "siteAreaM2": 144,
+      "greenRatio": 0.3,
+      "publicRatio": 0.4,
+      "formRichness": 0,
+      "campusCulturePoints": 1,
+      "activityCapacity": 15
+    },
+    "supportedSimulationLayers": []
   },
   {
-    "id": "space-rain-garden",
-    "mock": true,
+    "id": "land-life-leisure",
+    "mock": false,
     "source": "preset",
-    "name": { "zh": "雨水花园", "en": "Rain Garden" },
-    "description": { "zh": "雨洪管理与生态景观结合的空间单元。", "en": "Space unit combining stormwater management and ecological landscape." },
+    "name": {
+      "zh": "生活服务与休闲空间",
+      "en": "Living Service & Leisure Space"
+    },
+    "description": {
+      "zh": "配备带顶长椅自助饮水机四季花卉轮替可拆卸货架及节日主题装饰满足学生日常用餐休憩社交需求",
+      "en": ""
+    },
     "category": "landscape",
-    "footprint": { "w": 2, "h": 1 },
-    "heightM": 0,
-    "previewImage": "/placeholders/space-unit-landscape.svg",
-    "visualModel": "/models/placeholders/rain-garden.glb",
-    "simulationGeometry": { "footprintCells": [{ "row": 0, "col": 0 }, { "row": 0, "col": 1 }], "heightM": 0 },
-    "composition": [{ "baseUnitId": "base-landscape-water", "quantity": 2, "offset": { "x": 0, "y": 0 }, "rotationDeg": 0 }],
+    "footprint": {
+      "w": 1,
+      "h": 1
+    },
+    "previewImage": "/assets/dtwin/space-units/previews/ld2.png",
+    "visualModel": "/assets/dtwin/space-units/models/ld2.glb",
+    "simulationGeometry": {
+      "footprintCells": [
+        {
+          "row": 0,
+          "col": 0
+        }
+      ]
+    },
+    "composition": [
+      {
+        "instanceId": "life-b-01",
+        "baseUnitId": "base-land-b",
+        "quantity": 1,
+        "offset": {
+          "x": 0,
+          "y": 0
+        },
+        "z": 0,
+        "rotationDeg": 0,
+        "scale": 1,
+        "role": "main_landscape",
+        "required": true,
+        "replaceable": false
+      }
+    ],
     "rotatable": true,
-    "tags": [{ "zh": "雨洪", "en": "Stormwater" }],
-    "metrics": { "floorAreaM2": 0, "greenRatio": 0.72, "publicRatio": 0.55 },
-    "supportedSimulationLayers": ["green", "public_space"],
-    "color": "#06b6d4"
+    "tags": [],
+    "metrics": {
+      "siteAreaM2": 144,
+      "greenRatio": 0.3,
+      "publicRatio": 0.5,
+      "formRichness": 0,
+      "campusCulturePoints": 2,
+      "activityCapacity": 30
+    },
+    "supportedSimulationLayers": []
   },
   {
-    "id": "space-edge-buffer",
-    "mock": true,
+    "id": "land-health-sport",
+    "mock": false,
     "source": "preset",
-    "name": { "zh": "边界缓冲带", "en": "Edge Buffer" },
-    "description": { "zh": "用于场地边界和视线组织的景观缓冲单元。", "en": "Landscape buffer for site edge and visibility organization." },
+    "name": {
+      "zh": "健康与运动空间",
+      "en": "Wellness & Sports Space"
+    },
+    "description": {
+      "zh": "包含智能体测屏、草坪缓冲带、自动售货亭、拉伸区域，旨在促进学生的身心健康",
+      "en": ""
+    },
     "category": "landscape",
-    "footprint": { "w": 1, "h": 2 },
-    "heightM": 0,
-    "previewImage": "/placeholders/space-unit-landscape.svg",
-    "visualModel": "/models/placeholders/edge-buffer.glb",
-    "simulationGeometry": { "footprintCells": [{ "row": 0, "col": 0 }, { "row": 1, "col": 0 }], "heightM": 0 },
-    "composition": [{ "baseUnitId": "base-landscape-buffer", "quantity": 2, "offset": { "x": 0, "y": 0 }, "rotationDeg": 0 }],
+    "footprint": {
+      "w": 1,
+      "h": 1
+    },
+    "previewImage": "/assets/dtwin/space-units/previews/ld3.png",
+    "visualModel": "/assets/dtwin/space-units/models/ld3.glb",
+    "simulationGeometry": {
+      "footprintCells": [
+        {
+          "row": 0,
+          "col": 0
+        }
+      ]
+    },
+    "composition": [
+      {
+        "instanceId": "health-c-01",
+        "baseUnitId": "base-land-c",
+        "quantity": 1,
+        "offset": {
+          "x": 0,
+          "y": 0
+        },
+        "z": 0,
+        "rotationDeg": 0,
+        "scale": 1,
+        "role": "main_landscape",
+        "required": true,
+        "replaceable": false
+      }
+    ],
     "rotatable": true,
-    "tags": [{ "zh": "缓冲", "en": "Buffer" }],
-    "metrics": { "floorAreaM2": 0, "greenRatio": 0.82, "publicRatio": 0.45 },
-    "supportedSimulationLayers": ["green", "visibility", "wind"],
-    "color": "#65a30d"
+    "tags": [],
+    "metrics": {
+      "siteAreaM2": 144,
+      "greenRatio": 0.25,
+      "publicRatio": 0.6,
+      "formRichness": 0,
+      "campusCulturePoints": 2,
+      "activityCapacity": 60
+    },
+    "supportedSimulationLayers": []
+  },
+  {
+    "id": "land-social-event",
+    "mock": false,
+    "source": "preset",
+    "name": {
+      "zh": "社交与综合空间",
+      "en": "Social & Comprehensive Space"
+    },
+    "description": {
+      "zh": "配置环形吧台可移动桌椅投影墙为学生提供交流娱乐场所",
+      "en": ""
+    },
+    "category": "landscape",
+    "footprint": {
+      "w": 1,
+      "h": 1
+    },
+    "previewImage": "/assets/dtwin/space-units/previews/ld4.png",
+    "visualModel": "/assets/dtwin/space-units/models/ld4.glb",
+    "simulationGeometry": {
+      "footprintCells": [
+        {
+          "row": 0,
+          "col": 0
+        }
+      ]
+    },
+    "composition": [
+      {
+        "instanceId": "social-d-01",
+        "baseUnitId": "base-land-d",
+        "quantity": 1,
+        "offset": {
+          "x": 0,
+          "y": 0
+        },
+        "z": 0,
+        "rotationDeg": 0,
+        "scale": 1,
+        "role": "main_landscape",
+        "required": true,
+        "replaceable": false
+      }
+    ],
+    "rotatable": true,
+    "tags": [],
+    "metrics": {
+      "siteAreaM2": 144,
+      "greenRatio": 0.35,
+      "publicRatio": 0.44999999999999996,
+      "formRichness": 0,
+      "campusCulturePoints": 1,
+      "activityCapacity": 80
+    },
+    "supportedSimulationLayers": []
+  },
+  {
+    "id": "land-business-catering",
+    "mock": false,
+    "source": "preset",
+    "name": {
+      "zh": "商业与多功能空间",
+      "en": "Commercial & Multi-functional Space"
+    },
+    "description": {
+      "zh": "设有弹性租赁分区、智能导览屏、盆栽景观、垂直绿化墙、高吧台及无线充电桌，为学生提供多功能的使用空间",
+      "en": ""
+    },
+    "category": "landscape",
+    "footprint": {
+      "w": 1,
+      "h": 1
+    },
+    "previewImage": "/assets/dtwin/space-units/previews/ld5.png",
+    "visualModel": "/assets/dtwin/space-units/models/ld5.glb",
+    "simulationGeometry": {
+      "footprintCells": [
+        {
+          "row": 0,
+          "col": 0
+        }
+      ]
+    },
+    "composition": [
+      {
+        "instanceId": "business-e-01",
+        "baseUnitId": "base-land-e",
+        "quantity": 1,
+        "offset": {
+          "x": 0,
+          "y": 0
+        },
+        "z": 0,
+        "rotationDeg": 0,
+        "scale": 1,
+        "role": "main_landscape",
+        "required": true,
+        "replaceable": false
+      }
+    ],
+    "rotatable": true,
+    "tags": [],
+    "metrics": {
+      "siteAreaM2": 144,
+      "greenRatio": 0.25,
+      "publicRatio": 0.55,
+      "formRichness": 0,
+      "campusCulturePoints": 2,
+      "activityCapacity": 150
+    },
+    "supportedSimulationLayers": []
   }
 ]

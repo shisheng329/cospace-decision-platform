@@ -69,7 +69,7 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
         setLocaleState(nextLocale);
         window.localStorage.setItem(storageKey, nextLocale);
       },
-      t: (text) => text[locale],
+      t: (text) => text[locale].trim() || text[locale === "zh" ? "en" : "zh"].trim(),
       ui: (key) => uiText[key][locale]
     };
   }, [locale]);

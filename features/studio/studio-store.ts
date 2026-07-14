@@ -21,7 +21,7 @@ type StudioState = {
   scoreResult?: ScoreResult;
   simulationResult?: SimulationResult;
   contextMenu: ContextMenuState;
-  setInitialLayout: (project: Project) => void;
+  setInitialLayout: (project: Project, initialPlacedUnits?: PlacedSpaceUnit[]) => void;
   selectSpaceUnit: (spaceUnitId?: string) => void;
   selectPlacedUnit: (placedId?: string) => void;
   placeSpaceUnit: (project: Project, row: number, col: number) => string;
@@ -57,8 +57,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   viewportScale: 1,
   activeLayers: {},
   contextMenu: { visible: false },
-  setInitialLayout: (project) => {
-    const placedUnits = project.designLayouts[0]?.placedUnits ?? [];
+  setInitialLayout: (project, initialPlacedUnits = []) => {
+    const validUnitIds = new Set(project.spaceUnits.map((unit) => unit.id));
+    const placedUnits = initialPlacedUnits.filter((placed) => validUnitIds.has(placed.spaceUnitId));
     const activeLayers = Object.fromEntries(project.simulationRuleSet.layers.map((layer) => [layer.id, layer.defaultVisible]));
     set({ placedUnits, activeLayers, ...compute(project, placedUnits) });
   },

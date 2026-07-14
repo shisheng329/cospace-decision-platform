@@ -1,0 +1,5 @@
+public/assets/dtwin/**/*.glb filter=lfs diff=lfs merge=lfs -text
+public/assets/dtwin/**/*.png filter=lfs diff=lfs merge=lfs -text
+public/assets/dtwin/**/*.jpg filter=lfs diff=lfs merge=lfs -text
+public/assets/dtwin/**/*.jpeg filter=lfs diff=lfs merge=lfs -text
+public/assets/dtwin/**/*.svg filter=lfs diff=lfs merge=lfs -text

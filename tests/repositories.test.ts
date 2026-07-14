@@ -47,12 +47,12 @@ describe("repositories", () => {
     vi.unstubAllGlobals();
   });
 
-  it("loads the built-in mock project", async () => {
+  it("loads the built-in mixed real-data project", async () => {
     const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
 
-    expect(project.mock).toBe(true);
-    expect(project.dataStatus).toBe("mock");
-    expect(project.source).toBe("demo");
+    expect(project.mock).toBe(false);
+    expect(project.dataStatus).toBe("mixed");
+    expect(project.source).toBe("research-data");
     expect(project.simulationStatus).toBe("mock");
     expect(project.spaceUnits.length).toBeGreaterThan(0);
   });

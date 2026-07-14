@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { ArrowRight, Boxes, ChartNoAxesCombined, FileText, Layers, MessageSquare, SlidersHorizontal, X } from "lucide-react";
 import { useState } from "react";
@@ -86,7 +86,7 @@ export function HomePage() {
     <div className="mx-auto max-w-7xl px-4 py-10">
       <section className="grid min-h-[520px] items-center gap-10 py-8 lg:grid-cols-[1.02fr_0.98fr]">
         <div>
-          <div className="mb-4 inline-flex rounded-full border border-blue-100 bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">Prototype 0.1 / Mock Data</div>
+          <div className="mb-4 inline-flex rounded-full border border-blue-100 bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">{locale === "zh" ? "真实 DTwin 资源 / 测试评分" : "Real DTwin assets / Test scoring"}</div>
           <h1 className="text-5xl font-extrabold tracking-tight text-slate-950">CoSpace Decision Platform</h1>
           <p className="mt-5 max-w-2xl text-xl font-semibold leading-8 text-slate-700">
             {locale === "zh" ? "面向参与式空间决策的协同工作平台" : "A collaborative workspace for participatory spatial decisions"}
@@ -98,7 +98,7 @@ export function HomePage() {
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Button href="/projects/dtwin-student-community">
-              {locale === "zh" ? "进入示例项目" : "Open demo project"} <ArrowRight size={16} />
+              {locale === "zh" ? "进入 DTwin 项目" : "Open DTwin project"} <ArrowRight size={16} />
             </Button>
             <Button href="/templates" variant="secondary">{locale === "zh" ? "查看 DTwin 模板" : "View DTwin template"}</Button>
             <Button href="#platform-flow" variant="ghost">{locale === "zh" ? "了解平台流程" : "Explore workflow"}</Button>

@@ -7,8 +7,8 @@
 - 项目名称：CoSpace Decision Platform Prototype 0.1
 - 当前目录：`E:\vscodeprojects\20260529-cospace-decision-platform`
 - 项目定位：参与式空间决策平台的前端原型。
-- 当前阶段：Prototype 0.1，主要验证信息架构、页面结构、Studio 交互、空间单元摆放、mock 评分和 mock 模拟反馈。
-- 内置示例：DTwin Student Community 是第一个内置 mock 模板，不是平台唯一支持场景。
+- 当前阶段：Prototype 0.1，主要验证信息架构、页面结构、Studio 交互、空间单元摆放、混合数据展示、mock 评分和 mock 模拟反馈。
+- 内置示例：DTwin Student Community 是第一个内置 mixed research-data 模板，不是平台唯一支持场景。
 
 ## 2. 项目目标
 
@@ -46,8 +46,8 @@ CoSpace Decision Platform 的目标是提供一个可配置的线上空间决策
 - `geometry-engine` 负责放置校验，包括越界、阻塞格、碰撞和项目最大数量限制。
 - `simulation-engine` 负责生成 mock 模拟图层结果。
 - `scoring-engine` 负责生成 mock 评分结果。
-- `repositories/json` 读取内置 JSON mock 数据。
-- `repositories/local-storage` 保存和读取浏览器本地方案。
+- repositories/json 读取内置 JSON 项目数据。
+- repositories/local-storage 保存和读取浏览器本地方案与 Unit Builder 草稿。
 - UI 组件只消费数据和引擎结果，不应把评分或模拟算法硬写在页面组件里。
 
 ## 6. 页面结构
@@ -94,7 +94,7 @@ CoSpace Decision Platform 的目标是提供一个可配置的线上空间决策
 - 评分和模拟逻辑必须放在 `engines/`，不要硬写进 React 组件。
 - mock 数据必须用 `mock: true` 或可见标签明确标记。
 - Studio 默认打开 2D 网格模式。
-- 3D 和轴测模式当前只是简化占位，不是高精度 3D 或真实仿真。
+- 3D 视图可渲染导入 GLB 模型并在加载失败时回退；它不是高精度三维场景，也不代表真实仿真。
 - SpaceUnit 旋转和视图旋转必须分离。
 - 右键菜单不能直接旋转视图。
 - 保存方案必须填写昵称，角色可选但推荐填写。
@@ -108,8 +108,8 @@ CoSpace Decision Platform 的目标是提供一个可配置的线上空间决策
 - Zustand
 - Recharts
 - lucide-react
-- Three.js dependency reserved for future 3D work
-- JSON mock data
+- Three.js GLB 模型预览
+- JSON mixed research-data 与 mock 规则数据
 - localStorage
 - npm
 
@@ -124,8 +124,8 @@ CoSpace Decision Platform 的目标是提供一个可配置的线上空间决策
 - `components/`：共享布局和 UI 组件。
 - `docs/`：设计系统、交互说明、部署说明。
 - `public/placeholders/`：占位图形资源。
-- `tests/`：测试说明，目前尚未建立正式测试集。
-- `docs/data-import.md`：未来真实数据导入边界说明。`wendang/` 已移出源码目录，参考资料和原型草稿不应重新进入正式类型检查范围。
+- tests/：Vitest 单元测试和 DTwin 资产完整性测试。
+- docs/data-import.md：真实数据导入边界说明；openspec/ 保存平台基线和后续变更规格。
 
 ## 11. 用户已经明确提出过的关键需求
 

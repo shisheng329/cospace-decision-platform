@@ -33,6 +33,8 @@ These rules apply to this repository. Follow them before making code changes.
 
 ## Change Discipline
 
+- 对新增功能、明显行为变化或跨层重构，先在 openspec/changes/<change-id>/ 创建 proposal、spec、design 和 tasks；确认任务范围后再实现，完成验证后 archive。
+- openspec/specs/ 是当前平台基线规格。变更不得突破其中的 Project、分层、数据真实性和 Studio 交互约束；需求尚未确认时，先用 /opsx:explore 记录选项，不直接写代码。
 - Audit first, then configure, then make the smallest code fix needed.
 - Prefer local edits in the owning module over cross-project rewrites.
 - Preserve existing URLs, mock data shape, repository/engine/UI boundaries, and user-facing workflows unless explicitly asked.

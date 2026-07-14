@@ -2,7 +2,7 @@
 
 CoSpace Decision Platform 是一个面向参与式空间决策的可配置前端原型。平台围绕 `Project` 组织数据和流程，支持从模板创建项目、配置空间单元、在 Studio 中摆放方案、查看 mock 评分与 mock 模拟反馈，并将方案保存到浏览器本地。
 
-当前版本是 Prototype 0.1。DTwin Student Community 是第一个内置 mock 模板，不是平台唯一支持场景。
+当前版本是 Prototype 0.1。DTwin Student Community 是第一个内置 mixed research-data 模板，不是平台唯一支持场景。
 
 ## 项目功能
 
@@ -15,7 +15,7 @@ CoSpace Decision Platform 是一个面向参与式空间决策的可配置前端
 - 模拟图层反馈：基于 mock simulation engine 生成图层分数。
 - 方案保存：填写昵称后保存到 `localStorage`。
 - 方案库：读取浏览器本地保存的方案。
-- Unit Builder、评分规则、模拟规则、成员与设置页面：当前为初版或占位。
+- Unit Builder、评分规则、模拟规则、成员与设置页面：当前为初版；Unit Builder 可在浏览器本地保存基础单元组合草稿。
 
 ## 技术栈
 
@@ -26,8 +26,8 @@ CoSpace Decision Platform 是一个面向参与式空间决策的可配置前端
 - Zustand
 - Recharts
 - lucide-react
-- Three.js dependency reserved for future 3D work
-- JSON mock data
+- Three.js GLB 模型预览
+- JSON mixed research-data 与 mock 规则数据
 - localStorage
 - npm
 
@@ -122,7 +122,7 @@ docs/data-import.md      未来真实数据导入边界说明
 - `ScoringRuleSet`：评分规则集。
 - `SimulationRuleSet`：模拟规则集。
 
-## Mock 数据
+## 数据边界
 
 所有 DTwin 内置数据位于：
 
@@ -130,7 +130,11 @@ docs/data-import.md      未来真实数据导入边界说明
 data/templates/dtwin-student-community/
 ```
 
-这些数据均为 mock 数据，并通过 `mock: true`、`dataStatus: "mock"`、`source: "demo"`、`simulationStatus: "mock"` 或界面标签标记。当前 mock 评分和 mock 模拟反馈不能被当作真实设计、真实调查或真实仿真结果。真实数据导入边界见 `docs/data-import.md`。
+项目、场地、网格、空间单元与 public/assets/dtwin/ 中的 GLB/PNG 均为导入的 research-data，因此项目声明为 mixed / research-data。评分和模拟规则仍为 mock，不能当作真实设计、真实调查或真实仿真结果。数据导入边界见 docs/data-import.md。
+
+## OpenSpec 工作流
+
+openspec/ 保存平台基线和未来变更规格。对于新功能、明显行为变更或跨层重构，先使用 /opsx:explore 澄清，再使用 /opsx:propose <change-id> 创建规格、设计和任务；实现并验证后使用 /opsx:archive 归档。既有仓库规则仍以 AGENTS.md 为准。
 
 Prototype 0.1 暂不包含：
 

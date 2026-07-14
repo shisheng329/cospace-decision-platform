@@ -1,0 +1,16 @@
+schema: spec-driven
+
+context: |
+  CoSpace Decision Platform 是参与式空间决策的 Next.js 前端原型。
+  技术栈：Next.js、React、TypeScript、Tailwind CSS、Zustand、Three.js、Vitest 和 npm。
+  Project 是核心平台抽象；domain、repositories、engines、features、app 的职责边界不可混淆。
+  DTwin Student Community 是第一个内置模板，当前使用 mixed research-data 与导入的 GLB/PNG 资产；评分与环境模拟仍为 mock，必须在数据和 UI 中明确标记。
+  规格与实现以中文为主。保留既有 URL、数据形状和用户工作流，除非变更规格明确批准。
+rules:
+  proposal:
+    - 描述用户价值、范围、非目标、数据真实性影响和验收标准。
+    - 涉及 mock、真实数据、路由或 Studio 交互时，说明用户可见变化。
+  design:
+    - 明确 domain、repositories、engines、features、app 中的归属；不得把核心算法放入 React 组件。
+  tasks:
+    - 每项任务必须可验证，并列出 typecheck、lint、unit test、fallow audit 与 build 的适用性。

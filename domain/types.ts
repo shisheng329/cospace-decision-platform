@@ -28,10 +28,14 @@ export type SiteConfig = {
   mock?: boolean;
   name: LocalizedText;
   description: LocalizedText;
+  campus?: LocalizedText;
+  location?: LocalizedText;
   widthM: number;
   heightM: number;
+  areaM2?: number;
   northAngleDeg: number;
   basemapAssetId?: string;
+  sourceNote?: string;
 };
 
 export type GridCellRef = {
@@ -64,22 +68,35 @@ export type BaseUnit = {
   description: LocalizedText;
   category: Exclude<UnitCategory, "custom">;
   footprint: { w: number; h: number };
-  heightM: number;
-  color: string;
+  floors?: number;
+  heightM?: number;
+  previewImage: string;
+  visualModel: string;
+  fallbackColor?: string;
+  rotatable: boolean;
+  canBeUsedAlone: boolean;
+  canStack: boolean;
   tags: LocalizedText[];
   metrics: Record<string, number>;
 };
 
 export type SpaceUnitComposition = {
+  instanceId: string;
   baseUnitId: string;
   quantity: number;
   offset: { x: number; y: number };
+  z: number;
   rotationDeg: number;
+  scale: number;
+  role: string;
+  required: boolean;
+  replaceable: boolean;
+  replacementGroup?: string;
 };
 
 export type SiteGeometry = {
   footprintCells: GridCellRef[];
-  heightM: number;
+  heightM?: number;
   simplifiedVolumeM3?: number;
 };
 
@@ -91,7 +108,8 @@ export type SpaceUnit = {
   description: LocalizedText;
   category: UnitCategory;
   footprint: { w: number; h: number };
-  heightM: number;
+  floors?: number;
+  heightM?: number;
   previewImage: string;
   visualModel: string;
   simulationGeometry: SiteGeometry;
@@ -100,7 +118,7 @@ export type SpaceUnit = {
   tags: LocalizedText[];
   metrics: Record<string, number>;
   supportedSimulationLayers: SimulationLayerType[];
-  color: string;
+  fallbackColor?: string;
 };
 
 export type PlacedSpaceUnit = {
@@ -110,6 +128,23 @@ export type PlacedSpaceUnit = {
   col: number;
   rotationDeg: number;
   locked?: boolean;
+};
+
+export type BaseUnitPlacement = {
+  id: string;
+  baseUnitId: string;
+  row: number;
+  col: number;
+  rotationDeg: number;
+};
+
+export type BaseUnitCompositionDraft = {
+  id: string;
+  projectId: string;
+  name: string;
+  placedUnits: BaseUnitPlacement[];
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type DesignLayout = {

@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useState } from "react";
 import type { ParticipantRole, Project } from "@/domain/types";
@@ -28,7 +28,10 @@ export function StudioPage({ project }: { project: Project }) {
   const [saveMessage, setSaveMessage] = useState("");
 
   useEffect(() => {
-    setInitialLayout(project);
+    const compatibleDesign = new LocalStorageDesignRepository()
+      .listDesigns(project.id)
+      .find((design) => design.projectVersion === project.projectVersion);
+    setInitialLayout(project, compatibleDesign?.placedUnits);
   }, [project, setInitialLayout]);
 
   function saveDesign() {

@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import Link from "next/link";
 import { Box, FolderOpen, Gauge, Home, Layers, Settings, SlidersHorizontal, Users, Wrench } from "lucide-react";
@@ -24,6 +24,9 @@ export function ProjectNav({ project }: { project: Project }) {
   const router = useRouter();
   const { locale, t, ui } = useLocale();
   const [pendingHref, setPendingHref] = useState<string>();
+  const dataLabel = project.dataStatus === "mixed"
+    ? (locale === "zh" ? "真实资源 / 测试评分" : "Real assets / Test scoring")
+    : ui("mockData");
 
   function itemHref(suffix: string) {
     return `/projects/${project.id}${suffix}`;
@@ -53,7 +56,7 @@ export function ProjectNav({ project }: { project: Project }) {
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             <h1 className="truncate text-sm font-bold text-slate-950">{t(project.name)}</h1>
-            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">{ui("mockData")}</span>
+            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">{dataLabel}</span>
             <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700">{ui("coDesignPhase")}</span>
           </div>
         </div>

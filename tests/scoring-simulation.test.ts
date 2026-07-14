@@ -23,8 +23,8 @@ describe("scoring and simulation engines", () => {
     const project = await getProject();
     const engine = new ScoringEngine();
     const simulationEngine = new SimulationEngine();
-    const greenLayout = { placedUnits: [{ id: "placed-green", spaceUnitId: "space-green-yard", row: 1, col: 1, rotationDeg: 0 }] };
-    const towerLayout = { placedUnits: [{ id: "placed-tower", spaceUnitId: "space-residential-tower", row: 1, col: 1, rotationDeg: 0 }] };
+    const greenLayout = { placedUnits: [{ id: "placed-green", spaceUnitId: "land-social-event", row: 1, col: 1, rotationDeg: 0 }] };
+    const towerLayout = { placedUnits: [{ id: "placed-tower", spaceUnitId: "arch-life-leisure", row: 1, col: 1, rotationDeg: 0 }] };
 
     const greenScore = engine.calculate(project, greenLayout, project.scoringRuleSet, simulationEngine.run(project, greenLayout, project.simulationRuleSet));
     const towerScore = engine.calculate(project, towerLayout, project.scoringRuleSet, simulationEngine.run(project, towerLayout, project.simulationRuleSet));
@@ -42,7 +42,7 @@ describe("scoring and simulation engines", () => {
 
   it("returns ready mock simulation layers within the 0-100 range", async () => {
     const project = await getProject();
-    const layout = { placedUnits: [{ id: "placed-1", spaceUnitId: "space-learning-hub", row: 1, col: 1, rotationDeg: 0 }] };
+    const layout = { placedUnits: [{ id: "placed-1", spaceUnitId: "arch-study-knowledge", row: 1, col: 1, rotationDeg: 0 }] };
     const result = new SimulationEngine().run(project, layout, project.simulationRuleSet);
 
     expect(result.mock).toBe(true);

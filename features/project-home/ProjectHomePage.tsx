@@ -36,7 +36,7 @@ export function ProjectHomePage({ project }: { project: Project }) {
           <Card className="p-6">
             <div className="mb-3 flex flex-wrap gap-2 text-xs">
               <span className="rounded-full bg-emerald-50 px-2 py-1 font-bold text-emerald-700">{project.status}</span>
-              <span className="rounded-full bg-amber-50 px-2 py-1 font-bold text-amber-700">{locale === "zh" ? "Mock 数据 / 示例项目" : "Mock data / Demo project"}</span>
+              <span className="rounded-full bg-emerald-50 px-2 py-1 font-bold text-emerald-700">{locale === "zh" ? "真实资源 / 测试评分" : "Real assets / Test scoring"}</span>
               <span className="rounded-full bg-blue-50 px-2 py-1 font-bold text-blue-700">{locale === "zh" ? "方案共创阶段" : "Co-design phase"}</span>
             </div>
             <h1 className="text-3xl font-extrabold tracking-tight text-slate-950">{t(project.name)}</h1>
@@ -51,8 +51,8 @@ export function ProjectHomePage({ project }: { project: Project }) {
             <div className="flex items-center gap-2 text-sm font-bold text-slate-900"><CalendarClock size={18} /> {locale === "zh" ? "当前阶段" : "Current phase"}</div>
             <p className="mt-3 text-sm leading-6 text-slate-500">
               {locale === "zh"
-                ? "当前项目用于演示空间单元布置、mock 评分、mock 模拟图层和本地方案保存。暂不接真实后端、登录或高精度仿真。"
-                : "This project demonstrates SpaceUnit placement, mock scoring, mock simulation layers, and local design saving. It does not connect real backend, login, or high-fidelity simulation yet."}
+                ? "当前项目已接入真实场地、Base Unit、Space Unit、模型和预览图；评分与模拟图层仍为开发测试结果。暂不接真实后端、登录或高精度分析。"
+                : "This project uses real site, BaseUnit, SpaceUnit, model, and preview assets. Scoring and simulation layers remain development-only test results; backend, login, and high-fidelity analysis are not connected yet."}
             </p>
             <p className="mt-3 text-xs text-slate-400">{locale === "zh" ? "最近更新时间" : "Updated"}: {new Date(project.updatedAt).toLocaleString()}</p>
           </Card>

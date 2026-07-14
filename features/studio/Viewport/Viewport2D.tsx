@@ -1,10 +1,11 @@
-﻿"use client";
+"use client";
 
 import { useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import type { PlacementStatus, Project } from "@/domain/types";
-import { getPlacedCells, getRotatedFootprint, validatePlacement } from "@/engines/geometry-engine";
+import { getPlacedCells, getRotatedFootprintCells, validatePlacement } from "@/engines/geometry-engine";
 import { useLocale } from "@/components/layout/LocaleProvider";
+import { getUnitDisplayColor } from "../unit-presentation";
 import { getUnitByPlacement, useStudioStore } from "../studio-store";
 
 const cellPx = 34;
@@ -43,6 +44,7 @@ export function Viewport2D({ project }: { project: Project }) {
   const selectedUnit = project.spaceUnits.find((unit) => unit.id === selectedSpaceUnitId);
   const previewPlacement = selectedUnit && hoverCell ? { id: "__preview", row: hoverCell.row, col: hoverCell.col, rotationDeg: 0 } : undefined;
   const previewStatus = selectedUnit && previewPlacement ? validatePlacement(project, placedUnits, selectedUnit, previewPlacement) : undefined;
+  const previewCells = selectedUnit ? getRotatedFootprintCells(selectedUnit, 0) : [];
 
   const occupiedByCell = useMemo(() => {
     const map = new Map<string, string>();
@@ -104,7 +106,6 @@ export function Viewport2D({ project }: { project: Project }) {
         : `Placing: ${t(selectedUnit.name)}, Esc to exit`
     : t(statusText.idle);
   const statusPillClass = previewStatus === "valid" ? statusClass.valid : previewStatus ? statusClass.conflict : selectedUnit ? statusClass.placing : statusClass.idle;
-  const previewFootprint = selectedUnit ? getRotatedFootprint(selectedUnit, 0) : undefined;
 
   return (
     <div
@@ -127,13 +128,11 @@ export function Viewport2D({ project }: { project: Project }) {
       <div className="mx-auto w-max rounded-lg border border-slate-300 bg-white p-5 shadow-panel" style={{ transform: `scale(${viewportScale})`, transformOrigin: "top center" }}>
         <div className="mb-3 flex items-center justify-between gap-4 text-xs text-slate-500">
           <span>2D Grid / {project.site.widthM}m x {project.site.heightM}m</span>
-          <span className={`rounded-full px-2 py-1 font-bold ${statusPillClass}`}>
-            {statusLabel}
-          </span>
+          <span className={`rounded-full px-2 py-1 font-bold ${statusPillClass}`}>{statusLabel}</span>
         </div>
         <div
           ref={gridRef}
-          className="relative grid border border-slate-300 bg-slate-50"
+          className="relative grid overflow-hidden border border-slate-300 bg-slate-50"
           onMouseMove={(event) => updateHoverFromPointer(event.clientX, event.clientY)}
           style={{ gridTemplateColumns: `repeat(${project.grid.cols}, ${cellPx}px)`, gridTemplateRows: `repeat(${project.grid.rows}, ${cellPx}px)` }}
         >
@@ -149,26 +148,25 @@ export function Viewport2D({ project }: { project: Project }) {
                 onContextMenu={(event) => {
                   event.preventDefault();
                   const placedId = occupiedByCell.get(`${row}:${col}`);
-                  if (placedId) {
-                    selectPlacedUnit(placedId);
-                  }
+                  if (placedId) selectPlacedUnit(placedId);
                   setContextMenu({ visible: true, x: event.clientX, y: event.clientY, placedId, cell: { row, col } });
                 }}
-                className={`border border-slate-200 text-[9px] ${blocked ? "bg-slate-300" : "bg-white hover:bg-blue-50"}`}
+                className={`border border-slate-200 text-[9px] ${blocked ? "bg-slate-300 text-slate-500" : "bg-white hover:bg-blue-50"}`}
                 style={{ width: cellPx, height: cellPx }}
               >
                 {project.grid.showCellLabels ? `${row + 1}-${col + 1}` : ""}
               </button>
             );
           })}
-          {placedUnits.map((placed) => {
+          {placedUnits.flatMap((placed) => {
             const unit = getUnitByPlacement(project, placed);
-            if (!unit) return null;
-            const footprint = getRotatedFootprint(unit, placed.rotationDeg);
-            return (
+            if (!unit) return [];
+            const color = getUnitDisplayColor(unit);
+            return getPlacedCells(unit, placed).map((cell, index) => (
               <button
-                key={placed.id}
+                key={`${placed.id}-${cell.row}-${cell.col}`}
                 type="button"
+                aria-label={t(unit.name)}
                 onClick={(event) => {
                   event.stopPropagation();
                   selectPlacedUnit(placed.id);
@@ -178,20 +176,23 @@ export function Viewport2D({ project }: { project: Project }) {
                   selectPlacedUnit(placed.id);
                   setContextMenu({ visible: true, x: event.clientX, y: event.clientY, placedId: placed.id });
                 }}
-                className={`absolute flex items-center justify-center rounded-md border-2 px-1 text-center text-[10px] font-bold text-white shadow-sm ${selectedPlacedId === placed.id ? "border-slate-950 ring-2 ring-slate-900/20" : "border-white/70"}`}
-                style={{ left: placed.col * cellPx, top: placed.row * cellPx, width: footprint.w * cellPx, height: footprint.h * cellPx, backgroundColor: unit.color }}
+                className={`absolute z-10 flex items-center justify-center border text-center text-[8px] font-bold leading-3 text-white shadow-sm ${selectedPlacedId === placed.id ? "border-slate-950 ring-1 ring-slate-900/20" : "border-white/70"}`}
+                style={{ left: cell.col * cellPx, top: cell.row * cellPx, width: cellPx, height: cellPx, backgroundColor: color }}
                 title={`${t(unit.name)} / ${placed.rotationDeg}deg`}
               >
-                {t(unit.name)}
+                {index === 0 ? <span className="line-clamp-2 px-0.5">{t(unit.name)}</span> : null}
               </button>
-            );
+            ));
           })}
-          {selectedUnit && hoverCell && previewFootprint && previewStatus === "valid" ? (
-            <div className="pointer-events-none absolute rounded-md border-2 border-blue-500 bg-blue-500/20" style={{ left: hoverCell.col * cellPx, top: hoverCell.row * cellPx, width: previewFootprint.w * cellPx, height: previewFootprint.h * cellPx }} />
-          ) : null}
-          {selectedUnit && hoverCell && previewFootprint && previewStatus && previewStatus !== "valid" ? (
-            <div className="pointer-events-none absolute rounded-md border-2 border-rose-500 bg-rose-500/25" style={{ left: hoverCell.col * cellPx, top: hoverCell.row * cellPx, width: previewFootprint.w * cellPx, height: previewFootprint.h * cellPx }} />
-          ) : null}
+          {selectedUnit && hoverCell
+            ? previewCells.map((cell) => (
+                <div
+                  key={`preview-${cell.row}-${cell.col}`}
+                  className={`pointer-events-none absolute z-20 border-2 ${previewStatus === "valid" ? "border-blue-500 bg-blue-500/20" : "border-rose-500 bg-rose-500/25"}`}
+                  style={{ left: (hoverCell.col + cell.col) * cellPx, top: (hoverCell.row + cell.row) * cellPx, width: cellPx, height: cellPx }}
+                />
+              ))
+            : null}
         </div>
         <div className="mt-3 text-[11px] text-slate-400">
           {locale === "zh" ? "滚轮缩放画布；按住鼠标中键平移；右键已放置单元打开操作菜单。" : "Wheel to zoom; hold middle mouse to pan; right-click placed units for actions."}

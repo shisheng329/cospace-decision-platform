@@ -1,16 +1,26 @@
 {
-  "id": "dtwin-site-wut-student-community",
-  "mock": true,
+  "id": "dtwin-site-wut-nanhu",
+  "mock": false,
   "name": {
-    "zh": "DTwin 学生社区示范场地",
-    "en": "DTwin Student Community Demonstration Site"
+    "zh": "武汉理工大学南湖校区卓越社区前场地",
+    "en": "WUT Nanhu Student Community Site"
   },
   "description": {
-    "zh": "Prototype 0.1 mock 场地数据，仅用于演示平台流程。",
-    "en": "Prototype 0.1 mock site data for demonstrating the platform flow."
+    "zh": "位于南湖校区东南侧，卓越社区前未开发空地。",
+    "en": ""
+  },
+  "campus": {
+    "zh": "南湖校区",
+    "en": ""
+  },
+  "location": {
+    "zh": "卓越社区前",
+    "en": ""
   },
   "widthM": 216,
   "heightM": 156,
+  "areaM2": 33696,
   "northAngleDeg": 0,
-  "basemapAssetId": "dtwin-basemap-placeholder"
+  "basemapAssetId": "dtwin-basemap-placeholder",
+  "sourceNote": "论文第3章：长约216m、宽约156m、总面积33696㎡"
 }

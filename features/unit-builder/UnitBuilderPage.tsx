@@ -8,6 +8,7 @@ import { useLocale } from "@/components/layout/LocaleProvider";
 import { ProjectNav } from "@/components/layout/ProjectNav";
 import type { BaseUnit, BaseUnitPlacement, Project } from "@/domain/types";
 import { getPlacedGridCells, getRectFootprintCells, isEditableShortcutTarget, offsetPlacement, rotatePlacementAroundCenter, validateGridEditPlacement } from "@/engines/grid-edit-engine";
+import { gridPlacementCenterToWorld } from "@/engines/grid-coordinate-engine";
 import { ThreeModelCanvas, type ThreeModelInstance } from "@/features/studio/Viewport/ThreeModelCanvas";
 import { getUnitDisplayColor, formatUnitHeight } from "@/features/studio/unit-presentation";
 import { LocalStorageUnitCompositionRepository } from "@/repositories";
@@ -110,11 +111,12 @@ export function UnitBuilderPage({ project }: { project: Project }) {
     const unit = project.baseUnits.find((item) => item.id === placement.baseUnitId);
     if (!unit) return [];
     const footprint = rotatedFootprint(unit, placement.rotationDeg);
+    const position = gridPlacementCenterToWorld({ row: placement.row, col: placement.col, footprint: unit.footprint, rotationDeg: placement.rotationDeg });
     return [{
       id: placement.id,
       url: unit.visualModel,
-      x: placement.col + footprint.w / 2,
-      z: placement.row + footprint.h / 2,
+      x: position.x,
+      z: position.z,
       footprint,
       rotationDeg: placement.rotationDeg,
       heightM: unit.heightM,

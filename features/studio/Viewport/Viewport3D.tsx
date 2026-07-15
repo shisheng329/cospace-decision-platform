@@ -1,12 +1,39 @@
 "use client";
 
 import { useMemo } from "react";
-import type { Project } from "@/domain/types";
+import type { BaseUnit, Project, SpaceUnitComposition } from "@/domain/types";
 import { getRotatedFootprint } from "@/engines/geometry-engine";
+import { gridPlacementCenterToWorld } from "@/engines/grid-coordinate-engine";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { getUnitByPlacement, useStudioStore } from "../studio-store";
 import { getUnitDisplayColor } from "../unit-presentation";
 import { ThreeModelCanvas, type ThreeModelInstance } from "./ThreeModelCanvas";
+
+function baseUnitById(project: Project, baseUnitId: string): BaseUnit | undefined {
+  return project.baseUnits.find((unit) => unit.id === baseUnitId);
+}
+
+function componentModel(project: Project, placed: { id: string; row: number; col: number; rotationDeg: number }, component: SpaceUnitComposition): ThreeModelInstance | undefined {
+  const baseUnit = baseUnitById(project, component.baseUnitId);
+  if (!baseUnit) return undefined;
+  const rotationDeg = (placed.rotationDeg + component.rotationDeg) % 360;
+  const position = gridPlacementCenterToWorld({
+    row: placed.row + component.offset.y,
+    col: placed.col + component.offset.x,
+    footprint: baseUnit.footprint,
+    rotationDeg
+  });
+  return {
+    id: `${placed.id}-${component.instanceId}`,
+    url: baseUnit.visualModel,
+    x: position.x,
+    z: position.z,
+    footprint: rotationDeg % 180 === 0 ? baseUnit.footprint : { w: baseUnit.footprint.h, h: baseUnit.footprint.w },
+    rotationDeg,
+    heightM: baseUnit.heightM,
+    fallbackColor: getUnitDisplayColor(baseUnit)
+  };
+}
 
 export function Viewport3D({ project }: { project: Project }) {
   const { locale } = useLocale();
@@ -16,12 +43,22 @@ export function Viewport3D({ project }: { project: Project }) {
     return placedUnits.flatMap((placed) => {
       const unit = getUnitByPlacement(project, placed);
       if (!unit) return [];
+      if (unit.source === "custom" && unit.composition.length > 0) {
+        return unit.composition.flatMap((component) => componentModel(project, placed, component) ?? []);
+      }
       const footprint = getRotatedFootprint(unit, placed.rotationDeg);
+      const position = gridPlacementCenterToWorld({
+        row: placed.row,
+        col: placed.col,
+        footprint: unit.footprint,
+        footprintCells: unit.simulationGeometry.footprintCells,
+        rotationDeg: placed.rotationDeg
+      });
       return [{
         id: placed.id,
         url: unit.visualModel,
-        x: placed.col + footprint.w / 2,
-        z: placed.row + footprint.h / 2,
+        x: position.x,
+        z: position.z,
         footprint,
         rotationDeg: placed.rotationDeg,
         heightM: unit.heightM,

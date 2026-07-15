@@ -6,6 +6,7 @@ import { useEffect, useMemo } from "react";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import type { SpaceUnit } from "@/domain/types";
 import { ThreeModelCanvas, type ThreeModelInstance } from "@/features/studio/Viewport/ThreeModelCanvas";
+import { gridPlacementCenterToWorld } from "@/engines/grid-coordinate-engine";
 import { getUnitDisplayColor } from "@/features/studio/unit-presentation";
 import { FootprintPreview } from "./FootprintPreview";
 import { categoryLabel, formatAreaM2, formatBounds, formatCapacity, formatFloors, formatGridCells, formatLengthM, formatRatio } from "./unit-formatters";
@@ -19,16 +20,19 @@ export function SpaceUnitDetailDialog({ unit, onClose }: SpaceUnitDetailDialogPr
   const { locale, t } = useLocale();
   const color = getUnitDisplayColor(unit);
   const occupiedCount = unit.simulationGeometry.footprintCells.length;
-  const model = useMemo<ThreeModelInstance[]>(() => [{
+  const model = useMemo<ThreeModelInstance[]>(() => {
+    const position = gridPlacementCenterToWorld({ row: 0, col: 0, footprint: unit.footprint, footprintCells: unit.simulationGeometry.footprintCells, rotationDeg: 0 });
+    return [{
     id: unit.id,
     url: unit.visualModel,
-    x: unit.footprint.w / 2,
-    z: unit.footprint.h / 2,
+    x: position.x,
+    z: position.z,
     footprint: unit.footprint,
     rotationDeg: 0,
     heightM: unit.heightM,
     fallbackColor: color
-  }], [color, unit]);
+  }];
+  }, [color, unit]);
 
   const detailRows = [
     [locale === "zh" ? "单元类型" : "Type", categoryLabel(unit.category, locale)],

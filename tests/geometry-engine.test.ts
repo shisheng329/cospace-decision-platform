@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { getPlacedCells, getRotatedFootprintCells, validatePlacement } from "../engines/geometry-engine";
+import type { PlatformLimits } from "../domain/types";
+import { getPlacedCells, getRotatedFootprintCells, isAllowedCell, validatePlacement } from "../engines/geometry-engine";
 import { JsonProjectRepository } from "../repositories";
 
 async function getFixture() {
@@ -86,4 +87,28 @@ describe("geometry-engine", () => {
 
     expect(validatePlacement(project, placedUnits, singleCellUnit, { id: "draft", row: 4, col: 0, rotationDeg: 0 })).toBe("invalid_by_rule");
   });
+  it("checks allowed cells consistently for boundaries, blocked cells, and explicit allow-lists", async () => {
+    const { project } = await getFixture();
+    const openGrid = { ...project.grid, rows: 2, cols: 2, blockedCells: [], allowedCells: [] };
+    const explicitGrid = { ...openGrid, allowedCells: [{ row: 1, col: 1 }] };
+    const blockedGrid = { ...openGrid, blockedCells: [{ row: 0, col: 1 }] };
+
+    expect(isAllowedCell(openGrid, { row: 0, col: 0 })).toBe(true);
+    expect(isAllowedCell(openGrid, { row: -1, col: 0 })).toBe(false);
+    expect(isAllowedCell(openGrid, { row: 2, col: 0 })).toBe(false);
+    expect(isAllowedCell(blockedGrid, { row: 0, col: 1 })).toBe(false);
+    expect(isAllowedCell(explicitGrid, { row: 1, col: 1 })).toBe(true);
+    expect(isAllowedCell(explicitGrid, { row: 0, col: 0 })).toBe(false);
+  });
+
+  it("keeps platform-level limits as an explicit domain contract", () => {
+    const limits: PlatformLimits = {
+      maxDesignsPerProject: 50,
+      maxProjectsPerUser: 5
+    };
+
+    expect(limits.maxProjectsPerUser).toBeGreaterThan(0);
+    expect(limits.maxDesignsPerProject).toBeGreaterThan(limits.maxProjectsPerUser);
+  });
 });
+

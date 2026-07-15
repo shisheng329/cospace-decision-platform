@@ -2,7 +2,8 @@
 
 import { create } from "zustand";
 import type { PlacedSpaceUnit, Project, ScoreResult, SimulationLayerType, SimulationResult, SpaceUnit, ViewMode } from "@/domain/types";
-import { validatePlacement } from "@/engines/geometry-engine";
+import { getRotatedFootprintCells, validatePlacement } from "@/engines/geometry-engine";
+import { offsetPlacement, rotatePlacementAroundCenter } from "@/engines/grid-edit-engine";
 import { ScoringEngine } from "@/engines/scoring-engine";
 import { SimulationEngine } from "@/engines/simulation-engine";
 
@@ -21,13 +22,21 @@ type StudioState = {
   scoreResult?: ScoreResult;
   simulationResult?: SimulationResult;
   contextMenu: ContextMenuState;
+  clipboardPlacedUnit?: PlacedSpaceUnit;
+  historyPast: PlacedSpaceUnit[][];
+  historyFuture: PlacedSpaceUnit[][];
   setInitialLayout: (project: Project, initialPlacedUnits?: PlacedSpaceUnit[]) => void;
   selectSpaceUnit: (spaceUnitId?: string) => void;
   selectPlacedUnit: (placedId?: string) => void;
   placeSpaceUnit: (project: Project, row: number, col: number) => string;
+  movePlacedSpaceUnit: (project: Project, placedId: string, row: number, col: number) => string;
   rotateSelectedSpaceUnit: (project: Project) => void;
   deleteSelectedSpaceUnit: (project: Project) => void;
+  copySelectedSpaceUnit: () => void;
+  pasteCopiedSpaceUnit: (project: Project, cell?: { row: number; col: number }) => void;
   duplicateSelectedSpaceUnit: (project: Project) => void;
+  undo: (project: Project) => void;
+  redo: (project: Project) => void;
   setViewMode: (viewMode: ViewMode) => void;
   toggleRotationMode: () => void;
   setViewportScale: (scale: number) => void;
@@ -39,6 +48,7 @@ type StudioState = {
 
 const simulationEngine = new SimulationEngine();
 const scoringEngine = new ScoringEngine();
+const maxHistory = 50;
 
 function compute(project: Project, placedUnits: PlacedSpaceUnit[]) {
   const simulationResult = simulationEngine.run(project, { placedUnits }, project.simulationRuleSet);
@@ -50,6 +60,30 @@ function clampScale(scale: number) {
   return Math.max(0.6, Math.min(1.8, scale));
 }
 
+function withHistory(historyPast: PlacedSpaceUnit[][], placedUnits: PlacedSpaceUnit[]) {
+  return [...historyPast, placedUnits].slice(-maxHistory);
+}
+
+function commitPlacedUnits(project: Project, placedUnits: PlacedSpaceUnit[], selectedPlacedId?: string) {
+  const current = useStudioStore.getState();
+  useStudioStore.setState({
+    placedUnits,
+    selectedPlacedId,
+    selectedSpaceUnitId: undefined,
+    historyPast: withHistory(current.historyPast, current.placedUnits),
+    historyFuture: [],
+    ...compute(project, placedUnits)
+  });
+}
+
+function findUnit(project: Project, placed: PlacedSpaceUnit | undefined) {
+  return project.spaceUnits.find((unit) => unit.id === placed?.spaceUnitId);
+}
+
+function makePlacedId(prefix: string, unitId: string) {
+  return `${prefix}-${unitId}-${Date.now()}-${Math.round(Math.random() * 10000)}`;
+}
+
 export const useStudioStore = create<StudioState>((set, get) => ({
   placedUnits: [],
   viewMode: "2d",
@@ -57,11 +91,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   viewportScale: 1,
   activeLayers: {},
   contextMenu: { visible: false },
+  historyPast: [],
+  historyFuture: [],
   setInitialLayout: (project, initialPlacedUnits = []) => {
     const validUnitIds = new Set(project.spaceUnits.map((unit) => unit.id));
     const placedUnits = initialPlacedUnits.filter((placed) => validUnitIds.has(placed.spaceUnitId));
     const activeLayers = Object.fromEntries(project.simulationRuleSet.layers.map((layer) => [layer.id, layer.defaultVisible]));
-    set({ placedUnits, activeLayers, ...compute(project, placedUnits) });
+    set({ placedUnits, activeLayers, selectedPlacedId: undefined, selectedSpaceUnitId: undefined, historyPast: [], historyFuture: [], clipboardPlacedUnit: undefined, ...compute(project, placedUnits) });
   },
   selectSpaceUnit: (spaceUnitId) => set({ selectedSpaceUnitId: spaceUnitId, selectedPlacedId: undefined, contextMenu: { visible: false } }),
   selectPlacedUnit: (placedId) => set({ selectedPlacedId: placedId, selectedSpaceUnitId: undefined, contextMenu: { visible: false } }),
@@ -72,7 +108,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       return "invalid_by_rule";
     }
     const draft: PlacedSpaceUnit = {
-      id: `placed-${selectedUnit.id}-${Date.now()}`,
+      id: makePlacedId("placed", selectedUnit.id),
       spaceUnitId: selectedUnit.id,
       row,
       col,
@@ -83,36 +119,94 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       return status;
     }
     const placedUnits = [...get().placedUnits, draft];
-    set({ placedUnits, selectedPlacedId: draft.id, selectedSpaceUnitId, ...compute(project, placedUnits) });
+    const current = get();
+    set({ placedUnits, selectedPlacedId: draft.id, selectedSpaceUnitId, historyPast: withHistory(current.historyPast, current.placedUnits), historyFuture: [], ...compute(project, placedUnits) });
+    return status;
+  },
+  movePlacedSpaceUnit: (project, placedId, row, col) => {
+    const current = get().placedUnits.find((placed) => placed.id === placedId);
+    const unit = findUnit(project, current);
+    if (!current || !unit) return "invalid_by_rule";
+    const draft = { ...current, row, col };
+    const status = validatePlacement(project, get().placedUnits, unit, draft);
+    if (status !== "valid") return status;
+    const placedUnits = get().placedUnits.map((placed) => (placed.id === placedId ? draft : placed));
+    commitPlacedUnits(project, placedUnits, placedId);
     return status;
   },
   rotateSelectedSpaceUnit: (project) => {
     const selectedPlacedId = get().selectedPlacedId;
     if (!selectedPlacedId) return;
     const current = get().placedUnits.find((placed) => placed.id === selectedPlacedId);
-    const unit = project.spaceUnits.find((candidate) => candidate.id === current?.spaceUnitId);
+    const unit = findUnit(project, current);
     if (!current || !unit || !unit.rotatable) return;
-    const rotated = { ...current, rotationDeg: (current.rotationDeg + 90) % 360 };
+    const rotated = rotatePlacementAroundCenter(getRotatedFootprintCells(unit, 0), unit.footprint, current);
     const status = validatePlacement(project, get().placedUnits, unit, rotated);
     if (status !== "valid") return;
     const placedUnits = get().placedUnits.map((placed) => (placed.id === selectedPlacedId ? rotated : placed));
-    set({ placedUnits, ...compute(project, placedUnits), contextMenu: { visible: false } });
+    commitPlacedUnits(project, placedUnits, selectedPlacedId);
+    set({ contextMenu: { visible: false } });
   },
   deleteSelectedSpaceUnit: (project) => {
     const selectedPlacedId = get().selectedPlacedId;
     if (!selectedPlacedId) return;
     const placedUnits = get().placedUnits.filter((placed) => placed.id !== selectedPlacedId);
-    set({ placedUnits, selectedPlacedId: undefined, ...compute(project, placedUnits), contextMenu: { visible: false } });
+    commitPlacedUnits(project, placedUnits, undefined);
+    set({ contextMenu: { visible: false } });
   },
-  duplicateSelectedSpaceUnit: (project) => {
+  copySelectedSpaceUnit: () => {
     const selectedPlacedId = get().selectedPlacedId;
     const source = get().placedUnits.find((placed) => placed.id === selectedPlacedId);
-    const unit = project.spaceUnits.find((candidate) => candidate.id === source?.spaceUnitId);
+    if (!source) return;
+    set({ clipboardPlacedUnit: source, contextMenu: { visible: false } });
+  },
+  pasteCopiedSpaceUnit: (project, cell) => {
+    const source = get().clipboardPlacedUnit;
+    const unit = findUnit(project, source);
     if (!source || !unit) return;
-    const draft = { ...source, id: `placed-copy-${Date.now()}`, row: source.row + 1, col: source.col + 1 };
-    if (validatePlacement(project, get().placedUnits, unit, draft) !== "valid") return;
+    const id = makePlacedId("placed-copy", source.spaceUnitId);
+    const candidates: PlacedSpaceUnit[] = cell
+      ? [{ ...source, id, row: cell.row, col: cell.col }]
+      : Array.from({ length: 6 }, (_, index) => offsetPlacement(source, id, index + 1));
+    const draft = candidates.find((candidate) => validatePlacement(project, get().placedUnits, unit, candidate) === "valid");
+    if (!draft) return;
     const placedUnits = [...get().placedUnits, draft];
-    set({ placedUnits, selectedPlacedId: draft.id, ...compute(project, placedUnits), contextMenu: { visible: false } });
+    commitPlacedUnits(project, placedUnits, draft.id);
+    set({ contextMenu: { visible: false } });
+  },
+  duplicateSelectedSpaceUnit: (project) => {
+    get().copySelectedSpaceUnit();
+    get().pasteCopiedSpaceUnit(project);
+  },
+  undo: (project) => {
+    const historyPast = get().historyPast;
+    const previous = historyPast[historyPast.length - 1];
+    if (!previous) return;
+    const placedUnits = previous;
+    set({
+      placedUnits,
+      selectedPlacedId: undefined,
+      selectedSpaceUnitId: undefined,
+      historyPast: historyPast.slice(0, -1),
+      historyFuture: [get().placedUnits, ...get().historyFuture].slice(0, maxHistory),
+      contextMenu: { visible: false },
+      ...compute(project, placedUnits)
+    });
+  },
+  redo: (project) => {
+    const historyFuture = get().historyFuture;
+    const next = historyFuture[0];
+    if (!next) return;
+    const placedUnits = next;
+    set({
+      placedUnits,
+      selectedPlacedId: undefined,
+      selectedSpaceUnitId: undefined,
+      historyPast: withHistory(get().historyPast, get().placedUnits),
+      historyFuture: historyFuture.slice(1),
+      contextMenu: { visible: false },
+      ...compute(project, placedUnits)
+    });
   },
   setViewMode: (viewMode) => set({ viewMode, rotationMode: viewMode === "2d" ? false : get().rotationMode }),
   toggleRotationMode: () => set({ rotationMode: get().viewMode === "2d" ? false : !get().rotationMode }),

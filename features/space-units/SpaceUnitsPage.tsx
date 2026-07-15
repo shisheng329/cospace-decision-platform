@@ -8,14 +8,16 @@ import { Card, SectionTitle } from "@/components/ui/Card";
 import type { Project, SpaceUnit } from "@/domain/types";
 import { categoryLabel, formatGridCells, formatLengthM } from "./unit-formatters";
 import { SpaceUnitDetailDialog } from "./SpaceUnitDetailDialog";
+import { useProjectWithUserSpaceUnits } from "./useProjectWithUserSpaceUnits";
 
 export function SpaceUnitsPage({ project }: { project: Project }) {
   const { locale, t } = useLocale();
+  const { project: activeProject } = useProjectWithUserSpaceUnits(project);
   const [detailUnit, setDetailUnit] = useState<SpaceUnit>();
 
   return (
     <>
-      <ProjectNav project={project} />
+      <ProjectNav project={activeProject} />
       <div className="mx-auto max-w-7xl px-4 py-8">
         <SectionTitle
           eyebrow={locale === "zh" ? "真实空间单元" : "Real units"}
@@ -23,7 +25,7 @@ export function SpaceUnitsPage({ project }: { project: Project }) {
           description={locale === "zh" ? "SpaceUnit 是 Studio 中直接放置的对象；BaseUnit 用于 Unit Builder 组合。" : "SpaceUnits are placed in Studio; BaseUnits are composed in Unit Builder."}
         />
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {project.spaceUnits.map((unit) => (
+          {activeProject.spaceUnits.map((unit) => (
             <Card key={unit.id} className="overflow-hidden p-0">
               <div className="relative aspect-[4/3] border-b border-slate-200 bg-slate-50">
                 <Image src={unit.previewImage} alt={t(unit.name)} fill sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw" className="object-contain p-3" loading="lazy" />

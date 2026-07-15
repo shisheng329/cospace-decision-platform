@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { ParticipantRole, Project } from "@/domain/types";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { LocalStorageDesignRepository } from "@/repositories";
+import { useProjectWithUserSpaceUnits } from "@/features/space-units/useProjectWithUserSpaceUnits";
 import { useStudioStore } from "./studio-store";
 import { StudioLayout } from "./StudioLayout";
 
@@ -17,6 +18,7 @@ const roleOptions: Array<{ value: ParticipantRole; label: { zh: string; en: stri
 
 export function StudioPage({ project }: { project: Project }) {
   const { locale, t, ui } = useLocale();
+  const { project: activeProject } = useProjectWithUserSpaceUnits(project);
   const setInitialLayout = useStudioStore((state) => state.setInitialLayout);
   const placedUnits = useStudioStore((state) => state.placedUnits);
   const scoreResult = useStudioStore((state) => state.scoreResult);
@@ -29,10 +31,10 @@ export function StudioPage({ project }: { project: Project }) {
 
   useEffect(() => {
     const compatibleDesign = new LocalStorageDesignRepository()
-      .listDesigns(project.id)
-      .find((design) => design.projectVersion === project.projectVersion);
-    setInitialLayout(project, compatibleDesign?.placedUnits);
-  }, [project, setInitialLayout]);
+      .listDesigns(activeProject.id)
+      .find((design) => design.projectVersion === activeProject.projectVersion);
+    setInitialLayout(activeProject, compatibleDesign?.placedUnits);
+  }, [activeProject, setInitialLayout]);
 
   function saveDesign() {
     if (!nickname.trim()) {
@@ -43,8 +45,8 @@ export function StudioPage({ project }: { project: Project }) {
 
     const now = new Date().toISOString();
     new LocalStorageDesignRepository().saveDesign({
-      designId: `design-${project.id}-${Date.now()}`,
-      projectId: project.id,
+      designId: `design-${activeProject.id}-${Date.now()}`,
+      projectId: activeProject.id,
       title: title.trim() || "Untitled CoSpace layout",
       nickname: nickname.trim(),
       role: role || undefined,
@@ -54,9 +56,9 @@ export function StudioPage({ project }: { project: Project }) {
       createdAt: now,
       updatedAt: now,
       schemaVersion: "0.1.0",
-      projectVersion: project.projectVersion,
-      ruleSetVersion: project.scoringRuleSet.version,
-      simulationVersion: project.simulationRuleSet.version
+      projectVersion: activeProject.projectVersion,
+      ruleSetVersion: activeProject.scoringRuleSet.version,
+      simulationVersion: activeProject.simulationRuleSet.version
     });
     setSaveMessage(locale === "zh" ? "方案已保存到 localStorage。" : "Layout saved to localStorage.");
     setSaveOpen(false);
@@ -64,7 +66,7 @@ export function StudioPage({ project }: { project: Project }) {
 
   return (
     <>
-      <StudioLayout project={project} onSave={() => setSaveOpen(true)} />
+      <StudioLayout project={activeProject} onSave={() => setSaveOpen(true)} />
       {saveOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/30 p-4">
           <div className="w-full max-w-md rounded-lg bg-white p-5 shadow-panel">

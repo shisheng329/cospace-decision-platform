@@ -11,6 +11,8 @@ import { getPlacedGridCells, getRectFootprintCells, isEditableShortcutTarget, of
 import { ThreeModelCanvas, type ThreeModelInstance } from "@/features/studio/Viewport/ThreeModelCanvas";
 import { getUnitDisplayColor, formatUnitHeight } from "@/features/studio/unit-presentation";
 import { LocalStorageUnitCompositionRepository } from "@/repositories";
+import { useProjectWithUserSpaceUnits } from "@/features/space-units/useProjectWithUserSpaceUnits";
+import { createSpaceUnitFromComposition } from "./create-space-unit-from-composition";
 
 const builderRows = 6;
 const builderCols = 6;
@@ -65,6 +67,7 @@ type DragDraft = {
 
 export function UnitBuilderPage({ project }: { project: Project }) {
   const { locale, t } = useLocale();
+  const { project: activeProject, userSpaceUnits, saveUserSpaceUnit } = useProjectWithUserSpaceUnits(project);
   const [selectedBaseUnitId, setSelectedBaseUnitId] = useState<string>();
   const [selectedPlacementId, setSelectedPlacementId] = useState<string>();
   const [placementRotation, setPlacementRotation] = useState(0);
@@ -228,16 +231,44 @@ export function UnitBuilderPage({ project }: { project: Project }) {
   }
 
   function saveDraft() {
-    const now = new Date().toISOString();
-    new LocalStorageUnitCompositionRepository().saveDraft({
-      id: draftId,
-      projectId: project.id,
-      name: name.trim() || (locale === "zh" ? "未命名 Base Unit 组合" : "Untitled Base Unit composition"),
-      placedUnits: placements,
-      createdAt,
-      updatedAt: now
-    });
-    setMessage(locale === "zh" ? "组合草稿已保存到本地，刷新后会恢复。" : "Composition draft saved locally and will restore after refresh.");
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setMessage(locale === "zh" ? "\u8bf7\u5148\u586b\u5199\u7ec4\u5408\u540d\u79f0\u3002" : "Enter a composition name first.");
+      return;
+    }
+    if (placements.length === 0) {
+      setMessage(locale === "zh" ? "\u8bf7\u81f3\u5c11\u653e\u7f6e\u4e00\u4e2a Base Unit \u540e\u518d\u4fdd\u5b58\u3002" : "Place at least one BaseUnit before saving.");
+      return;
+    }
+
+    try {
+      const nowDate = new Date();
+      const spaceUnit = createSpaceUnitFromComposition({
+        project: activeProject,
+        placements,
+        name: trimmedName,
+        existingIds: new Set(activeProject.spaceUnits.map((unit) => unit.id)),
+        now: nowDate
+      });
+      saveUserSpaceUnit(spaceUnit);
+      new LocalStorageUnitCompositionRepository().saveDraft({
+        id: draftId,
+        projectId: project.id,
+        name: trimmedName,
+        placedUnits: placements,
+        createdAt,
+        updatedAt: nowDate.toISOString()
+      });
+      setMessage(locale === "zh" ? "\u7ec4\u5408\u5df2\u4fdd\u5b58\u4e3a\u7a7a\u95f4\u5355\u5143\uff0c\u53ef\u5728 Studio \u548c\u7a7a\u95f4\u5355\u5143\u7ba1\u7406\u9875\u4f7f\u7528\u3002" : "Composition saved as a SpaceUnit and is available in Studio and SpaceUnit management.");
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "unknown";
+      const textByCode = {
+        name_required: locale === "zh" ? "\u8bf7\u5148\u586b\u5199\u7ec4\u5408\u540d\u79f0\u3002" : "Enter a composition name first.",
+        empty_composition: locale === "zh" ? "\u8bf7\u81f3\u5c11\u653e\u7f6e\u4e00\u4e2a Base Unit \u540e\u518d\u4fdd\u5b58\u3002" : "Place at least one BaseUnit before saving.",
+        invalid_base_unit_reference: locale === "zh" ? "\u7ec4\u5408\u4e2d\u5b58\u5728\u65e0\u6548 Base Unit\uff0c\u8bf7\u91cd\u65b0\u68c0\u67e5\u3002" : "The composition contains an invalid BaseUnit reference."
+      } as Record<string, string>;
+      setMessage(textByCode[code] ?? (locale === "zh" ? "\u4fdd\u5b58\u5931\u8d25\uff0c\u8bf7\u68c0\u67e5\u7ec4\u5408\u540e\u91cd\u8bd5\u3002" : "Save failed. Check the composition and try again."));
+    }
   }
 
   function onPlacementMouseDown(event: ReactMouseEvent<HTMLButtonElement>, placement: BaseUnitPlacement, cell: { row: number; col: number }) {
@@ -359,6 +390,20 @@ export function UnitBuilderPage({ project }: { project: Project }) {
                   <div className="min-w-0"><div className="text-sm font-bold">{t(unit.name)}</div><div className="mt-1 text-xs text-slate-500">{unit.category === "building" ? (locale === "zh" ? "建筑" : "Building") : (locale === "zh" ? "景观" : "Landscape")} / {formatUnitHeight(unit.heightM, locale)}</div><div className="mt-1 text-[11px] text-slate-400">{unit.id}</div></div>
                 </button>
               ))}
+
+              {userSpaceUnits.length > 0 ? (
+                <div className="mt-4 border-t border-slate-200 pt-3">
+                  <div className="mb-2 text-xs font-bold text-slate-500">{locale === "zh" ? "\u5df2\u4fdd\u5b58 SpaceUnit" : "Saved SpaceUnits"}</div>
+                  <div className="space-y-2">
+                    {userSpaceUnits.map((unit) => (
+                      <div key={unit.id} className="rounded-md border border-blue-100 bg-blue-50 px-3 py-2">
+                        <div className="truncate text-sm font-bold text-slate-900">{t(unit.name)}</div>
+                        <div className="mt-1 text-xs text-slate-500">{unit.footprint.w}{" ? "}{unit.footprint.h} / {unit.simulationGeometry.footprintCells.length} {locale === "zh" ? "\u683c" : "cells"}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </div>
           </section>
 

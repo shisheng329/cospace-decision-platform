@@ -1,20 +1,17 @@
 "use client";
 
 import Image from "next/image";
+import { useState } from "react";
 import { ProjectNav } from "@/components/layout/ProjectNav";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { Card, SectionTitle } from "@/components/ui/Card";
-import type { Project, UnitCategory } from "@/domain/types";
-import { formatUnitHeight } from "@/features/studio/unit-presentation";
-
-const categoryLabels: Record<UnitCategory, { zh: string; en: string }> = {
-  building: { zh: "建筑", en: "Building" },
-  landscape: { zh: "景观", en: "Landscape" },
-  custom: { zh: "自定义", en: "Custom" }
-};
+import type { Project, SpaceUnit } from "@/domain/types";
+import { categoryLabel, formatGridCells, formatLengthM } from "./unit-formatters";
+import { SpaceUnitDetailDialog } from "./SpaceUnitDetailDialog";
 
 export function SpaceUnitsPage({ project }: { project: Project }) {
   const { locale, t } = useLocale();
+  const [detailUnit, setDetailUnit] = useState<SpaceUnit>();
 
   return (
     <>
@@ -36,13 +33,17 @@ export function SpaceUnitsPage({ project }: { project: Project }) {
                   <h2 className="font-bold">{t(unit.name)}</h2>
                   <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700">real assets</span>
                 </div>
-                <p className="mt-2 text-sm text-slate-500">{t(unit.description)}</p>
-                <div className="mt-3 text-xs text-slate-500">{t(categoryLabels[unit.category])} / {unit.simulationGeometry.footprintCells.length} {locale === "zh" ? "格" : "cells"} / {formatUnitHeight(unit.heightM, locale)}</div>
+                <p className="mt-2 line-clamp-2 text-sm text-slate-500">{t(unit.description)}</p>
+                <div className="mt-3 text-xs text-slate-500">{categoryLabel(unit.category, locale)} / {formatGridCells(unit.simulationGeometry.footprintCells.length, locale)} / {formatLengthM(unit.heightM, locale)}</div>
+                <button type="button" onClick={() => setDetailUnit(unit)} className="mt-4 rounded-md bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-100">
+                  {locale === "zh" ? "查看详情" : "View details"}
+                </button>
               </div>
             </Card>
           ))}
         </div>
       </div>
+      {detailUnit ? <SpaceUnitDetailDialog unit={detailUnit} onClose={() => setDetailUnit(undefined)} /> : null}
     </>
   );
 }

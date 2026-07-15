@@ -1,4 +1,5 @@
 import type { BaseUnit, SpaceUnit, UnitCategory } from "@/domain/types";
+import { formatLengthM } from "@/features/space-units/unit-formatters";
 
 const categoryFallbackColors: Record<UnitCategory, string> = {
   building: "#2563eb",
@@ -11,8 +12,5 @@ export function getUnitDisplayColor(unit: Pick<BaseUnit | SpaceUnit, "category" 
 }
 
 export function formatUnitHeight(heightM: number | undefined, locale: "zh" | "en"): string {
-  if (heightM === undefined) {
-    return locale === "zh" ? "不适用" : "N/A";
-  }
-  return `${heightM}m`;
+  return formatLengthM(heightM, locale);
 }

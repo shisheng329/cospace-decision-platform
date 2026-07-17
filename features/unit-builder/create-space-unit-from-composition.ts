@@ -90,7 +90,7 @@ export function createSpaceUnitFromComposition(options: {
     floors: Math.max(...units.map((unit) => unit.floors ?? 0)) || undefined,
     heightM: Math.max(...units.map((unit) => unit.heightM ?? 0)) || undefined,
     previewImage: firstUnit.previewImage,
-    visualModel: firstUnit.visualModel,
+    visualModel: null,
     simulationGeometry: {
       footprintCells: normalizedCells,
       heightM: Math.max(...units.map((unit) => unit.heightM ?? 0)) || undefined

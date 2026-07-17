@@ -10,8 +10,11 @@ export type ThreeModelInstance = {
   url: string;
   x: number;
   z: number;
+  y?: number;
   footprint: { w: number; h: number };
   rotationDeg: number;
+  scale?: number;
+  cellSizeM?: number;
   heightM?: number;
   fallbackColor: string;
 };
@@ -184,8 +187,9 @@ function getFallbackMaterial(color: string) {
 }
 
 function createFallback(instance: ThreeModelInstance) {
-  const height = Math.max(0.15, Math.min(4, (instance.heightM ?? 0.6) / 12));
-  const geometry = new THREE.BoxGeometry(Math.max(0.4, instance.footprint.w * 0.8), height, Math.max(0.4, instance.footprint.h * 0.8));
+  const cellSizeM = instance.cellSizeM ?? 1;
+  const height = Math.max(0.15, instance.heightM ?? 3);
+  const geometry = new THREE.BoxGeometry(Math.max(0.4, instance.footprint.w * cellSizeM * 0.8), height, Math.max(0.4, instance.footprint.h * cellSizeM * 0.8));
   const mesh = new THREE.Mesh(geometry, getFallbackMaterial(instance.fallbackColor));
   mesh.castShadow = quality.shadows;
   mesh.receiveShadow = quality.shadows;
@@ -195,8 +199,9 @@ function createFallback(instance: ThreeModelInstance) {
 }
 
 function createProxy(instance: ThreeModelInstance) {
-  const height = Math.max(0.15, Math.min(1.4, (instance.heightM ?? 3) / 18));
-  const geometry = new THREE.BoxGeometry(Math.max(0.35, instance.footprint.w * 0.86), height, Math.max(0.35, instance.footprint.h * 0.86));
+  const cellSizeM = instance.cellSizeM ?? 1;
+  const height = Math.max(0.15, Math.min(4, instance.heightM ?? 3));
+  const geometry = new THREE.BoxGeometry(Math.max(0.35, instance.footprint.w * cellSizeM * 0.86), height, Math.max(0.35, instance.footprint.h * cellSizeM * 0.86));
   const material = new THREE.MeshBasicMaterial({ color: instance.fallbackColor, opacity: 0.26, transparent: true, depthWrite: false });
   const proxy = new THREE.Mesh(geometry, material);
   proxy.position.set(0, height / 2, 0);
@@ -216,22 +221,16 @@ function createRealObject(asset: LoadedModelAsset, instance: ThreeModelInstance)
     getMaterialList(child.material).forEach(prepareMaterial);
   });
 
-  const targetWidth = Math.max(0.5, instance.footprint.w * 0.86);
-  const targetDepth = Math.max(0.5, instance.footprint.h * 0.86);
-  const scaleX = asset.size.x > 0 ? targetWidth / asset.size.x : 1;
-  const scaleZ = asset.size.z > 0 ? targetDepth / asset.size.z : 1;
-  const scale = Math.min(scaleX, scaleZ);
-  const fittedScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
-
-  object.scale.setScalar(fittedScale);
-  object.position.set(-asset.center.x * fittedScale, -asset.box.min.y * fittedScale, -asset.center.z * fittedScale);
+  object.scale.setScalar(1);
+  object.position.set(0, 0, 0);
   return object;
 }
 
 function applyInstanceTransform(record: ModelRecord, instance: ThreeModelInstance) {
   record.instance = instance;
-  record.group.position.set(instance.x, 0, instance.z);
+  record.group.position.set(instance.x, instance.y ?? 0, instance.z);
   record.group.rotation.y = THREE.MathUtils.degToRad(-instance.rotationDeg);
+  record.group.scale.setScalar(instance.scale ?? 1);
 }
 
 function createModelRecord(instance: ThreeModelInstance, realObject: THREE.Object3D, isFallback: boolean): ModelRecord {
@@ -344,37 +343,44 @@ function runDampingFrames(runtime: ThreeRuntime, reason: string) {
   runtime.dampingFrameId = window.requestAnimationFrame(step);
 }
 
-function updateCameraForGrid(runtime: ThreeRuntime, grid: { rows: number; cols: number }) {
-  const centerX = grid.cols / 2;
-  const centerZ = grid.rows / 2;
-  const distance = Math.max(grid.cols, grid.rows) * 1.15;
+function getGridWorldSize(grid: { rows: number; cols: number; cellSizeM?: number }) {
+  const cellSizeM = grid.cellSizeM ?? 1;
+  return { width: grid.cols * cellSizeM, depth: grid.rows * cellSizeM, cellSizeM };
+}
+
+function updateCameraForGrid(runtime: ThreeRuntime, grid: { rows: number; cols: number; cellSizeM?: number }) {
+  const { width, depth } = getGridWorldSize(grid);
+  const centerX = width / 2;
+  const centerZ = depth / 2;
+  const distance = Math.max(width, depth) * 1.15;
   runtime.camera.position.set(centerX + distance * 0.65, distance * 0.7, centerZ + distance * 0.8);
   runtime.controls.target.set(centerX, 0, centerZ);
   runtime.controls.minDistance = 2;
   runtime.controls.maxDistance = Math.max(12, distance * 4);
 }
 
-function updateGridObjects(runtime: ThreeRuntime, grid: { rows: number; cols: number }) {
+function updateGridObjects(runtime: ThreeRuntime, grid: { rows: number; cols: number; cellSizeM?: number }) {
+  const { width, depth } = getGridWorldSize(grid);
   runtime.ground.geometry.dispose();
-  runtime.ground.geometry = new THREE.PlaneGeometry(grid.cols, grid.rows);
-  runtime.ground.position.set(grid.cols / 2, -0.02, grid.rows / 2);
+  runtime.ground.geometry = new THREE.PlaneGeometry(width, depth);
+  runtime.ground.position.set(width / 2, -0.02, depth / 2);
 
   runtime.scene.remove(runtime.gridHelper);
   runtime.gridHelper.geometry.dispose();
   getMaterialList(runtime.gridHelper.material).forEach((material) => material.dispose());
-  runtime.gridHelper = new THREE.GridHelper(Math.max(grid.cols, grid.rows), Math.max(grid.cols, grid.rows), 0x94a3b8, 0xcbd5e1);
-  runtime.gridHelper.position.set(grid.cols / 2, 0, grid.rows / 2);
+  runtime.gridHelper = new THREE.GridHelper(Math.max(width, depth), Math.max(grid.cols, grid.rows), 0x94a3b8, 0xcbd5e1);
+  runtime.gridHelper.position.set(width / 2, -0.01, depth / 2);
   runtime.scene.add(runtime.gridHelper);
 }
 
-function createRuntime(host: HTMLDivElement, grid: { rows: number; cols: number }, updatePerformance: (snapshot: PerformanceSnapshot) => void): ThreeRuntime {
+function createRuntime(host: HTMLDivElement, grid: { rows: number; cols: number; cellSizeM?: number }, updatePerformance: (snapshot: PerformanceSnapshot) => void): ThreeRuntime {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color("#f8fafc");
 
   const camera = new THREE.PerspectiveCamera(42, 1, 0.01, 300);
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   rendererCreateCount += 1;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.15;
@@ -392,15 +398,16 @@ function createRuntime(host: HTMLDivElement, grid: { rows: number; cols: number 
   keyLight.castShadow = quality.shadows;
   scene.add(keyLight);
 
+  const { width: initialWidth, depth: initialDepth } = getGridWorldSize(grid);
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(grid.cols, grid.rows),
+    new THREE.PlaneGeometry(initialWidth, initialDepth),
     new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 1 })
   );
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = quality.shadows;
   scene.add(ground);
 
-  const gridHelper = new THREE.GridHelper(Math.max(grid.cols, grid.rows), Math.max(grid.cols, grid.rows), 0x94a3b8, 0xcbd5e1);
+  const gridHelper = new THREE.GridHelper(Math.max(initialWidth, initialDepth), Math.max(grid.cols, grid.rows), 0x94a3b8, 0xcbd5e1);
   scene.add(gridHelper);
 
   const runtime: ThreeRuntime = {
@@ -423,7 +430,7 @@ function createRuntime(host: HTMLDivElement, grid: { rows: number; cols: number 
 
   updateCameraForGrid(runtime, grid);
   updateGridObjects(runtime, grid);
-  keyLight.position.set(grid.cols / 2 + 8, 18, grid.rows / 2 + 5);
+  keyLight.position.set(initialWidth / 2 + 8, 36, initialDepth / 2 + 5);
 
   function resize() {
     const width = Math.max(1, host.clientWidth);
@@ -477,12 +484,13 @@ function sameRenderableModel(a: ThreeModelInstance, b: ThreeModelInstance) {
     a.footprint.w === b.footprint.w &&
     a.footprint.h === b.footprint.h &&
     a.heightM === b.heightM &&
+    a.cellSizeM === b.cellSizeM &&
     a.fallbackColor === b.fallbackColor
   );
 }
 
 function sameTransform(a: ThreeModelInstance, b: ThreeModelInstance) {
-  return a.x === b.x && a.z === b.z && a.rotationDeg === b.rotationDeg;
+  return a.x === b.x && a.z === b.z && a.y === b.y && a.scale === b.scale && a.rotationDeg === b.rotationDeg;
 }
 
 export function ThreeModelCanvas({
@@ -492,7 +500,7 @@ export function ThreeModelCanvas({
   showPerformancePanel = false
 }: {
   models: ThreeModelInstance[];
-  grid: { rows: number; cols: number };
+  grid: { rows: number; cols: number; cellSizeM?: number };
   className?: string;
   showPerformancePanel?: boolean;
 }) {
@@ -519,11 +527,11 @@ export function ThreeModelCanvas({
   useEffect(() => {
     const runtime = runtimeRef.current;
     if (!runtime || runtime.disposed) return;
-    const currentGrid = { rows: grid.rows, cols: grid.cols };
+    const currentGrid = { rows: grid.rows, cols: grid.cols, cellSizeM: grid.cellSizeM };
     updateCameraForGrid(runtime, currentGrid);
     updateGridObjects(runtime, currentGrid);
     requestRender(runtime, "grid-update");
-  }, [grid.cols, grid.rows]);
+  }, [grid.cellSizeM, grid.cols, grid.rows]);
 
   useEffect(() => {
     const runtime = runtimeRef.current;

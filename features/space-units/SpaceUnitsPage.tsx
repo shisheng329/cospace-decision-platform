@@ -45,7 +45,7 @@ export function SpaceUnitsPage({ project }: { project: Project }) {
           ))}
         </div>
       </div>
-      {detailUnit ? <SpaceUnitDetailDialog unit={detailUnit} onClose={() => setDetailUnit(undefined)} /> : null}
+      {detailUnit ? <SpaceUnitDetailDialog project={activeProject} unit={detailUnit} onClose={() => setDetailUnit(undefined)} /> : null}
     </>
   );
 }

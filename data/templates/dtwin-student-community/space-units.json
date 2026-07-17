@@ -19,7 +19,7 @@
     "floors": 3,
     "heightM": 9,
     "previewImage": "/assets/dtwin/space-units/previews/ar1.png",
-    "visualModel": "/assets/dtwin/space-units/models/ar1.glb",
+    "visualModel": null,
     "simulationGeometry": {
       "footprintCells": [
         {
@@ -108,7 +108,7 @@
     "floors": 12,
     "heightM": 36,
     "previewImage": "/assets/dtwin/space-units/previews/ar2.png",
-    "visualModel": "/assets/dtwin/space-units/models/ar2.glb",
+    "visualModel": null,
     "simulationGeometry": {
       "footprintCells": [
         {
@@ -235,7 +235,7 @@
     "floors": 3,
     "heightM": 9,
     "previewImage": "/assets/dtwin/space-units/previews/ar3.png",
-    "visualModel": "/assets/dtwin/space-units/models/ar3.glb",
+    "visualModel": null,
     "simulationGeometry": {
       "footprintCells": [
         {
@@ -324,7 +324,7 @@
     "floors": 8,
     "heightM": 24,
     "previewImage": "/assets/dtwin/space-units/previews/ar4.png",
-    "visualModel": "/assets/dtwin/space-units/models/ar4.glb",
+    "visualModel": null,
     "simulationGeometry": {
       "footprintCells": [
         {
@@ -432,7 +432,7 @@
     "floors": 8,
     "heightM": 24,
     "previewImage": "/assets/dtwin/space-units/previews/ar5.png",
-    "visualModel": "/assets/dtwin/space-units/models/ar5.glb",
+    "visualModel": null,
     "simulationGeometry": {
       "footprintCells": [
         {
@@ -540,7 +540,7 @@
     "floors": 8,
     "heightM": 24,
     "previewImage": "/assets/dtwin/space-units/previews/ar6.png",
-    "visualModel": "/assets/dtwin/space-units/models/ar6.glb",
+    "visualModel": null,
     "simulationGeometry": {
       "footprintCells": [
         {
@@ -665,7 +665,7 @@
       "h": 1
     },
     "previewImage": "/assets/dtwin/space-units/previews/ld1.png",
-    "visualModel": "/assets/dtwin/space-units/models/ld1.glb",
+    "visualModel": null,
     "simulationGeometry": {
       "footprintCells": [
         {
@@ -721,7 +721,7 @@
       "h": 1
     },
     "previewImage": "/assets/dtwin/space-units/previews/ld2.png",
-    "visualModel": "/assets/dtwin/space-units/models/ld2.glb",
+    "visualModel": null,
     "simulationGeometry": {
       "footprintCells": [
         {
@@ -777,7 +777,7 @@
       "h": 1
     },
     "previewImage": "/assets/dtwin/space-units/previews/ld3.png",
-    "visualModel": "/assets/dtwin/space-units/models/ld3.glb",
+    "visualModel": null,
     "simulationGeometry": {
       "footprintCells": [
         {
@@ -833,7 +833,7 @@
       "h": 1
     },
     "previewImage": "/assets/dtwin/space-units/previews/ld4.png",
-    "visualModel": "/assets/dtwin/space-units/models/ld4.glb",
+    "visualModel": null,
     "simulationGeometry": {
       "footprintCells": [
         {
@@ -889,7 +889,7 @@
       "h": 1
     },
     "previewImage": "/assets/dtwin/space-units/previews/ld5.png",
-    "visualModel": "/assets/dtwin/space-units/models/ld5.glb",
+    "visualModel": null,
     "simulationGeometry": {
       "footprintCells": [
         {

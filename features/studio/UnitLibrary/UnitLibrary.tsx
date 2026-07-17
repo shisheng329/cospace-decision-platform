@@ -48,7 +48,7 @@ export function UnitLibrary({ project }: { project: Project }) {
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
         {units.map((unit) => <UnitCard key={unit.id} unit={unit} active={selectedSpaceUnitId === unit.id} onOpenDetails={setDetailUnit} />)}
       </div>
-      {detailUnit ? <SpaceUnitDetailDialog unit={detailUnit} onClose={() => setDetailUnit(undefined)} /> : null}
+      {detailUnit ? <SpaceUnitDetailDialog project={project} unit={detailUnit} onClose={() => setDetailUnit(undefined)} /> : null}
     </div>
   );
 }

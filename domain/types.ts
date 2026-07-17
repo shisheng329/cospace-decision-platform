@@ -111,7 +111,7 @@ export type SpaceUnit = {
   floors?: number;
   heightM?: number;
   previewImage: string;
-  visualModel: string;
+  visualModel?: string | null;
   simulationGeometry: SiteGeometry;
   composition: SpaceUnitComposition[];
   rotatable: boolean;

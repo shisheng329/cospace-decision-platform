@@ -111,7 +111,7 @@ export function UnitBuilderPage({ project }: { project: Project }) {
     const unit = project.baseUnits.find((item) => item.id === placement.baseUnitId);
     if (!unit) return [];
     const footprint = rotatedFootprint(unit, placement.rotationDeg);
-    const position = gridPlacementCenterToWorld({ row: placement.row, col: placement.col, footprint: unit.footprint, rotationDeg: placement.rotationDeg });
+    const position = gridPlacementCenterToWorld({ row: placement.row, col: placement.col, footprint: unit.footprint, rotationDeg: placement.rotationDeg, cellSizeM: project.grid.cellSizeM });
     return [{
       id: placement.id,
       url: unit.visualModel,
@@ -119,10 +119,11 @@ export function UnitBuilderPage({ project }: { project: Project }) {
       z: position.z,
       footprint,
       rotationDeg: placement.rotationDeg,
+      cellSizeM: project.grid.cellSizeM,
       heightM: unit.heightM,
       fallbackColor: getUnitDisplayColor(unit)
     }];
-  }), [placements, project.baseUnits]);
+  }), [placements, project.baseUnits, project.grid.cellSizeM]);
 
   function commitPlacements(next: BaseUnitPlacement[], nextSelectedPlacementId?: string) {
     setHistoryPast((current) => historyPush(current, placements));
@@ -435,7 +436,7 @@ export function UnitBuilderPage({ project }: { project: Project }) {
 
           <section className="overflow-hidden rounded-md border border-slate-200 bg-white">
             <div className="border-b border-slate-200 p-3"><label className="text-xs font-bold text-slate-500">{locale === "zh" ? "组合名称" : "Composition name"}<input value={name} onChange={(event) => setName(event.target.value)} className="mt-2 w-full rounded-md border border-slate-200 px-3 py-2 text-sm text-slate-900" /></label></div>
-            <ThreeModelCanvas models={models} grid={{ rows: builderRows, cols: builderCols }} className="h-[360px] w-full" />
+            <ThreeModelCanvas models={models} grid={{ rows: builderRows, cols: builderCols, cellSizeM: project.grid.cellSizeM }} className="h-[360px] w-full" />
             <div className="border-t border-slate-200 p-3 text-xs text-slate-500">{locale === "zh" ? `已放置 ${placements.length} 个 Base Unit。模型优先使用 GLB 自带材质。` : `${placements.length} BaseUnits placed. Embedded GLB materials take priority.`}</div>
           </section>
         </div>

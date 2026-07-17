@@ -6,8 +6,8 @@ export type WorldPoint = {
   z: number;
 };
 
-export function gridCellCenterToWorld(cell: GridCellRef): WorldPoint {
-  return { x: cell.col + 0.5, z: cell.row + 0.5 };
+export function gridCellCenterToWorld(cell: GridCellRef, cellSizeM = 1): WorldPoint {
+  return { x: (cell.col + 0.5) * cellSizeM, z: (cell.row + 0.5) * cellSizeM };
 }
 
 export function gridPlacementCenterToWorld(options: {
@@ -16,7 +16,9 @@ export function gridPlacementCenterToWorld(options: {
   footprint: { w: number; h: number };
   footprintCells?: GridCellRef[];
   rotationDeg: number;
+  cellSizeM?: number;
 }): WorldPoint {
+  const cellSizeM = options.cellSizeM ?? 1;
   const cells = options.footprintCells?.length
     ? getRotatedLocalCells(options.footprintCells, options.footprint, options.rotationDeg)
     : getRotatedLocalCells(
@@ -32,11 +34,11 @@ export function gridPlacementCenterToWorld(options: {
   const minCol = Math.min(...cells.map((cell) => cell.col));
   const maxCol = Math.max(...cells.map((cell) => cell.col));
   return {
-    x: options.col + (minCol + maxCol + 1) / 2,
-    z: options.row + (minRow + maxRow + 1) / 2
+    x: (options.col + (minCol + maxCol + 1) / 2) * cellSizeM,
+    z: (options.row + (minRow + maxRow + 1) / 2) * cellSizeM
   };
 }
 
-export function worldToGridCell(point: WorldPoint): GridCellRef {
-  return { row: Math.floor(point.z), col: Math.floor(point.x) };
+export function worldToGridCell(point: WorldPoint, cellSizeM = 1): GridCellRef {
+  return { row: Math.floor(point.z / cellSizeM), col: Math.floor(point.x / cellSizeM) };
 }

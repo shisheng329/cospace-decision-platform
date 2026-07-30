@@ -11,6 +11,7 @@ import type {
 import type { EvaluationContext } from "@/engines/evaluation-context";
 import { calculateTheoreticalMaxSse, clamp01, clampScore, distributionScore, normalizedWeightedAverage } from "./math";
 import { ScoringParameterResolver } from "./parameters";
+import { analyzePathConflicts, buildSharedPathEvaluation, summarizeAccessibilityByCategory, type SharedPathEvaluation } from "./paths";
 
 const CATEGORIES = ["learning", "living", "health", "social", "commercial", "innovation"] as const;
 
@@ -25,7 +26,8 @@ type CalculatorOutput = {
   estimated?: boolean;
 };
 
-export type IndicatorCalculator = (context: EvaluationContext, parameters: ScoringParameterResolver) => CalculatorOutput;
+export type SharedEvaluationArtifacts = { paths: SharedPathEvaluation };
+export type IndicatorCalculator = (context: EvaluationContext, parameters: ScoringParameterResolver, shared?: SharedEvaluationArtifacts) => CalculatorOutput;
 
 const incomplete = (rawUnit: string, warning: string, inputs: IndicatorResult["inputs"] = {}): CalculatorOutput => ({
   status: "incomplete", score: null, rawValue: null, rawUnit, inputs, warnings: [warning]
@@ -43,6 +45,44 @@ export const calculateFunctionalCoverage: IndicatorCalculator = (context, parame
   return complete(result.score, result.sse, "SSE", { actual, target, theoreticalMaxSse: calculateTheoreticalMaxSse(target) });
 };
 
+export const calculateServiceAccessibility: IndicatorCalculator = (_context, parameters, shared) => {
+  if (!shared) return incomplete("ratio", "Shared path evaluation is unavailable.");
+  if (shared.paths.demandPaths.length === 0) return incomplete("ratio", "No demand mass is available for accessibility evaluation.");
+  let numerator = 0;
+  let denominator = 0;
+  for (const path of shared.paths.demandPaths) {
+    const categoryWeight = parameters.getNumber(`sa_weight_${path.demand.category}`);
+    const weightedDemand = path.demand.mass * categoryWeight;
+    denominator += weightedDemand;
+    numerator += weightedDemand * path.accessibility;
+  }
+  if (denominator <= 0) return incomplete("ratio", "Weighted service demand is zero.");
+  const accessible = numerator / denominator;
+  return {
+    ...complete(accessible * 100, accessible, "ratio", {
+      fullDistanceM: parameters.getNumber("sa_full_distance_m"),
+      maxDistanceM: parameters.getNumber("sa_max_distance_m"),
+      pathMode: parameters.getString("sa_path_mode"),
+      demandPathCount: shared.paths.demandPaths.length
+    }),
+    breakdown: summarizeAccessibilityByCategory(shared.paths.demandPaths)
+  };
+};
+
+export const calculateCirculationConflict: IndicatorCalculator = (_context, parameters, shared) => {
+  if (!shared) return incomplete("ratio", "Shared path evaluation is unavailable.");
+  const paths = shared.paths.validPaths;
+  if (paths.length === 0) return incomplete("ratio", "No valid service paths are available for circulation evaluation.");
+  if (paths.length === 1) return complete(100, 0, "ratio", { pathCount: 1, potentialPairCount: 0 });
+  const summary = analyzePathConflicts(paths, parameters.getNumber("cc_overlap_weight"), parameters.getNumber("cc_opposite_weight"));
+  return {
+    ...complete(100 * clamp01(1 - summary.conflictRatio), summary.conflictRatio, "ratio", {
+      ...summary,
+      endpointToleranceM: parameters.getNumber("cc_endpoint_tolerance_m")
+    }),
+    breakdown: Object.entries(summary).map(([itemKey, value]) => ({ key: itemKey, labelZh: itemKey, labelEn: itemKey, value }))
+  };
+};
 export const calculateSpaceUtilization: IndicatorCalculator = (context, parameters) => {
   const area = context.site.effectiveDevelopableAreaM2;
   if (area <= 0) return incomplete("ratio", "Effective developable area is zero.");
@@ -132,9 +172,9 @@ const pendingCalculator = (formulaId: FormulaId): IndicatorCalculator => () => i
 
 export const formulaRegistry: Record<FormulaId, IndicatorCalculator> = {
   functional_coverage_v2: calculateFunctionalCoverage,
-  service_accessibility_v2: pendingCalculator("service_accessibility_v2"),
+  service_accessibility_v2: calculateServiceAccessibility,
   space_utilization_v2: calculateSpaceUtilization,
-  circulation_crossing_v2: pendingCalculator("circulation_crossing_v2"),
+  circulation_crossing_v2: calculateCirculationConflict,
   public_space_ratio_v2: calculatePublicSpaceRatio,
   activity_capacity_v2: calculateActivityCapacity,
   green_ratio_v2: calculateGreenRatio,
@@ -145,11 +185,11 @@ export const formulaRegistry: Record<FormulaId, IndicatorCalculator> = {
   culture_symbol_density_v2: calculateCultureSymbolDensity
 };
 
-function evaluateIndicator(context: EvaluationContext, indicator: ScoringIndicator, parameters: ScoringParameterResolver): IndicatorResult {
+function evaluateIndicator(context: EvaluationContext, indicator: ScoringIndicator, parameters: ScoringParameterResolver, shared: SharedEvaluationArtifacts): IndicatorResult {
   if (!indicator.formulaId) throw new Error(`Indicator ${indicator.id} has no formulaId`);
   let output: CalculatorOutput;
   try {
-    output = formulaRegistry[indicator.formulaId](context, parameters);
+    output = formulaRegistry[indicator.formulaId](context, parameters, shared);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     output = incomplete(indicator.rawUnit ?? "", message);
@@ -180,10 +220,11 @@ function aggregateDimension(dimensionId: string, weight: number, indicators: Ind
 
 export function evaluateLayout(context: EvaluationContext, ruleSet: ScoringRuleSet, targets: ScoringTargetSet, layoutRevision: string | number): EvaluationResult {
   const parameters = new ScoringParameterResolver(targets);
+  const shared: SharedEvaluationArtifacts = { paths: buildSharedPathEvaluation(context, parameters) };
   const dimensions = ruleSet.dimensions.map((dimension) => aggregateDimension(
     dimension.id,
     dimension.weight,
-    dimension.indicators.map((indicator) => evaluateIndicator(context, indicator, parameters))
+    dimension.indicators.map((indicator) => evaluateIndicator(context, indicator, parameters, shared))
   ));
   const allAvailable = dimensions.every((dimension) => dimension.status === "complete" || dimension.status === "estimated");
   const overallScore = allAvailable ? normalizedWeightedAverage(dimensions.map((dimension) => ({ value: dimension.score ?? 0, weight: dimension.weight }))) ?? null : null;
@@ -202,3 +243,4 @@ export function evaluateLayout(context: EvaluationContext, ruleSet: ScoringRuleS
 
 export { calculateTheoreticalMaxSse, clamp01, clampScore, distributionScore, normalizedWeightedAverage } from "./math";
 export { ScoringParameterResolver } from "./parameters";
+export { accessibilityFactor, analyzePathConflicts, buildSharedPathEvaluation } from "./paths";

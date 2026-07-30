@@ -22,7 +22,7 @@ export function ScoreDashboard({ project }: { project: Project }) {
 
   const statusText = evaluationStatus === "calculating"
     ? (locale === "zh" ? "正在重新评估当前方案…" : "Re-evaluating the current layout...")
-    : evaluationStatus === "error"
+    : evaluationStatus === "failed"
       ? (locale === "zh" ? `评估失败：${evaluationError ?? "未知错误"}` : `Evaluation failed: ${evaluationError ?? "unknown error"}`)
       : evaluationResult?.overallScore === null
         ? (locale === "zh"
@@ -34,7 +34,7 @@ export function ScoreDashboard({ project }: { project: Project }) {
     <div className="p-3">
       <div className="mb-3">
         <div className="text-4xl font-extrabold text-blue-600">{overall === null || overall === undefined ? "--" : Number(overall.toFixed(1))}</div>
-        <p className={`mt-0.5 text-xs ${evaluationStatus === "error" || overall === null ? "text-amber-700" : "text-slate-500"}`}>{statusText}</p>
+        <p className={`mt-0.5 text-xs ${evaluationStatus === "failed" || overall === null ? "text-amber-700" : "text-slate-500"}`}>{statusText}</p>
       </div>
       <div className="mb-3 grid grid-cols-2 gap-2 text-xs">
         <div className="rounded-lg bg-slate-50 p-2.5"><div className="text-slate-400">{locale === "zh" ? "已放置" : "Placed"}</div><div className="text-lg font-bold">{placedUnits.length}</div></div>

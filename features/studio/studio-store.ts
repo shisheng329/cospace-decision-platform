@@ -19,7 +19,7 @@ type ContextMenuState =
   | { visible: false }
   | { visible: true; x: number; y: number; placedId?: string; cell?: { row: number; col: number } };
 
-export type EvaluationStatus = "idle" | "calculating" | "ready" | "incomplete" | "error";
+export type EvaluationStatus = "idle" | "calculating" | "partial" | "complete" | "failed";
 
 type StudioState = {
   selectedSpaceUnitId?: string;
@@ -65,8 +65,28 @@ const maxHistory = 50;
 const evaluationDebounceMs = 150;
 let evaluationTimer: ReturnType<typeof setTimeout> | undefined;
 let latestEvaluationRunId = 0;
+function cancelEvaluationForEmptyLayout() {
+  latestEvaluationRunId += 1;
+  if (evaluationTimer) {
+    clearTimeout(evaluationTimer);
+    evaluationTimer = undefined;
+  }
+  useStudioStore.setState({
+    evaluationResult: undefined,
+    environmentLayers: [],
+    activeLayers: {},
+    evaluationStatus: "idle",
+    evaluationRevision: latestEvaluationRunId,
+    evaluationError: undefined
+  });
+}
+
 
 function scheduleEvaluation(project: Project, placedUnits: PlacedSpaceUnit[]) {
+  if (placedUnits.length === 0) {
+    cancelEvaluationForEmptyLayout();
+    return;
+  }
   const runId = ++latestEvaluationRunId;
   if (evaluationTimer) clearTimeout(evaluationTimer);
   useStudioStore.setState({
@@ -77,6 +97,7 @@ function scheduleEvaluation(project: Project, placedUnits: PlacedSpaceUnit[]) {
     evaluationError: undefined
   });
   evaluationTimer = setTimeout(() => {
+    evaluationTimer = undefined;
     try {
       const context = buildEvaluationContext(project, { placedUnits });
       const bundle = evaluateLayoutBundle(context, project.scoringRuleSet, project.scoringTargets, runId);
@@ -84,7 +105,7 @@ function scheduleEvaluation(project: Project, placedUnits: PlacedSpaceUnit[]) {
       useStudioStore.setState({
         evaluationResult: bundle.evaluationResult,
         environmentLayers: bundle.environmentLayers,
-        evaluationStatus: bundle.evaluationResult.overallScore === null ? "incomplete" : "ready",
+        evaluationStatus: bundle.evaluationResult.completion.completedIndicators === 12 && bundle.evaluationResult.overallScore !== null ? "complete" : "partial",
         evaluationError: undefined
       });
     } catch (error) {
@@ -92,7 +113,7 @@ function scheduleEvaluation(project: Project, placedUnits: PlacedSpaceUnit[]) {
       useStudioStore.setState({
         evaluationResult: undefined,
         environmentLayers: [],
-        evaluationStatus: "error",
+        evaluationStatus: "failed",
         evaluationError: error instanceof Error ? error.message : "Unknown evaluation error"
       });
     }
@@ -143,7 +164,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setInitialLayout: (project, initialPlacedUnits = [], activeLayoutId) => {
     const validUnitIds = new Set(project.spaceUnits.map((unit) => unit.id));
     const placedUnits = initialPlacedUnits.filter((placed) => validUnitIds.has(placed.spaceUnitId));
-    const activeLayers = Object.fromEntries(project.simulationRuleSet.layers.map((layer) => [layer.id, layer.defaultVisible]));
+    const activeLayers: Record<string, boolean> = {};
     set({
       placedUnits,
       activeLayers,

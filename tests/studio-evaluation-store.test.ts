@@ -57,6 +57,6 @@ describe("Studio platform_v2 evaluation scheduling", () => {
     expect(state.evaluationResult?.layoutRevision).toBe(startRevision + 2);
     expect(state.evaluationResult?.formulaVersion).toBe("platform_v2");
     expect(state.environmentLayers).toHaveLength(4);
-    expect(state.evaluationStatus).toBe("partial");
+    expect(state.evaluationStatus).toBe("complete");
   });
 });

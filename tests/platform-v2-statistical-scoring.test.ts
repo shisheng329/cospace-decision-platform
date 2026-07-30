@@ -59,7 +59,7 @@ describe("platform_v2 statistical scoring", () => {
     const { project, context } = await fixture();
     const result = evaluateLayout(context, project.scoringRuleSet, project.scoringTargets, "empty");
     expect(result.formulaVersion).toBe("platform_v2");
-    expect(result.completion.completedIndicators).toBe(4);
+    expect(result.completion.completedIndicators).toBe(7);
     expect(result.overallScore).toBeNull();
     expect(result.dimensions).toHaveLength(5);
   });

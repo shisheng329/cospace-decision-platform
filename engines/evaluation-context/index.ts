@@ -63,6 +63,9 @@ export type EvaluationContext = {
     landscape: GridCellRef[];
     walkable: GridCellRef[];
     publicAndPath: GridCellRef[];
+    explicitPublic: GridCellRef[];
+    explicitPath: GridCellRef[];
+    courtyard: GridCellRef[];
   };
   areas: {
     occupiedAreaM2: number;
@@ -80,6 +83,15 @@ export type EvaluationContext = {
 
 function uniqueCells(cells: GridCellRef[]): GridCellRef[] {
   return [...new Map(cells.map((cell) => [key(cell), cell])).values()];
+}
+
+function roleCellGroup(role?: string): "explicitPublic" | "explicitPath" | "courtyard" | undefined {
+  const normalized = role?.trim().toLowerCase();
+  if (!normalized) return undefined;
+  if (["explicit_public", "public", "open"].includes(normalized)) return "explicitPublic";
+  if (["explicit_path", "path"].includes(normalized)) return "explicitPath";
+  if (normalized === "courtyard") return "courtyard";
+  return undefined;
 }
 
 function rotateDirection(direction: CardinalDirection, rotationDeg: number): CardinalDirection {
@@ -174,9 +186,12 @@ function createWalkableGraph(cells: GridCellRef[], cellSizeM: number): WalkableG
 export function buildEvaluationContext(project: Project, layout: Pick<DesignLayout, "placedUnits">): EvaluationContext {
   const warnings: string[] = [];
   const blockedKeys = new Set(project.grid.blockedCells.map(key));
-  const allowed = Array.from({ length: project.grid.rows * project.grid.cols }, (_, index) => ({
+  const generatedAllowed = Array.from({ length: project.grid.rows * project.grid.cols }, (_, index) => ({
     row: Math.floor(index / project.grid.cols), col: index % project.grid.cols
-  })).filter((cell) => !blockedKeys.has(key(cell)));
+  }));
+  const configuredAllowed = project.grid.allowedCells.length > 0 ? project.grid.allowedCells : generatedAllowed;
+  const allowed = uniqueCells(configuredAllowed).filter((cell) => cell.row >= 0 && cell.col >= 0 && cell.row < project.grid.rows && cell.col < project.grid.cols && !blockedKeys.has(key(cell)));
+  if (allowed.length === 0) warnings.push("INVALID_SITE_BOUNDARY");
 
   const placedWithUnits = layout.placedUnits.flatMap((placed) => {
     const unit = project.spaceUnits.find((candidate) => candidate.id === placed.spaceUnitId);
@@ -191,16 +206,25 @@ export function buildEvaluationContext(project: Project, layout: Pick<DesignLayo
   const building = uniqueCells(instances.filter((instance) => instance.baseUnit.category === "building").flatMap((instance) => instance.cells));
   const landscape = uniqueCells(instances.filter((instance) => instance.baseUnit.category === "landscape").flatMap((instance) => instance.cells));
   const buildingKeys = new Set(building.map(key));
-  const occupiedRoleCells = placedWithUnits.flatMap(({ placed, unit }) => unit.simulationGeometry.footprintCells
-    .filter((cell) => ["path", "courtyard", "open"].includes(cell.role ?? ""))
-    .map((cell) => getRotatedLocalCells([cell], unit.footprint, placed.rotationDeg)[0])
-    .map((cell) => ({ row: placed.row + cell.row, col: placed.col + cell.col })));
+  const roleCells = placedWithUnits.reduce((result, { placed, unit }) => {
+    for (const cell of unit.simulationGeometry.footprintCells) {
+      const group = roleCellGroup(cell.role);
+      if (!group) continue;
+      const rotated = getRotatedLocalCells([cell], unit.footprint, placed.rotationDeg)[0];
+      result[group].push({ row: placed.row + rotated.row, col: placed.col + rotated.col });
+    }
+    return result;
+  }, { explicitPublic: [] as GridCellRef[], explicitPath: [] as GridCellRef[], courtyard: [] as GridCellRef[] });
+  const explicitPublic = uniqueCells(roleCells.explicitPublic);
+  const explicitPath = uniqueCells(roleCells.explicitPath);
+  const courtyard = uniqueCells(roleCells.courtyard);
+  const occupiedRoleCells = uniqueCells([...explicitPublic, ...explicitPath, ...courtyard]);
   const walkable = uniqueCells([
     ...allowed.filter((cell) => !buildingKeys.has(key(cell))),
     ...occupiedRoleCells,
     ...instances.flatMap((instance) => [instance.entranceCell, ...instance.circulationPortCells])
   ]).filter((cell) => cell.row >= 0 && cell.col >= 0 && cell.row < project.grid.rows && cell.col < project.grid.cols && !blockedKeys.has(key(cell)));
-  const publicAndPath = uniqueCells([...landscape, ...occupiedRoleCells]);
+  const publicAndPath = uniqueCells([...explicitPublic, ...explicitPath, ...courtyard, ...landscape]);
   const cellAreaM2 = project.grid.cellSizeM ** 2;
 
   const areas = instances.reduce((result, instance) => {
@@ -248,7 +272,7 @@ export function buildEvaluationContext(project: Project, layout: Pick<DesignLayo
       utcOffsetHours: project.site.utcOffsetHours ?? 0
     },
     instances,
-    cells: { allowed, blocked: project.grid.blockedCells, occupied, building, landscape, walkable, publicAndPath },
+    cells: { allowed, blocked: project.grid.blockedCells, occupied, building, landscape, walkable, publicAndPath, explicitPublic, explicitPath, courtyard },
     areas,
     demand: { categoryTotals, points: demandPoints },
     services: { points: servicePoints },

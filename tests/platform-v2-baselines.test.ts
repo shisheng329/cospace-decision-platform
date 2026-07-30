@@ -62,7 +62,7 @@ describe("platform_v2 baseline layouts and performance", () => {
       });
     }
 
-    expect(benchmarks[0]).toMatchObject({ name: "empty", completed: 4, overall: null });
+    expect(benchmarks[0]).toMatchObject({ name: "empty", completed: 7, overall: null });
     expect(benchmarks[1]?.completed).toBeGreaterThan(benchmarks[0]?.completed ?? 0);
     expect(benchmarks[2]?.completed).toBe(12);
     expect(benchmarks[2]?.overall).not.toBeNull();

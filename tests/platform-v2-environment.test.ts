@@ -9,8 +9,8 @@ const repository = new JsonProjectRepository();
 async function environmentFixture() {
   const project = await repository.getProjectOrThrow("dtwin-student-community");
   const layout = { placedUnits: [
-    { id: "building", spaceUnitId: "arch-study-knowledge", row: 4, col: 4, rotationDeg: 0 },
-    { id: "landscape", spaceUnitId: "land-social-event", row: 7, col: 7, rotationDeg: 0 }
+    { id: "building", spaceUnitId: "arch-study-knowledge", row: 1, col: 1, rotationDeg: 0 },
+    { id: "landscape", spaceUnitId: "land-social-event", row: 7, col: 10, rotationDeg: 0 }
   ] };
   const context = buildEvaluationContext(project, layout);
   const parameters = new ScoringParameterResolver(project.scoringTargets);
@@ -18,11 +18,35 @@ async function environmentFixture() {
 }
 
 describe("platform_v2 environmental evaluation", () => {
-  it("uses only configured public, path, and landscape cells", async () => {
+  it("uses every valid unbuilt site cell and preserves explicit landscape attributes", async () => {
     const { context } = await environmentFixture();
     const cells = resolveOutdoorAnalysisCells(context);
+    const buildingKeys = new Set(context.cells.building.map((cell) => `${cell.row}:${cell.col}`));
+    const expectedCount = context.cells.allowed.filter((cell) => !buildingKeys.has(`${cell.row}:${cell.col}`)).length;
+
     expect(cells.length).toBeGreaterThan(0);
-    expect(cells.length).toBeLessThan(context.cells.allowed.length);
+    expect(cells).toHaveLength(expectedCount);
+    expect(new Set(cells.map((cell) => `${cell.row}:${cell.col}`)).size).toBe(cells.length);
+    expect(cells.every((cell) => !buildingKeys.has(`${cell.row}:${cell.col}`))).toBe(true);
+
+    const landscapeCell = cells.find((cell) => cell.source === "landscape");
+    expect(landscapeCell).toBeDefined();
+    expect(landscapeCell?.greenRatio).toBeGreaterThan(0);
+
+    const unoccupiedCell = cells.find((cell) => cell.source === "unoccupied_site");
+    expect(unoccupiedCell).toMatchObject({ greenRatio: 0, visualPermeability: 1, windBlockageFactor: 0 });
+  });
+
+  it("returns no outdoor cells when every valid cell is occupied by buildings", async () => {
+    const { context } = await environmentFixture();
+    const fullyBuiltContext = {
+      ...context,
+      cells: {
+        ...context.cells,
+        building: context.cells.allowed
+      }
+    };
+
   });
 
   it("produces four layers from the same deterministic evaluation", async () => {

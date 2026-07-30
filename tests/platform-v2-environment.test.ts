@@ -47,6 +47,38 @@ describe("platform_v2 environmental evaluation", () => {
       }
     };
 
+    expect(resolveOutdoorAnalysisCells(fullyBuiltContext)).toEqual([]);
+  });
+
+  it("uses a deterministic outdoor-cell fallback only when explicit viewpoints are absent", async () => {
+    const project = await repository.getProjectOrThrow("dtwin-student-community");
+    const context = buildEvaluationContext(project, {
+      placedUnits: [
+        { id: "building", spaceUnitId: "arch-study-knowledge", row: 1, col: 1, rotationDeg: 0 }
+      ]
+    });
+    const parameters = new ScoringParameterResolver(project.scoringTargets);
+
+    const first = evaluateEnvironment(context, parameters);
+    const second = evaluateEnvironment(context, parameters);
+    expect(first.indicators.visual_permeability_v2.status).toBe("estimated");
+    expect(first.indicators.visual_permeability_v2.inputs.viewpointSource).toBe("fallback_outdoor_cells");
+    expect(first.indicators.visual_permeability_v2.warnings).toContain("VISIBILITY_FALLBACK_OUTDOOR_CELLS");
+    expect(first.indicators.visual_permeability_v2).toEqual(second.indicators.visual_permeability_v2);
+    expect(first.layers.find((layer) => layer.layerId === "visibility")?.estimated).toBe(true);
+
+    const explicitCell = first.outdoorCells[0];
+    if (!explicitCell) throw new Error("Expected at least one outdoor cell.");
+    const explicitContext = {
+      ...context,
+      cells: {
+        ...context.cells,
+        explicitPublic: [{ row: explicitCell.row, col: explicitCell.col }]
+      }
+    };
+    const explicitResult = evaluateEnvironment(explicitContext, parameters);
+    expect(explicitResult.indicators.visual_permeability_v2.status).toBe("complete");
+    expect(explicitResult.indicators.visual_permeability_v2.warnings).toEqual([]);
   });
 
   it("produces four layers from the same deterministic evaluation", async () => {

@@ -146,7 +146,7 @@ function isSunOccluded(context: EvaluationContext, heights: Map<string, number>,
 }
 
 function evaluateSunlight(context: EvaluationContext, parameters: ScoringParameterResolver, outdoorCells: OutdoorAnalysisCell[]) {
-  if (outdoorCells.length === 0) return { indicator: incomplete("sunlight_v2", "h", "No outdoor analysis cells are available."), cells: [] as Array<GridCellRef & { value: number }> };
+  if (outdoorCells.length === 0) return { indicator: incomplete("sunlight_v2", "h", "NO_OUTDOOR_ANALYSIS_CELLS"), cells: [] as Array<GridCellRef & { value: number }> };
   const monthDay = parameters.getString("sl_eval_month_day");
   const start = parseTime(parameters.getString("sl_start_time"));
   const end = parseTime(parameters.getString("sl_end_time"));
@@ -201,7 +201,7 @@ function directionVector(direction: string): { row: number; col: number } {
 }
 
 function evaluateWind(context: EvaluationContext, parameters: ScoringParameterResolver, outdoorCells: OutdoorAnalysisCell[]) {
-  if (outdoorCells.length === 0) return { indicator: incomplete("wind_v2", "ratio", "No outdoor analysis cells are available."), cells: [] as Array<GridCellRef & { value: number }> };
+  if (outdoorCells.length === 0) return { indicator: incomplete("wind_v2", "ratio", "NO_OUTDOOR_ANALYSIS_CELLS"), cells: [] as Array<GridCellRef & { value: number }> };
   const directions = parameters.getStringList("wd_directions");
   const directionWeights = parameters.getNumberList("wd_direction_weights");
   const blockageWeight = parameters.getNumber("wd_blockage_weight");
@@ -257,14 +257,17 @@ function evaluateWind(context: EvaluationContext, parameters: ScoringParameterRe
 }
 
 function evaluateVisibility(context: EvaluationContext, parameters: ScoringParameterResolver, outdoorCells: OutdoorAnalysisCell[]) {
-  if (outdoorCells.length === 0) return { indicator: incomplete("visual_permeability_v2", "ratio", "No public or path viewpoints are available."), cells: [] as Array<GridCellRef & { value: number }> };
+  if (outdoorCells.length === 0) return { indicator: incomplete("visual_permeability_v2", "ratio", "NO_OUTDOOR_ANALYSIS_CELLS"), cells: [] as Array<GridCellRef & { value: number }> };
+  const preferredViewpoints = outdoorCells.filter((cell) => cell.source !== "unoccupied_site");
+  const usesFallback = preferredViewpoints.length === 0;
+  const viewpoints = usesFallback ? outdoorCells : preferredViewpoints;
   const rayCount = parameters.getNumber("vp_ray_count");
   const maxDistanceM = parameters.getNumber("vp_max_distance_m");
   const observerHeightM = parameters.getNumber("vp_observer_height_m");
   const buildingKeys = new Set(context.cells.building.map(key));
   const permeability = landscapePermeabilityMap(context);
   const step = context.site.cellSizeM / 4;
-  const values = outdoorCells.map((cell) => {
+  const values = viewpoints.map((cell) => {
     let effectiveDistance = 0;
     for (let ray = 0; ray < rayCount; ray += 1) {
       const angle = 2 * Math.PI * ray / rayCount;
@@ -285,14 +288,14 @@ function evaluateVisibility(context: EvaluationContext, parameters: ScoringParam
   return {
     cells: values,
     indicator: {
-      formulaId: "visual_permeability_v2" as const, status: "complete" as const, score: clampScore(mean * 100), rawValue: mean, rawUnit: "ratio",
-      inputs: { rayCount, maxDistanceM, observerHeightM, viewpointSource: parameters.getString("vp_viewpoint_source"), landscapeField: parameters.getString("vp_landscape_field") },
+      formulaId: "visual_permeability_v2" as const, status: usesFallback ? "estimated" as const : "complete" as const, score: clampScore(mean * 100), rawValue: mean, rawUnit: "ratio",
+      inputs: { rayCount, maxDistanceM, observerHeightM, viewpointSource: usesFallback ? "fallback_outdoor_cells" : parameters.getString("vp_viewpoint_source"), landscapeField: parameters.getString("vp_landscape_field") },
       breakdown: [
         { key: "viewpointCount", labelZh: "视点数", labelEn: "Viewpoint count", value: values.length },
         { key: "meanVisibility", labelZh: "平均视觉通透性", labelEn: "Mean visibility", value: mean, unit: "ratio" },
         { key: "minVisibility", labelZh: "最小视觉通透性", labelEn: "Minimum visibility", value: Math.min(...values.map((cell) => cell.value)), unit: "ratio" },
         { key: "maxVisibility", labelZh: "最大视觉通透性", labelEn: "Maximum visibility", value: Math.max(...values.map((cell) => cell.value)), unit: "ratio" }
-      ], warnings: [], estimated: false
+      ], warnings: usesFallback ? ["VISIBILITY_FALLBACK_OUTDOOR_CELLS"] : [], estimated: usesFallback
     }
   };
 }
@@ -332,7 +335,7 @@ export function evaluateEnvironment(context: EvaluationContext, parameters: Scor
       greenLayer(outdoorCells),
       layerFromCells({ layerId: "sunlight", formulaId: "sunlight_v2", status: sunlight.indicator.status, estimated: true, unit: "h", cells: sunlight.cells, legend: { zh: "简化日照时数", en: "Simplified sunlight hours" }, warnings: sunlight.indicator.warnings }),
       layerFromCells({ layerId: "wind", formulaId: "wind_v2", status: wind.indicator.status, estimated: true, unit: "ratio", cells: wind.cells, legend: { zh: "简化通风潜力", en: "Simplified wind potential" }, warnings: wind.indicator.warnings }),
-      layerFromCells({ layerId: "visibility", formulaId: "visual_permeability_v2", status: visibility.indicator.status, estimated: false, unit: "ratio", cells: visibility.cells, legend: { zh: "视觉通透性", en: "Visual permeability" }, warnings: visibility.indicator.warnings })
+      layerFromCells({ layerId: "visibility", formulaId: "visual_permeability_v2", status: visibility.indicator.status, estimated: visibility.indicator.estimated, unit: "ratio", cells: visibility.cells, legend: { zh: "视觉通透性", en: "Visual permeability" }, warnings: visibility.indicator.warnings })
     ],
     outdoorCells
   };

@@ -13,6 +13,7 @@ import type {
 import { buildEvaluationContext } from "@/engines/evaluation-context";
 import { getRotatedFootprintCells, validatePlacement } from "@/engines/geometry-engine";
 import { offsetPlacement, rotatePlacementAroundCenter } from "@/engines/grid-edit-engine";
+import { isEvaluationLayerAvailable } from "./Layers/layer-availability";
 import { evaluateLayoutBundle } from "@/engines/scoring-engine/platform-v2";
 
 type ContextMenuState =
@@ -297,7 +298,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   toggleRotationMode: () => set({ rotationMode: get().viewMode === "2d" ? false : !get().rotationMode }),
   setViewportScale: (scale) => set({ viewportScale: clampScale(scale) }),
   resetViewportScale: () => set({ viewportScale: 1, viewportResetToken: get().viewportResetToken + 1 }),
-  toggleLayer: (layerId) => set({ activeLayers: { ...get().activeLayers, [layerId]: !get().activeLayers[layerId] } }),
+  toggleLayer: (layerId) => {
+    const state = get();
+    const result = state.environmentLayers.find((layer) => layer.layerId === layerId);
+    if (!isEvaluationLayerAvailable(result)) return;
+    set({ activeLayers: { ...state.activeLayers, [layerId]: !state.activeLayers[layerId] } });
+  },
   setContextMenu: (contextMenu) => set({ contextMenu }),
   recompute: (project) => scheduleEvaluation(project, get().placedUnits)
 }));

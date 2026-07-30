@@ -3,6 +3,7 @@
 import type { Project } from "@/domain/types";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { getUnitByPlacement, useStudioStore } from "../studio-store";
+import { getAvailableEvaluationLayers } from "../Layers/layer-availability";
 import { formatUnitHeight } from "../unit-presentation";
 import { IndicatorAccordion } from "./IndicatorAccordion";
 import { RadarPanel } from "./RadarPanel";
@@ -19,6 +20,7 @@ export function ScoreDashboard({ project }: { project: Project }) {
   const selectedPlaced = placedUnits.find((placed) => placed.id === selectedPlacedId);
   const selectedUnit = selectedPlaced ? getUnitByPlacement(project, selectedPlaced) : project.spaceUnits.find((unit) => unit.id === selectedSpaceUnitId);
   const overall = evaluationResult?.overallScore;
+  const availableLayerCount = getAvailableEvaluationLayers(environmentLayers).length;
 
   const statusText = evaluationStatus === "calculating"
     ? (locale === "zh" ? "正在重新评估当前方案…" : "Re-evaluating the current layout...")
@@ -38,7 +40,7 @@ export function ScoreDashboard({ project }: { project: Project }) {
       </div>
       <div className="mb-3 grid grid-cols-2 gap-2 text-xs">
         <div className="rounded-lg bg-slate-50 p-2.5"><div className="text-slate-400">{locale === "zh" ? "已放置" : "Placed"}</div><div className="text-lg font-bold">{placedUnits.length}</div></div>
-        <div className="rounded-lg bg-slate-50 p-2.5"><div className="text-slate-400">{locale === "zh" ? "评估图层" : "Layers"}</div><div className="text-lg font-bold">{environmentLayers.length}</div></div>
+        <div className="rounded-lg bg-slate-50 p-2.5"><div className="text-slate-400">{locale === "zh" ? "可用图层" : "Available layers"}</div><div className="text-lg font-bold">{availableLayerCount}</div></div>
       </div>
       {selectedUnit ? (
         <div className="mb-3 rounded-lg border border-blue-100 bg-blue-50 p-3 text-xs text-slate-700">

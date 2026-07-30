@@ -7,6 +7,7 @@ import { getPlacedCells, getRotatedFootprintCells, validatePlacement } from "@/e
 import { isEditableShortcutTarget } from "@/engines/grid-edit-engine";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { getUnitDisplayColor } from "../unit-presentation";
+import { isEvaluationLayerAvailable } from "../Layers/layer-availability";
 import { getUnitByPlacement, useStudioStore } from "../studio-store";
 
 const cellPx = 34;
@@ -88,7 +89,7 @@ export function Viewport2D({ project }: { project: Project }) {
   }, [placedUnits, project]);
 
   const activeLayerCells = useMemo(() => environmentLayers
-    .filter((layer) => activeLayers[layer.layerId])
+    .filter((layer) => activeLayers[layer.layerId] && isEvaluationLayerAvailable(layer))
     .flatMap((layer) => layer.cells.map((cell) => ({
       ...cell,
       layerId: layer.layerId,

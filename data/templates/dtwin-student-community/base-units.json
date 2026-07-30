@@ -2,13 +2,14 @@
   {
     "id": "base-arch-a",
     "mock": false,
+    "code": "A",
     "name": {
       "zh": "建筑单元 A",
       "en": "Base Unit A"
     },
     "description": {
       "zh": "包括自习室/休息室、阅读室、公共活动等空间",
-      "en": ""
+      "en": "包括自习室/休息室、阅读室、公共活动等空间"
     },
     "category": "building",
     "footprint": {
@@ -26,6 +27,7 @@
     "metrics": {
       "siteAreaM2": 144,
       "floorAreaM2": 288,
+      "functionShareTotal": 1,
       "greenRatio": 0.2,
       "publicRatio": 0.25,
       "activityCapacity": 30,
@@ -38,21 +40,52 @@
       "diningRatio": 0,
       "commercialRatio": 0,
       "publicActivityRatio": 0.25,
-      "functionShareTotal": 1,
-      "formRichness": 2,
       "campusCulturePoints": 1
+    },
+    "evaluation": {
+      "siteAreaM2": 144,
+      "floorAreaM2": 288,
+      "greenRatio": 0.2,
+      "publicRatio": 0.25,
+      "activityCapacity": 30,
+      "demandShares": {
+        "learning": 0.65,
+        "living": 0,
+        "health": 0,
+        "social": 0.25,
+        "commercial": 0,
+        "innovation": 0.1
+      },
+      "serviceTags": [
+        "learning",
+        "social",
+        "innovation"
+      ],
+      "primaryEntranceEdge": "N",
+      "entranceRowOffset": 0,
+      "entranceColOffset": 0.81,
+      "circulationPorts": [
+        "N"
+      ],
+      "visualPermeability": 0,
+      "windBlockageFactor": 1,
+      "culturalSymbolCount": 1,
+      "modelMinYExpectedM": 0,
+      "defaultForwardAxis": "-Z",
+      "parameterStatusNote": "需求混合按功能描述推断；入口列偏移根据GLB门框中心估算。作为platform_v2初始值，后续可按真实平面校准。"
     }
   },
   {
     "id": "base-arch-b",
     "mock": false,
+    "code": "B",
     "name": {
       "zh": "建筑单元 B",
       "en": "Base Unit B"
     },
     "description": {
       "zh": "包括标准化寝室(4人间)、公共服务公共活动等空间",
-      "en": ""
+      "en": "包括标准化寝室(4人间)、公共服务公共活动等空间"
     },
     "category": "building",
     "footprint": {
@@ -70,6 +103,7 @@
     "metrics": {
       "siteAreaM2": 144,
       "floorAreaM2": 1728,
+      "functionShareTotal": 1,
       "greenRatio": 0.225,
       "publicRatio": 0.15,
       "activityCapacity": 60,
@@ -82,21 +116,51 @@
       "diningRatio": 0,
       "commercialRatio": 0,
       "publicActivityRatio": 0.15,
-      "functionShareTotal": 1,
-      "formRichness": 1,
       "campusCulturePoints": 3
+    },
+    "evaluation": {
+      "siteAreaM2": 144,
+      "floorAreaM2": 1728,
+      "greenRatio": 0.225,
+      "publicRatio": 0.15,
+      "activityCapacity": 60,
+      "demandShares": {
+        "learning": 0,
+        "living": 0.85,
+        "health": 0,
+        "social": 0.15,
+        "commercial": 0,
+        "innovation": 0
+      },
+      "serviceTags": [
+        "living",
+        "social"
+      ],
+      "primaryEntranceEdge": "N",
+      "entranceRowOffset": 0,
+      "entranceColOffset": 0.5,
+      "circulationPorts": [
+        "N"
+      ],
+      "visualPermeability": 0,
+      "windBlockageFactor": 1,
+      "culturalSymbolCount": 3,
+      "modelMinYExpectedM": 0,
+      "defaultForwardAxis": "-Z",
+      "parameterStatusNote": "以住宿和公共服务为主；入口位于默认正面中部。"
     }
   },
   {
     "id": "base-arch-c",
     "mock": false,
+    "code": "C",
     "name": {
       "zh": "建筑单元 C",
       "en": "Base Unit C"
     },
     "description": {
       "zh": "包括小型医疗、室内运动室、公共服务等空间",
-      "en": ""
+      "en": "包括小型医疗、室内运动室、公共服务等空间"
     },
     "category": "building",
     "footprint": {
@@ -114,6 +178,7 @@
     "metrics": {
       "siteAreaM2": 144,
       "floorAreaM2": 432,
+      "functionShareTotal": 1,
       "greenRatio": 0.175,
       "publicRatio": 0,
       "activityCapacity": 0,
@@ -126,21 +191,52 @@
       "diningRatio": 0,
       "commercialRatio": 0,
       "publicActivityRatio": 0,
-      "functionShareTotal": 1,
-      "formRichness": 3,
       "campusCulturePoints": 1
+    },
+    "evaluation": {
+      "siteAreaM2": 144,
+      "floorAreaM2": 432,
+      "greenRatio": 0.175,
+      "publicRatio": 0,
+      "activityCapacity": 0,
+      "demandShares": {
+        "learning": 0,
+        "living": 0.1,
+        "health": 0.8,
+        "social": 0.1,
+        "commercial": 0,
+        "innovation": 0
+      },
+      "serviceTags": [
+        "living",
+        "health",
+        "social"
+      ],
+      "primaryEntranceEdge": "N",
+      "entranceRowOffset": 0,
+      "entranceColOffset": 0.88,
+      "circulationPorts": [
+        "N"
+      ],
+      "visualPermeability": 0,
+      "windBlockageFactor": 1,
+      "culturalSymbolCount": 1,
+      "modelMinYExpectedM": 0,
+      "defaultForwardAxis": "-Z",
+      "parameterStatusNote": "以医疗与室内运动为主；入口列偏移根据GLB门框位置估算。"
     }
   },
   {
     "id": "base-arch-d",
     "mock": false,
+    "code": "D",
     "name": {
       "zh": "建筑单元 D",
       "en": "Base Unit D"
     },
     "description": {
       "zh": "包括公共活动、自习室/休息室、综合商业等空间",
-      "en": ""
+      "en": "包括公共活动、自习室/休息室、综合商业等空间"
     },
     "category": "building",
     "footprint": {
@@ -158,6 +254,7 @@
     "metrics": {
       "siteAreaM2": 144,
       "floorAreaM2": 1152,
+      "functionShareTotal": 1,
       "greenRatio": 0.125,
       "publicRatio": 0.5,
       "activityCapacity": 120,
@@ -170,21 +267,53 @@
       "diningRatio": 0,
       "commercialRatio": 0.2,
       "publicActivityRatio": 0.5,
-      "functionShareTotal": 1,
-      "formRichness": 6,
       "campusCulturePoints": 3
+    },
+    "evaluation": {
+      "siteAreaM2": 144,
+      "floorAreaM2": 1152,
+      "greenRatio": 0.125,
+      "publicRatio": 0.5,
+      "activityCapacity": 120,
+      "demandShares": {
+        "learning": 0.1,
+        "living": 0,
+        "health": 0,
+        "social": 0.5,
+        "commercial": 0.2,
+        "innovation": 0.2
+      },
+      "serviceTags": [
+        "learning",
+        "social",
+        "commercial",
+        "innovation"
+      ],
+      "primaryEntranceEdge": "N",
+      "entranceRowOffset": 0,
+      "entranceColOffset": 0.7,
+      "circulationPorts": [
+        "N"
+      ],
+      "visualPermeability": 0,
+      "windBlockageFactor": 1,
+      "culturalSymbolCount": 3,
+      "modelMinYExpectedM": 0,
+      "defaultForwardAxis": "-Z",
+      "parameterStatusNote": "公共活动为主，兼具商业、学习交流与创新创业用途；入口按主要门框区域估算。"
     }
   },
   {
     "id": "base-arch-e",
     "mock": false,
+    "code": "E",
     "name": {
       "zh": "建筑单元 E",
       "en": "Base Unit E"
     },
     "description": {
       "zh": "包括综合商业、公共餐饮、公共服务等空间",
-      "en": ""
+      "en": "包括综合商业、公共餐饮、公共服务等空间"
     },
     "category": "building",
     "footprint": {
@@ -202,6 +331,7 @@
     "metrics": {
       "siteAreaM2": 144,
       "floorAreaM2": 576,
+      "functionShareTotal": 1,
       "greenRatio": 0.1,
       "publicRatio": 0,
       "activityCapacity": 20,
@@ -214,21 +344,52 @@
       "diningRatio": 0.3,
       "commercialRatio": 0.5,
       "publicActivityRatio": 0,
-      "functionShareTotal": 1,
-      "formRichness": 5,
       "campusCulturePoints": 1
+    },
+    "evaluation": {
+      "siteAreaM2": 144,
+      "floorAreaM2": 576,
+      "greenRatio": 0.1,
+      "publicRatio": 0,
+      "activityCapacity": 20,
+      "demandShares": {
+        "learning": 0,
+        "living": 0.2,
+        "health": 0,
+        "social": 0,
+        "commercial": 0.6,
+        "innovation": 0.2
+      },
+      "serviceTags": [
+        "living",
+        "commercial",
+        "innovation"
+      ],
+      "primaryEntranceEdge": "N",
+      "entranceRowOffset": 0,
+      "entranceColOffset": 0.33,
+      "circulationPorts": [
+        "N"
+      ],
+      "visualPermeability": 0,
+      "windBlockageFactor": 1,
+      "culturalSymbolCount": 1,
+      "modelMinYExpectedM": 0,
+      "defaultForwardAxis": "-Z",
+      "parameterStatusNote": "商业餐饮为主，兼具生活服务与创新复合功能；入口按主要门框区域估算。"
     }
   },
   {
     "id": "base-arch-f",
     "mock": false,
+    "code": "F",
     "name": {
       "zh": "建筑单元 F",
       "en": "Base Unit F"
     },
     "description": {
       "zh": "包括公共餐饮、自习室/休息室、阅读室等空间",
-      "en": ""
+      "en": "包括公共餐饮、自习室/休息室、阅读室等空间"
     },
     "category": "building",
     "footprint": {
@@ -246,6 +407,7 @@
     "metrics": {
       "siteAreaM2": 144,
       "floorAreaM2": 432,
+      "functionShareTotal": 1,
       "greenRatio": 0.175,
       "publicRatio": 0,
       "activityCapacity": 15,
@@ -258,21 +420,53 @@
       "diningRatio": 0.4,
       "commercialRatio": 0,
       "publicActivityRatio": 0,
-      "functionShareTotal": 1,
-      "formRichness": 4,
       "campusCulturePoints": 1
+    },
+    "evaluation": {
+      "siteAreaM2": 144,
+      "floorAreaM2": 432,
+      "greenRatio": 0.175,
+      "publicRatio": 0,
+      "activityCapacity": 15,
+      "demandShares": {
+        "learning": 0.45,
+        "living": 0,
+        "health": 0,
+        "social": 0.1,
+        "commercial": 0.3,
+        "innovation": 0.15
+      },
+      "serviceTags": [
+        "learning",
+        "social",
+        "commercial",
+        "innovation"
+      ],
+      "primaryEntranceEdge": "N",
+      "entranceRowOffset": 0,
+      "entranceColOffset": 0.88,
+      "circulationPorts": [
+        "N"
+      ],
+      "visualPermeability": 0,
+      "windBlockageFactor": 1,
+      "culturalSymbolCount": 1,
+      "modelMinYExpectedM": 0,
+      "defaultForwardAxis": "-Z",
+      "parameterStatusNote": "学习、餐饮和复合交流用途；入口列偏移根据GLB门/洞口区域估算。"
     }
   },
   {
     "id": "base-land-a",
     "mock": false,
+    "code": "a",
     "name": {
       "zh": "景观单元 A",
       "en": "Base Unit a"
     },
     "description": {
       "zh": "配备 WiFi 充电桩遮阳棚植物隔音带组合式座椅及智能照明支持学生学习与知识获取",
-      "en": ""
+      "en": "配备 WiFi 充电桩遮阳棚植物隔音带组合式座椅及智能照明支持学生学习与知识获取"
     },
     "category": "landscape",
     "footprint": {
@@ -290,19 +484,63 @@
       "greenRatio": 0.3,
       "publicRatio": 0.4,
       "activityCapacity": 15,
+      "readingRatio": 0,
+      "dormitoryRatio": 0,
+      "publicServiceRatio": 0,
+      "smallMedicalRatio": 0,
+      "studyRestRatio": 0,
+      "indoorSportRatio": 0,
+      "diningRatio": 0,
+      "commercialRatio": 0,
+      "publicActivityRatio": 0,
       "campusCulturePoints": 1
+    },
+    "evaluation": {
+      "siteAreaM2": 144,
+      "greenRatio": 0.3,
+      "publicRatio": 0.4,
+      "activityCapacity": 15,
+      "demandShares": {
+        "learning": 0.75,
+        "living": 0,
+        "health": 0,
+        "social": 0.15,
+        "commercial": 0,
+        "innovation": 0.1
+      },
+      "serviceTags": [
+        "learning",
+        "social",
+        "innovation"
+      ],
+      "primaryEntranceEdge": "CENTER",
+      "entranceRowOffset": 0.5,
+      "entranceColOffset": 0.5,
+      "circulationPorts": [
+        "N",
+        "E",
+        "S",
+        "W"
+      ],
+      "visualPermeability": 0.75,
+      "windBlockageFactor": 0.35,
+      "culturalSymbolCount": 1,
+      "modelMinYExpectedM": -0.35,
+      "defaultForwardAxis": "-Z",
+      "parameterStatusNote": "开放式景观，无单一入口；按中心需求点和四向通行。通透/阻风系数依据遮阳棚、树木和开放程度估算。"
     }
   },
   {
     "id": "base-land-b",
     "mock": false,
+    "code": "b",
     "name": {
       "zh": "景观单元 B",
       "en": "Base Unit b"
     },
     "description": {
       "zh": "配备带顶长椅自助饮水机四季花卉轮替可拆卸货架及节日主题装饰满足学生日常用餐休憩社交需求",
-      "en": ""
+      "en": "配备带顶长椅自助饮水机四季花卉轮替可拆卸货架及节日主题装饰满足学生日常用餐休憩社交需求"
     },
     "category": "landscape",
     "footprint": {
@@ -320,19 +558,63 @@
       "greenRatio": 0.3,
       "publicRatio": 0.5,
       "activityCapacity": 30,
+      "readingRatio": 0,
+      "dormitoryRatio": 0,
+      "publicServiceRatio": 0,
+      "smallMedicalRatio": 0,
+      "studyRestRatio": 0,
+      "indoorSportRatio": 0,
+      "diningRatio": 0,
+      "commercialRatio": 0,
+      "publicActivityRatio": 0,
       "campusCulturePoints": 2
+    },
+    "evaluation": {
+      "siteAreaM2": 144,
+      "greenRatio": 0.3,
+      "publicRatio": 0.5,
+      "activityCapacity": 30,
+      "demandShares": {
+        "learning": 0,
+        "living": 0.55,
+        "health": 0,
+        "social": 0.25,
+        "commercial": 0.2,
+        "innovation": 0
+      },
+      "serviceTags": [
+        "living",
+        "social",
+        "commercial"
+      ],
+      "primaryEntranceEdge": "CENTER",
+      "entranceRowOffset": 0.5,
+      "entranceColOffset": 0.5,
+      "circulationPorts": [
+        "N",
+        "E",
+        "S",
+        "W"
+      ],
+      "visualPermeability": 0.7,
+      "windBlockageFactor": 0.4,
+      "culturalSymbolCount": 2,
+      "modelMinYExpectedM": -0.35,
+      "defaultForwardAxis": "-Z",
+      "parameterStatusNote": "开放式景观；生活休闲、社交和轻商业用途。通透/阻风系数为模型推断初始值。"
     }
   },
   {
     "id": "base-land-c",
     "mock": false,
+    "code": "c",
     "name": {
       "zh": "景观单元 C",
       "en": "Base Unit c"
     },
     "description": {
       "zh": "包含智能体测屏、草坪缓冲带、自动售货亭、拉伸区域，旨在促进学生的身心健康",
-      "en": ""
+      "en": "包含智能体测屏、草坪缓冲带、自动售货亭、拉伸区域，旨在促进学生的身心健康"
     },
     "category": "landscape",
     "footprint": {
@@ -350,19 +632,63 @@
       "greenRatio": 0.25,
       "publicRatio": 0.6,
       "activityCapacity": 60,
+      "readingRatio": 0,
+      "dormitoryRatio": 0,
+      "publicServiceRatio": 0,
+      "smallMedicalRatio": 0,
+      "studyRestRatio": 0,
+      "indoorSportRatio": 0,
+      "diningRatio": 0,
+      "commercialRatio": 0,
+      "publicActivityRatio": 0,
       "campusCulturePoints": 2
+    },
+    "evaluation": {
+      "siteAreaM2": 144,
+      "greenRatio": 0.25,
+      "publicRatio": 0.6,
+      "activityCapacity": 60,
+      "demandShares": {
+        "learning": 0,
+        "living": 0.1,
+        "health": 0.75,
+        "social": 0.15,
+        "commercial": 0,
+        "innovation": 0
+      },
+      "serviceTags": [
+        "living",
+        "health",
+        "social"
+      ],
+      "primaryEntranceEdge": "CENTER",
+      "entranceRowOffset": 0.5,
+      "entranceColOffset": 0.5,
+      "circulationPorts": [
+        "N",
+        "E",
+        "S",
+        "W"
+      ],
+      "visualPermeability": 0.65,
+      "windBlockageFactor": 0.45,
+      "culturalSymbolCount": 2,
+      "modelMinYExpectedM": -0.35,
+      "defaultForwardAxis": "-Z",
+      "parameterStatusNote": "开放式景观；运动设施、树木及构筑物相对较多，故阻风系数略高。"
     }
   },
   {
     "id": "base-land-d",
     "mock": false,
+    "code": "d",
     "name": {
       "zh": "景观单元 D",
       "en": "Base Unit d"
     },
     "description": {
       "zh": "配置环形吧台可移动桌椅投影墙为学生提供交流娱乐场所",
-      "en": ""
+      "en": "配置环形吧台可移动桌椅投影墙为学生提供交流娱乐场所"
     },
     "category": "landscape",
     "footprint": {
@@ -380,19 +706,64 @@
       "greenRatio": 0.35,
       "publicRatio": 0.45,
       "activityCapacity": 80,
+      "readingRatio": 0,
+      "dormitoryRatio": 0,
+      "publicServiceRatio": 0,
+      "smallMedicalRatio": 0,
+      "studyRestRatio": 0,
+      "indoorSportRatio": 0,
+      "diningRatio": 0,
+      "commercialRatio": 0,
+      "publicActivityRatio": 0,
       "campusCulturePoints": 1
+    },
+    "evaluation": {
+      "siteAreaM2": 144,
+      "greenRatio": 0.35,
+      "publicRatio": 0.45,
+      "activityCapacity": 80,
+      "demandShares": {
+        "learning": 0.05,
+        "living": 0,
+        "health": 0,
+        "social": 0.75,
+        "commercial": 0.05,
+        "innovation": 0.15
+      },
+      "serviceTags": [
+        "learning",
+        "social",
+        "commercial",
+        "innovation"
+      ],
+      "primaryEntranceEdge": "CENTER",
+      "entranceRowOffset": 0.5,
+      "entranceColOffset": 0.5,
+      "circulationPorts": [
+        "N",
+        "E",
+        "S",
+        "W"
+      ],
+      "visualPermeability": 0.75,
+      "windBlockageFactor": 0.3,
+      "culturalSymbolCount": 1,
+      "modelMinYExpectedM": -0.35,
+      "defaultForwardAxis": "-Z",
+      "parameterStatusNote": "开放式环形交流空间，四向可达；视觉通透性较高。"
     }
   },
   {
     "id": "base-land-e",
     "mock": false,
+    "code": "e",
     "name": {
       "zh": "景观单元 E",
       "en": "Base Unit e"
     },
     "description": {
       "zh": "设有弹性租赁分区、智能导览屏、盆栽景观、垂直绿化墙、高吧台及无线充电桌，为学生提供多功能的使用空间",
-      "en": ""
+      "en": "设有弹性租赁分区、智能导览屏、盆栽景观、垂直绿化墙、高吧台及无线充电桌，为学生提供多功能的使用空间"
     },
     "category": "landscape",
     "footprint": {
@@ -410,7 +781,51 @@
       "greenRatio": 0.25,
       "publicRatio": 0.55,
       "activityCapacity": 150,
+      "readingRatio": 0,
+      "dormitoryRatio": 0,
+      "publicServiceRatio": 0,
+      "smallMedicalRatio": 0,
+      "studyRestRatio": 0,
+      "indoorSportRatio": 0,
+      "diningRatio": 0,
+      "commercialRatio": 0,
+      "publicActivityRatio": 0,
       "campusCulturePoints": 2
+    },
+    "evaluation": {
+      "siteAreaM2": 144,
+      "greenRatio": 0.25,
+      "publicRatio": 0.55,
+      "activityCapacity": 150,
+      "demandShares": {
+        "learning": 0,
+        "living": 0.05,
+        "health": 0,
+        "social": 0.15,
+        "commercial": 0.6,
+        "innovation": 0.2
+      },
+      "serviceTags": [
+        "living",
+        "social",
+        "commercial",
+        "innovation"
+      ],
+      "primaryEntranceEdge": "CENTER",
+      "entranceRowOffset": 0.5,
+      "entranceColOffset": 0.5,
+      "circulationPorts": [
+        "N",
+        "E",
+        "S",
+        "W"
+      ],
+      "visualPermeability": 0.68,
+      "windBlockageFactor": 0.4,
+      "culturalSymbolCount": 2,
+      "modelMinYExpectedM": -0.35,
+      "defaultForwardAxis": "-Z",
+      "parameterStatusNote": "开放式商业与多功能景观；树木、吧台和垂直绿化形成中等遮挡。"
     }
   }
 ]

@@ -13,6 +13,23 @@ export type PlacementStatus = "valid" | "out_of_boundary" | "blocked" | "collisi
 export type DataStatus = "mock" | "real" | "mixed";
 export type ProjectDataSource = "demo" | "user-upload" | "research-data";
 export type SimulationStatus = "mock" | "rule-based" | "external-simulation";
+export type FormulaVersion = "platform_v2";
+export type FormulaId =
+  | "functional_coverage_v2"
+  | "service_accessibility_v2"
+  | "space_utilization_v2"
+  | "circulation_crossing_v2"
+  | "public_space_ratio_v2"
+  | "activity_capacity_v2"
+  | "green_ratio_v2"
+  | "sunlight_v2"
+  | "wind_v2"
+  | "visual_permeability_v2"
+  | "form_diversity_v2"
+  | "culture_symbol_density_v2";
+export type IndicatorStatus = "complete" | "incomplete" | "invalid" | "estimated";
+export type DemandCategory = "learning" | "living" | "health" | "social" | "commercial" | "innovation";
+export type CardinalDirection = "N" | "E" | "S" | "W";
 
 export type ProjectAsset = {
   id: string;
@@ -36,6 +53,23 @@ export type SiteConfig = {
   northAngleDeg: number;
   basemapAssetId?: string;
   sourceNote?: string;
+  longitudeGcj02?: number;
+  latitudeGcj02?: number;
+  longitudeWgs84Approx?: number;
+  latitudeWgs84Approx?: number;
+  coordinateSystem?: string;
+  timezone?: string;
+  utcOffsetHours?: number;
+  prevailingWindDirections?: string[];
+  prevailingWindWeights?: number[];
+  sunlightEvalMonthDay?: string;
+  sunlightStartTime?: string;
+  sunlightEndTime?: string;
+  sunlightStepMin?: number;
+  sunlightTargetHours?: number;
+  windAnalysisHeightM?: number;
+  visualObserverHeightM?: number;
+  parameterNote?: string;
 };
 
 export type GridCellRef = {
@@ -61,8 +95,29 @@ export type BoundaryConfig = {
   polygon: Array<{ x: number; y: number }>;
 };
 
+export type BaseUnitEvaluation = {
+  siteAreaM2: number;
+  floorAreaM2?: number;
+  greenRatio: number;
+  publicRatio: number;
+  activityCapacity?: number;
+  demandShares: Record<DemandCategory, number>;
+  serviceTags: DemandCategory[];
+  primaryEntranceEdge: CardinalDirection;
+  entranceRowOffset: number;
+  entranceColOffset: number;
+  circulationPorts: CardinalDirection[];
+  visualPermeability: number;
+  windBlockageFactor: number;
+  culturalSymbolCount: number;
+  modelMinYExpectedM: number;
+  defaultForwardAxis: string;
+  parameterStatusNote?: string;
+};
+
 export type BaseUnit = {
   id: string;
+  code?: string;
   mock?: boolean;
   name: LocalizedText;
   description: LocalizedText;
@@ -78,6 +133,7 @@ export type BaseUnit = {
   canStack: boolean;
   tags: LocalizedText[];
   metrics: Record<string, number>;
+  evaluation?: BaseUnitEvaluation;
 };
 
 export type SpaceUnitComposition = {
@@ -95,7 +151,7 @@ export type SpaceUnitComposition = {
 };
 
 export type SiteGeometry = {
-  footprintCells: GridCellRef[];
+  footprintCells: Array<GridCellRef & { role?: string }>;
   heightM?: number;
   simplifiedVolumeM3?: number;
 };
@@ -180,7 +236,15 @@ export type ScoringIndicator = {
   description: LocalizedText;
   helpText: LocalizedText;
   weight: number;
-  formulaTemplateId: string;
+  formulaTemplateId?: string;
+  formulaId?: FormulaId;
+  formulaVersion?: FormulaVersion;
+  rawDirection?: string;
+  rawUnit?: string;
+  targetRefs?: string[];
+  visualizationEnabled?: boolean;
+  implementationNote?: string;
+  status?: string;
 };
 
 export type ScoringDimension = {
@@ -199,8 +263,77 @@ export type ScoringRuleSet = {
   name: LocalizedText;
   description: LocalizedText;
   version: string;
+  formulaVersion?: FormulaVersion;
   dimensions: ScoringDimension[];
   formulaTemplates: FormulaTemplate[];
+};
+
+export type ScoringParameterValue = number | string | boolean | number[] | string[];
+
+export type ScoringParameter = {
+  id: string;
+  indicatorId: string;
+  name: LocalizedText;
+  value: ScoringParameterValue;
+  minValue?: number;
+  maxValue?: number;
+  unit: string;
+  role: string;
+  sourceNote: string;
+  status: string;
+  note?: string;
+};
+
+export type ScoringTargetSet = {
+  formulaVersion: FormulaVersion;
+  parameters: ScoringParameter[];
+};
+
+export type IndicatorBreakdownItem = {
+  key: string;
+  labelZh: string;
+  labelEn?: string;
+  value: number | string;
+  unit?: string;
+};
+
+export type IndicatorResult = {
+  indicatorId: string;
+  formulaId: FormulaId;
+  formulaVersion: FormulaVersion;
+  status: IndicatorStatus;
+  score: number | null;
+  rawValue: number | null;
+  rawUnit: string;
+  weight: number;
+  weightedContribution: number | null;
+  inputs: Record<string, number | string | boolean | number[] | string[]>;
+  breakdown: IndicatorBreakdownItem[];
+  warnings: string[];
+  estimated?: boolean;
+};
+
+export type DimensionResult = {
+  dimensionId: string;
+  score: number | null;
+  weight: number;
+  weightedContribution: number | null;
+  indicators: IndicatorResult[];
+  status: IndicatorStatus;
+};
+
+export type EvaluationResult = {
+  formulaVersion: FormulaVersion;
+  overallScore: number | null;
+  completion: {
+    completedIndicators: number;
+    totalIndicators: 12;
+    ratio: number;
+  };
+  dimensions: DimensionResult[];
+  generatedAt: string;
+  layoutRevision: string | number;
+  warnings: string[];
 };
 
 export type IndicatorScore = {
@@ -223,6 +356,7 @@ export type ScoreResult = {
 };
 
 export type SimulationLayerType =
+  | "green-ratio"
   | "green"
   | "public_space"
   | "sunlight"
@@ -237,6 +371,13 @@ export type SimulationLayer = {
   description: LocalizedText;
   defaultVisible: boolean;
   legend: LocalizedText;
+  formulaId?: FormulaId;
+  formulaVersion?: FormulaVersion;
+  dataSource?: string;
+  valueRange?: number[];
+  unit?: string;
+  colorRamp?: string;
+  estimated?: boolean;
 };
 
 export type SimulationRuleSet = {
@@ -245,7 +386,26 @@ export type SimulationRuleSet = {
   name: LocalizedText;
   description: LocalizedText;
   version: string;
+  formulaVersion?: FormulaVersion;
   layers: SimulationLayer[];
+};
+
+export type EvaluationLayerCell = GridCellRef & {
+  value: number;
+};
+
+export type EvaluationLayerResult = {
+  layerId: Extract<SimulationLayerType, "green-ratio" | "sunlight" | "wind" | "visibility">;
+  formulaId: FormulaId;
+  formulaVersion: FormulaVersion;
+  status: IndicatorStatus;
+  estimated?: boolean;
+  min: number | null;
+  max: number | null;
+  unit: string;
+  legend: LocalizedText;
+  cells: EvaluationLayerCell[];
+  warnings: string[];
 };
 
 export type SimulationResult = {
@@ -300,6 +460,7 @@ export type Project = {
   baseUnits: BaseUnit[];
   spaceUnits: SpaceUnit[];
   scoringRuleSet: ScoringRuleSet;
+  scoringTargets: ScoringTargetSet;
   simulationRuleSet: SimulationRuleSet;
   participationConfig: ParticipationConfig;
   designLayouts: DesignLayout[];

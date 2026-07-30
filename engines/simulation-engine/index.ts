@@ -16,6 +16,7 @@ export class SimulationEngine {
       generatedAt: new Date().toISOString(),
       layers: ruleSet.layers.map((layer) => {
         const scoreByLayer = {
+          "green-ratio": 45 + green * 12,
           green: 45 + green * 12,
           public_space: 48 + publicSpace * 10,
           sunlight: 82 - heightLoad * 0.3,

@@ -7,20 +7,42 @@
   },
   "description": {
     "zh": "位于南湖校区东南侧，卓越社区前未开发空地。",
-    "en": ""
+    "en": "位于南湖校区东南侧，卓越社区前未开发空地。"
   },
   "campus": {
     "zh": "南湖校区",
-    "en": ""
+    "en": "南湖校区"
   },
   "location": {
     "zh": "卓越社区前",
-    "en": ""
+    "en": "卓越社区前"
   },
   "widthM": 216,
   "heightM": 156,
   "areaM2": 33696,
   "northAngleDeg": 0,
-  "basemapAssetId": "dtwin-basemap-placeholder",
-  "sourceNote": "论文第3章：长约216m、宽约156m、总面积33696㎡"
+  "sourceNote": "场地尺寸来自论文第3章；经纬度来自用户提供的高德坐标拾取器。风向参考：https://lalavision.com/cn/article/pdf/preview/20181005.pdf；https://www.wuhan.gov.cn/hdjl/rdhy/202406/t20240606_2412145.shtml",
+  "longitudeGcj02": 114.33435,
+  "latitudeGcj02": 30.50534,
+  "longitudeWgs84Approx": 114.328868,
+  "latitudeWgs84Approx": 30.507726,
+  "coordinateSystem": "GCJ-02",
+  "timezone": "Asia/Shanghai",
+  "utcOffsetHours": 8,
+  "prevailingWindDirections": [
+    "SE",
+    "NW"
+  ],
+  "prevailingWindWeights": [
+    0.5,
+    0.5
+  ],
+  "sunlightEvalMonthDay": "12-21",
+  "sunlightStartTime": "09:00",
+  "sunlightEndTime": "15:00",
+  "sunlightStepMin": 30,
+  "sunlightTargetHours": 2,
+  "windAnalysisHeightM": 1.5,
+  "visualObserverHeightM": 1.6,
+  "parameterNote": "经纬度来自用户提供的高德坐标拾取器；WGS84为近似反算，仅供太阳位置/非高德底图参考。风向采用夏季东南风、冬季西北风的代表性双场景，各占0.5，用于platform_v2初始简化评估。northAngleDeg暂为0（画布上方=真北），接入带北箭头底图后必须复核。"
 }

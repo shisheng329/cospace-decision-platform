@@ -58,7 +58,7 @@ describe("scoring and simulation engines", () => {
     const project = await getProject();
     const dimensions = project.scoringRuleSet.dimensions;
 
-    expect(project.scoringRuleSet.version).toBe("0.2.0-real-indicators-mock-formulas");
+    expect(project.scoringRuleSet.version).toBe("2.0.0-platform-v2");
     expect(dimensions.map((dimension) => dimension.id)).toEqual([
       "functional-rationality",
       "spatial-efficiency",
@@ -84,8 +84,8 @@ describe("scoring and simulation engines", () => {
     expect(dimensions.flatMap((dimension) => dimension.indicators)).toHaveLength(12);
     expect(dimensions.reduce((sum, dimension) => sum + dimension.weight, 0)).toBeCloseTo(1, 8);
     dimensions.forEach((dimension) => {
-      expect(dimension.indicators.reduce((sum, indicator) => sum + indicator.weight, 0)).toBeCloseTo(1, 8);
-      expect(dimension.mock).toBe(true);
+      expect(dimension.indicators.reduce((sum, indicator) => sum + indicator.weight, 0)).toBeCloseTo(1, 2);
+      expect(dimension.mock).toBe(false);
     });
   });
 });

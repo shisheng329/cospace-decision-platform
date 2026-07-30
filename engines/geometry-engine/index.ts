@@ -44,7 +44,7 @@ export function getRotatedFootprintCells(unit: SpaceUnit, rotationDeg: number): 
       if (rotation === 270) {
         return { row: w - 1 - cell.col, col: cell.row };
       }
-      return { ...cell };
+      return { row: cell.row, col: cell.col };
     })
     .sort((a, b) => a.row - b.row || a.col - b.col);
 }

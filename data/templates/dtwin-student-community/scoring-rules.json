@@ -1,80 +1,483 @@
 {
-  "id": "dtwin-scoring-v0-1",
-  "mock": true,
-  "name": { "zh": "DTwin 五维十二指标评分体系", "en": "DTwin Five-Dimension Twelve-Indicator Scoring System" },
-  "description": { "zh": "指标结构与权重来自真实研究数据；当前计算公式仍为开发测试占位。", "en": "Indicator structure and weights come from research data; calculation formulas remain development placeholders." },
-  "version": "0.2.0-real-indicators-mock-formulas",
-  "formulaTemplates": [
-    {
-      "id": "formula-todo-normalized",
-      "mock": true,
-      "name": { "zh": "归一化占位公式", "en": "Normalized Placeholder Formula" },
-      "description": { "zh": "TODO：替换为项目创建者配置的真实公式。", "en": "TODO: replace with real formula configured by the project owner." },
-      "expression": "TODO_REAL_FORMULA",
-      "todo": "Do not use this mock expression as a real evaluation formula."
-    }
-  ],
+  "id": "dtwin-scoring-platform-v2",
+  "mock": false,
+  "name": {
+    "zh": "DTwin platform_v2 五维十二指标评分体系",
+    "en": "DTwin platform_v2 Five-Dimension Evaluation"
+  },
+  "description": {
+    "zh": "指标、权重、参数和公式版本来自2026-07-30权威配置。",
+    "en": "Indicators, weights, parameters, and formula version come from the confirmed 2026-07-30 configuration."
+  },
+  "version": "2.0.0-platform-v2",
+  "formulaVersion": "platform_v2",
+  "formulaTemplates": [],
   "dimensions": [
     {
       "id": "functional-rationality",
-      "mock": true,
-      "name": { "zh": "功能合理性", "en": "Functional Rationality" },
-      "description": { "zh": "评估社区功能覆盖和服务设施可达程度。", "en": "Evaluates community function coverage and service accessibility." },
-      "helpText": { "zh": "名称与权重来自真实指标表；计算公式待接入。", "en": "Names and weights come from the research indicator table; formulas are pending." },
+      "mock": false,
+      "name": {
+        "zh": "功能合理性",
+        "en": "Functional Rationality"
+      },
+      "description": {
+        "zh": "",
+        "en": "Functional Rationality"
+      },
+      "helpText": {
+        "zh": "指标结构、权重和参数均来自 platform_v2。",
+        "en": "Indicator structure, weights, and parameters come from platform_v2."
+      },
       "weight": 0.462,
       "indicators": [
-        { "id": "functional-coverage", "mock": true, "name": { "zh": "功能覆盖率", "en": "Functional Coverage" }, "description": { "zh": "衡量社区功能是否覆盖学生核心需求。", "en": "Measures whether community functions cover students' core needs." }, "helpText": { "zh": "真实指标名称与权重；当前使用占位计算。", "en": "Research indicator name and weight; calculation is currently a placeholder." }, "weight": 0.817, "formulaTemplateId": "formula-todo-normalized" },
-        { "id": "service-accessibility", "mock": true, "name": { "zh": "服务可达性", "en": "Service Accessibility" }, "description": { "zh": "衡量服务设施在步行范围内的可达程度。", "en": "Measures access to services within walking distance." }, "helpText": { "zh": "真实指标名称与权重；当前使用占位计算。", "en": "Research indicator name and weight; calculation is currently a placeholder." }, "weight": 0.183, "formulaTemplateId": "formula-todo-normalized" }
+        {
+          "id": "functional-coverage",
+          "mock": false,
+          "name": {
+            "zh": "功能覆盖率",
+            "en": "Functional Coverage"
+          },
+          "description": {
+            "zh": "比较六类功能实际分布与问卷期望分布。",
+            "en": "Functional Coverage"
+          },
+          "helpText": {
+            "zh": "比较六类功能实际分布与问卷期望分布。",
+            "en": "按Base Unit需求混合占比×占用面积汇总；SSE按理论最大误差归一化。"
+          },
+          "weight": 0.817,
+          "formulaId": "functional_coverage_v2",
+          "formulaVersion": "platform_v2",
+          "rawDirection": "target_match",
+          "rawUnit": "distribution_similarity",
+          "targetRefs": [
+            "fc_expected_learning",
+            "fc_expected_living",
+            "fc_expected_health",
+            "fc_expected_social",
+            "fc_expected_commercial",
+            "fc_expected_innovation",
+            "fc_sse_max"
+          ],
+          "visualizationEnabled": false,
+          "implementationNote": "按Base Unit需求混合占比×占用面积汇总；SSE按理论最大误差归一化。",
+          "status": "已确认"
+        },
+        {
+          "id": "service-accessibility",
+          "mock": false,
+          "name": {
+            "zh": "服务可达性",
+            "en": "Service Accessibility"
+          },
+          "description": {
+            "zh": "评价需求点到六类服务的步行可达程度。",
+            "en": "Service Accessibility"
+          },
+          "helpText": {
+            "zh": "评价需求点到六类服务的步行可达程度。",
+            "en": "按服务类别取最近设施；60m内满分，60–120m线性衰减，采用网格最短路径。"
+          },
+          "weight": 0.183,
+          "formulaId": "service_accessibility_v2",
+          "formulaVersion": "platform_v2",
+          "rawDirection": "higher_better",
+          "rawUnit": "weighted_accessibility_ratio",
+          "targetRefs": [
+            "sa_weight_learning",
+            "sa_weight_living",
+            "sa_weight_health",
+            "sa_weight_social",
+            "sa_weight_commercial",
+            "sa_weight_innovation",
+            "sa_full_distance_m",
+            "sa_max_distance_m",
+            "sa_path_mode"
+          ],
+          "visualizationEnabled": false,
+          "implementationNote": "按服务类别取最近设施；60m内满分，60–120m线性衰减，采用网格最短路径。",
+          "status": "已确认"
+        }
       ]
     },
     {
       "id": "spatial-efficiency",
-      "mock": true,
-      "name": { "zh": "空间效率评估", "en": "Spatial Efficiency Assessment" },
-      "description": { "zh": "评估场地空间利用和动线冲突风险。", "en": "Evaluates site utilization and circulation conflict risk." },
-      "helpText": { "zh": "名称与权重来自真实指标表；计算公式待接入。", "en": "Names and weights come from the research indicator table; formulas are pending." },
+      "mock": false,
+      "name": {
+        "zh": "空间效率评估",
+        "en": "Spatial Efficiency Assessment"
+      },
+      "description": {
+        "zh": "",
+        "en": "Spatial Efficiency Assessment"
+      },
+      "helpText": {
+        "zh": "指标结构、权重和参数均来自 platform_v2。",
+        "en": "Indicator structure, weights, and parameters come from platform_v2."
+      },
       "weight": 0.258,
       "indicators": [
-        { "id": "space-utilization", "mock": true, "name": { "zh": "空间利用率", "en": "Space Utilization" }, "description": { "zh": "衡量建筑和公共空间对场地的有效利用。", "en": "Measures effective use of the site by buildings and public spaces." }, "helpText": { "zh": "真实指标名称与权重；当前使用占位计算。", "en": "Research indicator name and weight; calculation is currently a placeholder." }, "weight": 0.818, "formulaTemplateId": "formula-todo-normalized" },
-        { "id": "circulation-conflict", "mock": true, "name": { "zh": "动线交叉率", "en": "Circulation Intersection Rate" }, "description": { "zh": "衡量不同路径交叉和拥堵风险。", "en": "Measures path intersections and congestion risk." }, "helpText": { "zh": "真实指标名称与权重；当前使用占位计算。", "en": "Research indicator name and weight; calculation is currently a placeholder." }, "weight": 0.182, "formulaTemplateId": "formula-todo-normalized" }
+        {
+          "id": "space-utilization",
+          "mock": false,
+          "name": {
+            "zh": "空间利用率",
+            "en": "Space Utilization"
+          },
+          "description": {
+            "zh": "评价场地平面占用与竖向开发强度。",
+            "en": "Space Utilization"
+          },
+          "helpText": {
+            "zh": "评价场地平面占用与竖向开发强度。",
+            "en": "S=100×[0.5×min(1,C/Ctarget)+0.5×min(1,FAR/FARtarget)]。"
+          },
+          "weight": 0.818,
+          "formulaId": "space_utilization_v2",
+          "formulaVersion": "platform_v2",
+          "rawDirection": "higher_better",
+          "rawUnit": "coverage_and_far",
+          "targetRefs": [
+            "su_coverage_target",
+            "su_far_target"
+          ],
+          "visualizationEnabled": false,
+          "implementationNote": "S=100×[0.5×min(1,C/Ctarget)+0.5×min(1,FAR/FARtarget)]。",
+          "status": "已确认"
+        },
+        {
+          "id": "circulation-conflict",
+          "mock": false,
+          "name": {
+            "zh": "动线交叉率",
+            "en": "Circulation Conflict"
+          },
+          "description": {
+            "zh": "评价主要动线路径的交叉与重叠冲突。",
+            "en": "Circulation Conflict"
+          },
+          "helpText": {
+            "zh": "评价主要动线路径的交叉与重叠冲突。",
+            "en": "先计算冲突率R，再取S=100×clamp(1-R)；共享端点不计冲突。"
+          },
+          "weight": 0.182,
+          "formulaId": "circulation_crossing_v2",
+          "formulaVersion": "platform_v2",
+          "rawDirection": "lower_better",
+          "rawUnit": "conflict_ratio",
+          "targetRefs": [
+            "cc_endpoint_tolerance_m",
+            "cc_overlap_weight",
+            "cc_opposite_weight"
+          ],
+          "visualizationEnabled": false,
+          "implementationNote": "先计算冲突率R，再取S=100×clamp(1-R)；共享端点不计冲突。",
+          "status": "已确认"
+        }
       ]
     },
     {
       "id": "social-interaction",
-      "mock": true,
-      "name": { "zh": "社会互动性", "en": "Social Interaction" },
-      "description": { "zh": "评估公共开放空间和社区活动承载能力。", "en": "Evaluates public open space and community activity capacity." },
-      "helpText": { "zh": "名称与权重来自真实指标表；计算公式待接入。", "en": "Names and weights come from the research indicator table; formulas are pending." },
+      "mock": false,
+      "name": {
+        "zh": "社会互动性",
+        "en": "Social Interaction"
+      },
+      "description": {
+        "zh": "",
+        "en": "Social Interaction"
+      },
+      "helpText": {
+        "zh": "指标结构、权重和参数均来自 platform_v2。",
+        "en": "Indicator structure, weights, and parameters come from platform_v2."
+      },
       "weight": 0.146,
       "indicators": [
-        { "id": "public-open-space-ratio", "mock": true, "name": { "zh": "公共开放空间比例", "en": "Public Open Space Ratio" }, "description": { "zh": "衡量开放公共空间占比。", "en": "Measures the share of open public space." }, "helpText": { "zh": "真实指标名称与权重；当前使用占位计算。", "en": "Research indicator name and weight; calculation is currently a placeholder." }, "weight": 0.807, "formulaTemplateId": "formula-todo-normalized" },
-        { "id": "activity-capacity", "mock": true, "name": { "zh": "社区活动承载力", "en": "Community Activity Capacity" }, "description": { "zh": "衡量公共活动可承载人数。", "en": "Measures the capacity of public activity spaces." }, "helpText": { "zh": "真实指标名称与权重；当前使用占位计算。", "en": "Research indicator name and weight; calculation is currently a placeholder." }, "weight": 0.193, "formulaTemplateId": "formula-todo-normalized" }
+        {
+          "id": "public-open-space-ratio",
+          "mock": false,
+          "name": {
+            "zh": "公共开放空间比例",
+            "en": "Public Open Space Ratio"
+          },
+          "description": {
+            "zh": "评价公共开放空间比例是否接近目标。",
+            "en": "Public Open Space Ratio"
+          },
+          "helpText": {
+            "zh": "评价公共开放空间比例是否接近目标。",
+            "en": "S=100×clamp(1-|Ra-Rd|/Rd)，分母采用已配置占地面积。"
+          },
+          "weight": 0.807,
+          "formulaId": "public_space_ratio_v2",
+          "formulaVersion": "platform_v2",
+          "rawDirection": "target_match",
+          "rawUnit": "ratio",
+          "targetRefs": [
+            "po_target_ratio",
+            "po_denominator"
+          ],
+          "visualizationEnabled": false,
+          "implementationNote": "S=100×clamp(1-|Ra-Rd|/Rd)，分母采用已配置占地面积。",
+          "status": "已确认"
+        },
+        {
+          "id": "activity-capacity",
+          "mock": false,
+          "name": {
+            "zh": "社区活动承载力",
+            "en": "Community Activity Capacity"
+          },
+          "description": {
+            "zh": "评价活动空间容量分布与问卷偏好的匹配程度。",
+            "en": "Community Activity Capacity"
+          },
+          "helpText": {
+            "zh": "评价活动空间容量分布与问卷偏好的匹配程度。",
+            "en": "使用≤50、50–100、100–200、≥200四档分布，按SSE理论最大误差归一化。"
+          },
+          "weight": 0.193,
+          "formulaId": "activity_capacity_v2",
+          "formulaVersion": "platform_v2",
+          "rawDirection": "distribution_match",
+          "rawUnit": "distribution_similarity",
+          "targetRefs": [
+            "ac_expected_le50",
+            "ac_expected_50_100",
+            "ac_expected_100_200",
+            "ac_expected_ge200",
+            "ac_sse_max",
+            "ac_bin_edges"
+          ],
+          "visualizationEnabled": false,
+          "implementationNote": "使用≤50、50–100、100–200、≥200四档分布，按SSE理论最大误差归一化。",
+          "status": "已确认"
+        }
       ]
     },
     {
       "id": "environment-quality",
-      "mock": true,
-      "name": { "zh": "环境品质评估", "en": "Environmental Quality Assessment" },
-      "description": { "zh": "评估绿化、日照、通风和视觉通透性。", "en": "Evaluates greenery, sunlight, ventilation, and visual permeability." },
-      "helpText": { "zh": "名称与权重来自真实指标表；环境分析和计算公式待接入。", "en": "Names and weights come from the research indicator table; environmental analyses and formulas are pending." },
+      "mock": false,
+      "name": {
+        "zh": "环境品质评估",
+        "en": "Environmental Quality Assessment"
+      },
+      "description": {
+        "zh": "",
+        "en": "Environmental Quality Assessment"
+      },
+      "helpText": {
+        "zh": "指标结构、权重和参数均来自 platform_v2。",
+        "en": "Indicator structure, weights, and parameters come from platform_v2."
+      },
       "weight": 0.093,
       "indicators": [
-        { "id": "green-ratio", "mock": true, "name": { "zh": "绿化率", "en": "Green Ratio" }, "description": { "zh": "衡量方案绿化水平。", "en": "Measures the greenery level of the proposal." }, "helpText": { "zh": "真实指标名称与权重；当前使用占位计算。", "en": "Research indicator name and weight; calculation is currently a placeholder." }, "weight": 0.504, "formulaTemplateId": "formula-todo-normalized" },
-        { "id": "sunlight", "mock": true, "name": { "zh": "日照条件", "en": "Sunlight Conditions" }, "description": { "zh": "衡量日照条件。", "en": "Measures sunlight conditions." }, "helpText": { "zh": "真实指标名称与权重；真实日照分析待接入。", "en": "Research indicator name and weight; real sunlight analysis is pending." }, "weight": 0.286, "formulaTemplateId": "formula-todo-normalized" },
-        { "id": "wind", "mock": true, "name": { "zh": "通风条件", "en": "Ventilation Conditions" }, "description": { "zh": "衡量通风条件。", "en": "Measures ventilation conditions." }, "helpText": { "zh": "真实指标名称与权重；真实通风分析待接入。", "en": "Research indicator name and weight; real ventilation analysis is pending." }, "weight": 0.139, "formulaTemplateId": "formula-todo-normalized" },
-        { "id": "visual-permeability", "mock": true, "name": { "zh": "视觉通透性", "en": "Visual Permeability" }, "description": { "zh": "衡量视线和空间通透感。", "en": "Measures sightline and spatial permeability." }, "helpText": { "zh": "真实指标名称与权重；真实视觉分析待接入。", "en": "Research indicator name and weight; real visibility analysis is pending." }, "weight": 0.071, "formulaTemplateId": "formula-todo-normalized" }
+        {
+          "id": "green-ratio",
+          "mock": false,
+          "name": {
+            "zh": "绿化率",
+            "en": "Green Ratio"
+          },
+          "description": {
+            "zh": "评价方案绿化率。",
+            "en": "Green Ratio"
+          },
+          "helpText": {
+            "zh": "评价方案绿化率。",
+            "en": "连续分段：0→0分，25%→60分，30%→80分，35%及以上→100分。"
+          },
+          "weight": 0.504,
+          "formulaId": "green_ratio_v2",
+          "formulaVersion": "platform_v2",
+          "rawDirection": "higher_better",
+          "rawUnit": "ratio",
+          "targetRefs": [
+            "gr_low",
+            "gr_mid",
+            "gr_high",
+            "gr_score_low",
+            "gr_score_mid"
+          ],
+          "visualizationEnabled": true,
+          "implementationNote": "连续分段：0→0分，25%→60分，30%→80分，35%及以上→100分。",
+          "status": "已确认"
+        },
+        {
+          "id": "sunlight",
+          "mock": false,
+          "name": {
+            "zh": "日照条件",
+            "en": "Sunlight"
+          },
+          "description": {
+            "zh": "评价冬至代表日日照时数达标程度。",
+            "en": "Sunlight"
+          },
+          "helpText": {
+            "zh": "评价冬至代表日日照时数达标程度。",
+            "en": "对采样点计算09:00–15:00直射日照时数，以2h为满分阈值；前端初版为简化遮挡模型。"
+          },
+          "weight": 0.286,
+          "formulaId": "sunlight_v2",
+          "formulaVersion": "platform_v2",
+          "rawDirection": "higher_better",
+          "rawUnit": "hours",
+          "targetRefs": [
+            "sl_eval_month_day",
+            "sl_start_time",
+            "sl_end_time",
+            "sl_step_minutes",
+            "sl_target_hours",
+            "sl_sample_spacing_m",
+            "sl_sample_height_m",
+            "sl_occlusion_mode",
+            "sl_longitude",
+            "sl_latitude",
+            "sl_timezone"
+          ],
+          "visualizationEnabled": true,
+          "implementationNote": "对采样点计算09:00–15:00直射日照时数，以2h为满分阈值；前端初版为简化遮挡模型。",
+          "status": "已确认（简化评估）"
+        },
+        {
+          "id": "wind",
+          "mock": false,
+          "name": {
+            "zh": "通风条件",
+            "en": "Wind"
+          },
+          "description": {
+            "zh": "评价场地迎风遮挡和贯通通廊。",
+            "en": "Wind"
+          },
+          "helpText": {
+            "zh": "评价场地迎风遮挡和贯通通廊。",
+            "en": "SE/NW双场景；单风向V=0.6×(1-B)+0.4×C，按风向权重加权。"
+          },
+          "weight": 0.139,
+          "formulaId": "wind_v2",
+          "formulaVersion": "platform_v2",
+          "rawDirection": "higher_better",
+          "rawUnit": "ventilation_potential",
+          "targetRefs": [
+            "wd_directions",
+            "wd_direction_weights",
+            "wd_blockage_weight",
+            "wd_corridor_weight",
+            "wd_analysis_height_m",
+            "wd_method"
+          ],
+          "visualizationEnabled": true,
+          "implementationNote": "SE/NW双场景；单风向V=0.6×(1-B)+0.4×C，按风向权重加权。",
+          "status": "已确认（简化评估）"
+        },
+        {
+          "id": "visual-permeability",
+          "mock": false,
+          "name": {
+            "zh": "视觉通透性",
+            "en": "Visual Permeability"
+          },
+          "description": {
+            "zh": "评价公共空间和路径视点的等视域通透性。",
+            "en": "Visual Permeability"
+          },
+          "helpText": {
+            "zh": "评价公共空间和路径视点的等视域通透性。",
+            "en": "每个视点发射72条射线，最大60m；建筑完全遮挡，景观采用visualPermeability。"
+          },
+          "weight": 0.072,
+          "formulaId": "visual_permeability_v2",
+          "formulaVersion": "platform_v2",
+          "rawDirection": "higher_better",
+          "rawUnit": "visibility_ratio",
+          "targetRefs": [
+            "vp_ray_count",
+            "vp_max_distance_m",
+            "vp_observer_height_m",
+            "vp_viewpoint_source",
+            "vp_landscape_field"
+          ],
+          "visualizationEnabled": true,
+          "implementationNote": "每个视点发射72条射线，最大60m；建筑完全遮挡，景观采用visualPermeability。",
+          "status": "已确认"
+        }
       ]
     },
     {
       "id": "aesthetic-cultural-fit",
-      "mock": true,
-      "name": { "zh": "美学与文化适配性", "en": "Aesthetic and Cultural Fit" },
-      "description": { "zh": "评估建筑形式丰富度和校园文化表达。", "en": "Evaluates architectural form diversity and campus cultural expression." },
-      "helpText": { "zh": "名称与权重来自真实指标表；计算公式待接入。", "en": "Names and weights come from the research indicator table; formulas are pending." },
+      "mock": false,
+      "name": {
+        "zh": "美学与文化适配性",
+        "en": "Aesthetic and Cultural Fit"
+      },
+      "description": {
+        "zh": "",
+        "en": "Aesthetic and Cultural Fit"
+      },
+      "helpText": {
+        "zh": "指标结构、权重和参数均来自 platform_v2。",
+        "en": "Indicator structure, weights, and parameters come from platform_v2."
+      },
       "weight": 0.041,
       "indicators": [
-        { "id": "architectural-form-richness", "mock": true, "name": { "zh": "建筑形式丰富度", "en": "Architectural Form Diversity" }, "description": { "zh": "衡量建筑形式组合丰富度。", "en": "Measures the diversity of architectural form combinations." }, "helpText": { "zh": "真实指标名称与权重；当前使用占位计算。", "en": "Research indicator name and weight; calculation is currently a placeholder." }, "weight": 0.823, "formulaTemplateId": "formula-todo-normalized" },
-        { "id": "campus-symbol-density", "mock": true, "name": { "zh": "校园文化符号密度", "en": "Campus Cultural Symbol Density" }, "description": { "zh": "衡量校园文化表达。", "en": "Measures campus cultural expression." }, "helpText": { "zh": "真实指标名称与权重；当前使用占位计算。", "en": "Research indicator name and weight; calculation is currently a placeholder." }, "weight": 0.177, "formulaTemplateId": "formula-todo-normalized" }
+        {
+          "id": "architectural-form-richness",
+          "mock": false,
+          "name": {
+            "zh": "建筑形式丰富度",
+            "en": "Architectural Form Diversity"
+          },
+          "description": {
+            "zh": "评价六类建筑Base Unit组合的多样性。",
+            "en": "Architectural Form Diversity"
+          },
+          "helpText": {
+            "zh": "评价六类建筑Base Unit组合的多样性。",
+            "en": "使用归一化香农熵；Space Unit先展开为Base Unit实例，景观不计。"
+          },
+          "weight": 0.823,
+          "formulaId": "form_diversity_v2",
+          "formulaVersion": "platform_v2",
+          "rawDirection": "higher_better",
+          "rawUnit": "normalized_entropy",
+          "targetRefs": [
+            "fd_type_count",
+            "fd_basis"
+          ],
+          "visualizationEnabled": false,
+          "implementationNote": "使用归一化香农熵；Space Unit先展开为Base Unit实例，景观不计。",
+          "status": "已确认"
+        },
+        {
+          "id": "campus-symbol-density",
+          "mock": false,
+          "name": {
+            "zh": "校园文化符号密度",
+            "en": "Campus Cultural Symbol Density"
+          },
+          "description": {
+            "zh": "评价单位场地面积的校园文化符号数量。",
+            "en": "Campus Cultural Symbol Density"
+          },
+          "helpText": {
+            "zh": "评价单位场地面积的校园文化符号数量。",
+            "en": "先计算个/公顷，再按10个/公顷归一化并在100分封顶。"
+          },
+          "weight": 0.177,
+          "formulaId": "culture_symbol_density_v2",
+          "formulaVersion": "platform_v2",
+          "rawDirection": "higher_better",
+          "rawUnit": "count_per_hectare",
+          "targetRefs": [
+            "cs_target_per_ha",
+            "cs_area_divisor"
+          ],
+          "visualizationEnabled": false,
+          "implementationNote": "先计算个/公顷，再按10个/公顷归一化并在100分封顶。",
+          "status": "已确认"
+        }
       ]
     }
   ]

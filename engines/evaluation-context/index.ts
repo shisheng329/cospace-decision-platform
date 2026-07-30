@@ -52,6 +52,7 @@ export type EvaluationContext = {
     latitude: number;
     longitude: number;
     timezone: string;
+    utcOffsetHours: number;
   };
   instances: EvaluationInstance[];
   cells: {
@@ -243,7 +244,8 @@ export function buildEvaluationContext(project: Project, layout: Pick<DesignLayo
       northAngleDeg: project.site.northAngleDeg,
       latitude: project.site.latitudeWgs84Approx ?? 0,
       longitude: project.site.longitudeWgs84Approx ?? 0,
-      timezone: project.site.timezone ?? ""
+      timezone: project.site.timezone ?? "",
+      utcOffsetHours: project.site.utcOffsetHours ?? 0
     },
     instances,
     cells: { allowed, blocked: project.grid.blockedCells, occupied, building, landscape, walkable, publicAndPath },

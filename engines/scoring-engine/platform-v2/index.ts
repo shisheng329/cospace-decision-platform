@@ -9,6 +9,7 @@ import type {
   ScoringTargetSet
 } from "@/domain/types";
 import type { EvaluationContext } from "@/engines/evaluation-context";
+import { evaluateEnvironment, type EnvironmentalEvaluationResult } from "@/engines/environment-engine";
 import { calculateTheoreticalMaxSse, clamp01, clampScore, distributionScore, normalizedWeightedAverage } from "./math";
 import { ScoringParameterResolver } from "./parameters";
 import { analyzePathConflicts, buildSharedPathEvaluation, summarizeAccessibilityByCategory, type SharedPathEvaluation } from "./paths";
@@ -26,7 +27,7 @@ type CalculatorOutput = {
   estimated?: boolean;
 };
 
-export type SharedEvaluationArtifacts = { paths: SharedPathEvaluation };
+export type SharedEvaluationArtifacts = { paths: SharedPathEvaluation; environment?: EnvironmentalEvaluationResult };
 export type IndicatorCalculator = (context: EvaluationContext, parameters: ScoringParameterResolver, shared?: SharedEvaluationArtifacts) => CalculatorOutput;
 
 const incomplete = (rawUnit: string, warning: string, inputs: IndicatorResult["inputs"] = {}): CalculatorOutput => ({
@@ -168,7 +169,22 @@ export const calculateCultureSymbolDensity: IndicatorCalculator = (context, para
   return complete(100 * Math.min(1, density / target), density, "count/ha", { symbolCount: context.counts.culturalSymbols, areaDivisor, target });
 };
 
-const pendingCalculator = (formulaId: FormulaId): IndicatorCalculator => () => incomplete("", `${formulaId} is not available in this calculation phase.`);
+function environmentalCalculator(formulaId: "sunlight_v2" | "wind_v2" | "visual_permeability_v2"): IndicatorCalculator {
+  return (_context, _parameters, shared) => {
+    if (!shared?.environment) return incomplete("", "Shared environmental evaluation is unavailable.");
+    const result = shared.environment.indicators[formulaId];
+    return {
+      status: result.status,
+      score: result.score,
+      rawValue: result.rawValue,
+      rawUnit: result.rawUnit,
+      inputs: result.inputs,
+      breakdown: result.breakdown,
+      warnings: result.warnings,
+      estimated: result.estimated
+    };
+  };
+}
 
 export const formulaRegistry: Record<FormulaId, IndicatorCalculator> = {
   functional_coverage_v2: calculateFunctionalCoverage,
@@ -178,9 +194,9 @@ export const formulaRegistry: Record<FormulaId, IndicatorCalculator> = {
   public_space_ratio_v2: calculatePublicSpaceRatio,
   activity_capacity_v2: calculateActivityCapacity,
   green_ratio_v2: calculateGreenRatio,
-  sunlight_v2: pendingCalculator("sunlight_v2"),
-  wind_v2: pendingCalculator("wind_v2"),
-  visual_permeability_v2: pendingCalculator("visual_permeability_v2"),
+  sunlight_v2: environmentalCalculator("sunlight_v2"),
+  wind_v2: environmentalCalculator("wind_v2"),
+  visual_permeability_v2: environmentalCalculator("visual_permeability_v2"),
   form_diversity_v2: calculateFormDiversity,
   culture_symbol_density_v2: calculateCultureSymbolDensity
 };
@@ -218,9 +234,7 @@ function aggregateDimension(dimensionId: string, weight: number, indicators: Ind
   return { dimensionId, score, weight, weightedContribution: score === null ? null : score * weight, indicators, status };
 }
 
-export function evaluateLayout(context: EvaluationContext, ruleSet: ScoringRuleSet, targets: ScoringTargetSet, layoutRevision: string | number): EvaluationResult {
-  const parameters = new ScoringParameterResolver(targets);
-  const shared: SharedEvaluationArtifacts = { paths: buildSharedPathEvaluation(context, parameters) };
+function evaluateWithShared(context: EvaluationContext, ruleSet: ScoringRuleSet, parameters: ScoringParameterResolver, shared: SharedEvaluationArtifacts, layoutRevision: string | number): EvaluationResult {
   const dimensions = ruleSet.dimensions.map((dimension) => aggregateDimension(
     dimension.id,
     dimension.weight,
@@ -241,6 +255,23 @@ export function evaluateLayout(context: EvaluationContext, ruleSet: ScoringRuleS
   };
 }
 
+export type EvaluationBundle = { evaluationResult: EvaluationResult; environmentLayers: EnvironmentalEvaluationResult["layers"] };
+
+export function evaluateLayoutBundle(context: EvaluationContext, ruleSet: ScoringRuleSet, targets: ScoringTargetSet, layoutRevision: string | number): EvaluationBundle {
+  const parameters = new ScoringParameterResolver(targets);
+  const shared: SharedEvaluationArtifacts = {
+    paths: buildSharedPathEvaluation(context, parameters),
+    environment: evaluateEnvironment(context, parameters)
+  };
+  return {
+    evaluationResult: evaluateWithShared(context, ruleSet, parameters, shared, layoutRevision),
+    environmentLayers: shared.environment?.layers ?? []
+  };
+}
+
+export function evaluateLayout(context: EvaluationContext, ruleSet: ScoringRuleSet, targets: ScoringTargetSet, layoutRevision: string | number): EvaluationResult {
+  return evaluateLayoutBundle(context, ruleSet, targets, layoutRevision).evaluationResult;
+}
 export { calculateTheoreticalMaxSse, clamp01, clampScore, distributionScore, normalizedWeightedAverage } from "./math";
 export { ScoringParameterResolver } from "./parameters";
 export { accessibilityFactor, analyzePathConflicts, buildSharedPathEvaluation } from "./paths";

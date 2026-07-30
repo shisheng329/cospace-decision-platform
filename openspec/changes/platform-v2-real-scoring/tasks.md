@@ -5,7 +5,7 @@
 - [x] Phase 2: build the shared EvaluationContext and walkable graph.
 - [x] Phase 3: implement statistical indicators and weighted result framework.
 - [x] Phase 4: implement accessibility and circulation indicators.
-- [ ] Phase 5: implement environmental estimates and four shared layers.
+- [x] Phase 5: implement environmental estimates and four shared layers.
 - [ ] Phase 6: update Studio, rules, gallery, and legacy result presentation.
 - [ ] Phase 7: add formula/import/baseline/performance tests and documentation.
 - [ ] Run typecheck, lint, tests, data validation, Fallow audit, and isolated build.

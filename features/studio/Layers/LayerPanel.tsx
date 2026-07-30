@@ -2,6 +2,7 @@
 
 import type { Project, SimulationLayerType } from "@/domain/types";
 import { useLocale } from "@/components/layout/LocaleProvider";
+import { formatEvaluationMessage } from "../evaluation-messages";
 import { getAvailableEvaluationLayers, isEvaluationLayerAvailable } from "./layer-availability";
 import { useStudioStore } from "../studio-store";
 
@@ -34,10 +35,10 @@ export function LayerPanel({ project }: { project: Project }) {
               <span className="min-w-0 flex-1">
                 <span className="flex items-center justify-between gap-2 font-bold text-slate-700">
                   <span>{t(layer.name)}</span>
-                  {available && result.estimated ? <span className="text-[9px] font-semibold text-amber-700">{locale === "zh" ? "简化评估" : "Estimated"}</span> : null}
+                  {available && result?.estimated ? <span className="text-[9px] font-semibold text-amber-700">{locale === "zh" ? "简化评估" : "Estimated"}</span> : null}
                 </span>
                 <span className="mt-0.5 block truncate text-[11px] text-slate-500">{t(layer.description)}</span>
-                {!available ? <span className="mt-1 block text-[10px] text-slate-400">{locale === "zh" ? "当前布局暂无有效图层数据" : "No valid layer data for this layout"}</span> : null}
+                {!available ? <span className="mt-1 block text-[10px] text-slate-400">{formatEvaluationMessage(result?.warnings[0] ?? "LAYER_DATA_UNAVAILABLE", locale)}</span> : null}
               </span>
             </label>
           );

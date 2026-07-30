@@ -13,6 +13,7 @@ const runtimeTextFiles = [
   "features/studio/Viewport/Viewport2D.tsx",
   "features/studio/Layers/LayerPanel.tsx",
   "features/studio/ScoreDashboard/ScoreDashboard.tsx",
+  "features/studio/evaluation-messages.ts",
   "features/studio/ScoreDashboard/IndicatorAccordion.tsx",
   "features/scoring-editor/ScoringRulesPage.tsx",
   "features/gallery/GalleryPage.tsx",

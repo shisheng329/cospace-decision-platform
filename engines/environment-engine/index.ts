@@ -187,7 +187,7 @@ function evaluateSunlight(context: EvaluationContext, parameters: ScoringParamet
       breakdown: [
         { key: "averageSunlightHours", labelZh: "平均日照时数", labelEn: "Average sunlight hours", value: averageHours, unit: "h" },
         { key: "compliantPointRatio", labelZh: "达标点比例", labelEn: "Compliant point ratio", value: compliant, unit: "ratio" }
-      ], warnings: ["Simplified sunlight estimate; not a Ladybug simulation."], estimated: true
+      ], warnings: ["SUNLIGHT_SIMPLIFIED_ESTIMATE"], estimated: true
     }
   };
 }
@@ -251,7 +251,7 @@ function evaluateWind(context: EvaluationContext, parameters: ScoringParameterRe
         { key: `${item.direction}-blockage`, labelZh: `${item.direction}遮挡率`, labelEn: `${item.direction} blockage`, value: item.blockageRatio, unit: "ratio" },
         { key: `${item.direction}-corridor`, labelZh: `${item.direction}通廊率`, labelEn: `${item.direction} corridor`, value: item.corridorRatio, unit: "ratio" },
         { key: `${item.direction}-potential`, labelZh: `${item.direction}通风潜力`, labelEn: `${item.direction} potential`, value: item.potential, unit: "ratio" }
-      ]), warnings: ["Simplified wind estimate; not a CFD result."], estimated: true
+      ]), warnings: ["WIND_SIMPLIFIED_ESTIMATE"], estimated: true
     }
   };
 }

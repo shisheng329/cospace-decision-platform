@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { EvaluationResult, IndicatorStatus, Project } from "@/domain/types";
 import { useLocale } from "@/components/layout/LocaleProvider";
+import { formatEvaluationMessage } from "../evaluation-messages";
 
 const statusLabels: Record<IndicatorStatus, { zh: string; en: string }> = {
   complete: { zh: "已完成", en: "Complete" },
@@ -47,7 +48,11 @@ export function IndicatorAccordion({ project, evaluationResult }: { project: Pro
                       </div>
                       <p className="mt-1 text-slate-500">{t(indicator.description)}</p>
                       {result ? <p className="mt-1 text-slate-500">{locale === "zh" ? "原始值" : "Raw"}: {formatNumber(result.rawValue)} {result.rawUnit}</p> : null}
-                      {result?.warnings.length ? <p className="mt-1 text-amber-700">{result.warnings.join(" ")}</p> : null}
+                      {result?.warnings.length ? (
+                        <div className="mt-1 space-y-1 text-amber-700">
+                          {result.warnings.map((warning) => <p key={warning}>{formatEvaluationMessage(warning, locale)}</p>)}
+                        </div>
+                      ) : null}
                     </div>
                   );
                 })}

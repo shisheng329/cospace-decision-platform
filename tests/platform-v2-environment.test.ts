@@ -97,8 +97,8 @@ describe("platform_v2 environmental evaluation", () => {
     expect(result.indicators.sunlight_v2.status).toBe("estimated");
     expect(result.indicators.wind_v2.status).toBe("estimated");
     expect(result.indicators.visual_permeability_v2.status).toBe("complete");
-    expect(result.indicators.sunlight_v2.warnings.join(" ")).toContain("Ladybug");
-    expect(result.indicators.wind_v2.warnings.join(" ")).toContain("CFD");
+    expect(result.indicators.sunlight_v2.warnings).toContain("SUNLIGHT_SIMPLIFIED_ESTIMATE");
+    expect(result.indicators.wind_v2.warnings).toContain("WIND_SIMPLIFIED_ESTIMATE");
   });
 
   it("returns one bundle so scoring and layers share a run", async () => {

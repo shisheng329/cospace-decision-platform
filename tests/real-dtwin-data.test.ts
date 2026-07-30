@@ -73,7 +73,7 @@ describe("DTwin phase-one real data", () => {
     expect(spaceUnits.flatMap((unit) => unit.composition)).toHaveLength(23);
     expect(project.dataStatus).toBe("mixed");
     expect(project.source).toBe("research-data");
-    expect(project.simulationStatus).toBe("mock");
+    expect(project.simulationStatus).toBe("rule-based");
     expect(site.areaM2).toBe(33696);
   });
 

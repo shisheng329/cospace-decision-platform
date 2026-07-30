@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useState } from "react";
 import { useLocale } from "@/components/layout/LocaleProvider";
@@ -48,8 +48,8 @@ export function DesignDetailPage({ designId }: { designId: string }) {
         </Card>
         <Card className="p-4">
           <div className="text-xs font-bold uppercase tracking-widest text-slate-400">{locale === "zh" ? "综合评分" : "Overall score"}</div>
-          <div className="mt-2 text-3xl font-extrabold text-blue-600">{design.scoreResult?.overallScore ?? 0}</div>
-          <div className="mt-1 text-sm text-slate-500">mock score</div>
+          <div className="mt-2 text-3xl font-extrabold text-blue-600">{design.evaluationResult?.overallScore === null || design.evaluationResult?.overallScore === undefined ? "--" : Number(design.evaluationResult.overallScore.toFixed(1))}</div>
+          <div className="mt-1 text-sm text-slate-500">{design.evaluationResult ? "platform_v2" : (locale === "zh" ? "旧版方案，尚未按当前配置评估" : "Legacy layout, not evaluated with the current configuration")}</div>
         </Card>
         <Card className="p-4">
           <div className="text-xs font-bold uppercase tracking-widest text-slate-400">{ui("units")}</div>

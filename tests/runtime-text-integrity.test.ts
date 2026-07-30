@@ -8,7 +8,15 @@ const runtimeTextFiles = [
   "features/unit-builder/UnitBuilderPage.tsx",
   "features/studio/UnitLibrary/UnitCard.tsx",
   "features/space-units/SpaceUnitsPage.tsx",
-  "repositories/local-storage/LocalStorageUserSpaceUnitRepository.ts"
+  "repositories/local-storage/LocalStorageUserSpaceUnitRepository.ts",
+  "features/studio/StudioPage.tsx",
+  "features/studio/Viewport/Viewport2D.tsx",
+  "features/studio/Layers/LayerPanel.tsx",
+  "features/studio/ScoreDashboard/ScoreDashboard.tsx",
+  "features/studio/ScoreDashboard/IndicatorAccordion.tsx",
+  "features/scoring-editor/ScoringRulesPage.tsx",
+  "features/gallery/GalleryPage.tsx",
+  "data/templates/dtwin-student-community/project.json"
 ];
 
 const corruptedTextPattern = /\?{3,}|\uFFFD|\u951b|\u9428|\u7ecc|\u59af|\u9422|\u9352|\u6d98|\u935a|\u6d93|\u9286|\u7039|\u7487|\u5bee/;

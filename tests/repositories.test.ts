@@ -53,7 +53,7 @@ describe("repositories", () => {
     expect(project.mock).toBe(false);
     expect(project.dataStatus).toBe("mixed");
     expect(project.source).toBe("research-data");
-    expect(project.simulationStatus).toBe("mock");
+    expect(project.simulationStatus).toBe("rule-based");
     expect(project.spaceUnits.length).toBeGreaterThan(0);
   });
 

@@ -1,15 +1,25 @@
 "use client";
 
 import { create } from "zustand";
-import type { PlacedSpaceUnit, Project, ScoreResult, SimulationLayerType, SimulationResult, SpaceUnit, ViewMode } from "@/domain/types";
+import type {
+  EvaluationLayerResult,
+  EvaluationResult,
+  PlacedSpaceUnit,
+  Project,
+  SimulationLayerType,
+  SpaceUnit,
+  ViewMode
+} from "@/domain/types";
+import { buildEvaluationContext } from "@/engines/evaluation-context";
 import { getRotatedFootprintCells, validatePlacement } from "@/engines/geometry-engine";
 import { offsetPlacement, rotatePlacementAroundCenter } from "@/engines/grid-edit-engine";
-import { ScoringEngine } from "@/engines/scoring-engine";
-import { SimulationEngine } from "@/engines/simulation-engine";
+import { evaluateLayoutBundle } from "@/engines/scoring-engine/platform-v2";
 
 type ContextMenuState =
   | { visible: false }
   | { visible: true; x: number; y: number; placedId?: string; cell?: { row: number; col: number } };
+
+export type EvaluationStatus = "idle" | "calculating" | "ready" | "incomplete" | "error";
 
 type StudioState = {
   selectedSpaceUnitId?: string;
@@ -20,8 +30,11 @@ type StudioState = {
   viewportScale: number;
   viewportResetToken: number;
   activeLayers: Record<string, boolean>;
-  scoreResult?: ScoreResult;
-  simulationResult?: SimulationResult;
+  evaluationResult?: EvaluationResult;
+  environmentLayers: EvaluationLayerResult[];
+  evaluationStatus: EvaluationStatus;
+  evaluationRevision: number;
+  evaluationError?: string;
   contextMenu: ContextMenuState;
   clipboardPlacedUnit?: PlacedSpaceUnit;
   historyPast: PlacedSpaceUnit[][];
@@ -47,14 +60,42 @@ type StudioState = {
   recompute: (project: Project) => void;
 };
 
-const simulationEngine = new SimulationEngine();
-const scoringEngine = new ScoringEngine();
 const maxHistory = 50;
+const evaluationDebounceMs = 150;
+let evaluationTimer: ReturnType<typeof setTimeout> | undefined;
+let latestEvaluationRunId = 0;
 
-function compute(project: Project, placedUnits: PlacedSpaceUnit[]) {
-  const simulationResult = simulationEngine.run(project, { placedUnits }, project.simulationRuleSet);
-  const scoreResult = scoringEngine.calculate(project, { placedUnits }, project.scoringRuleSet, simulationResult);
-  return { simulationResult, scoreResult };
+function scheduleEvaluation(project: Project, placedUnits: PlacedSpaceUnit[]) {
+  const runId = ++latestEvaluationRunId;
+  if (evaluationTimer) clearTimeout(evaluationTimer);
+  useStudioStore.setState({
+    evaluationResult: undefined,
+    environmentLayers: [],
+    evaluationStatus: "calculating",
+    evaluationRevision: runId,
+    evaluationError: undefined
+  });
+  evaluationTimer = setTimeout(() => {
+    try {
+      const context = buildEvaluationContext(project, { placedUnits });
+      const bundle = evaluateLayoutBundle(context, project.scoringRuleSet, project.scoringTargets, runId);
+      if (runId !== latestEvaluationRunId) return;
+      useStudioStore.setState({
+        evaluationResult: bundle.evaluationResult,
+        environmentLayers: bundle.environmentLayers,
+        evaluationStatus: bundle.evaluationResult.overallScore === null ? "incomplete" : "ready",
+        evaluationError: undefined
+      });
+    } catch (error) {
+      if (runId !== latestEvaluationRunId) return;
+      useStudioStore.setState({
+        evaluationResult: undefined,
+        environmentLayers: [],
+        evaluationStatus: "error",
+        evaluationError: error instanceof Error ? error.message : "Unknown evaluation error"
+      });
+    }
+  }, evaluationDebounceMs);
 }
 
 function clampScale(scale: number) {
@@ -72,9 +113,9 @@ function commitPlacedUnits(project: Project, placedUnits: PlacedSpaceUnit[], sel
     selectedPlacedId,
     selectedSpaceUnitId: undefined,
     historyPast: withHistory(current.historyPast, current.placedUnits),
-    historyFuture: [],
-    ...compute(project, placedUnits)
+    historyFuture: []
   });
+  scheduleEvaluation(project, placedUnits);
 }
 
 function findUnit(project: Project, placed: PlacedSpaceUnit | undefined) {
@@ -92,6 +133,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   viewportScale: 1,
   viewportResetToken: 0,
   activeLayers: {},
+  environmentLayers: [],
+  evaluationStatus: "idle",
+  evaluationRevision: 0,
   contextMenu: { visible: false },
   historyPast: [],
   historyFuture: [],
@@ -99,16 +143,27 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const validUnitIds = new Set(project.spaceUnits.map((unit) => unit.id));
     const placedUnits = initialPlacedUnits.filter((placed) => validUnitIds.has(placed.spaceUnitId));
     const activeLayers = Object.fromEntries(project.simulationRuleSet.layers.map((layer) => [layer.id, layer.defaultVisible]));
-    set({ placedUnits, activeLayers, selectedPlacedId: undefined, selectedSpaceUnitId: undefined, historyPast: [], historyFuture: [], clipboardPlacedUnit: undefined, ...compute(project, placedUnits) });
+    set({
+      placedUnits,
+      activeLayers,
+      selectedPlacedId: undefined,
+      selectedSpaceUnitId: undefined,
+      historyPast: [],
+      historyFuture: [],
+      clipboardPlacedUnit: undefined,
+      evaluationResult: undefined,
+      environmentLayers: [],
+      evaluationStatus: "idle",
+      evaluationError: undefined
+    });
+    scheduleEvaluation(project, placedUnits);
   },
   selectSpaceUnit: (spaceUnitId) => set({ selectedSpaceUnitId: spaceUnitId, selectedPlacedId: undefined, contextMenu: { visible: false } }),
   selectPlacedUnit: (placedId) => set({ selectedPlacedId: placedId, selectedSpaceUnitId: undefined, contextMenu: { visible: false } }),
   placeSpaceUnit: (project, row, col) => {
     const selectedSpaceUnitId = get().selectedSpaceUnitId;
     const selectedUnit = project.spaceUnits.find((unit) => unit.id === selectedSpaceUnitId);
-    if (!selectedUnit) {
-      return "invalid_by_rule";
-    }
+    if (!selectedUnit) return "invalid_by_rule";
     const draft: PlacedSpaceUnit = {
       id: makePlacedId("placed", selectedUnit.id),
       spaceUnitId: selectedUnit.id,
@@ -117,12 +172,17 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       rotationDeg: 0
     };
     const status = validatePlacement(project, get().placedUnits, selectedUnit, draft);
-    if (status !== "valid") {
-      return status;
-    }
+    if (status !== "valid") return status;
     const placedUnits = [...get().placedUnits, draft];
     const current = get();
-    set({ placedUnits, selectedPlacedId: draft.id, selectedSpaceUnitId, historyPast: withHistory(current.historyPast, current.placedUnits), historyFuture: [], ...compute(project, placedUnits) });
+    set({
+      placedUnits,
+      selectedPlacedId: draft.id,
+      selectedSpaceUnitId,
+      historyPast: withHistory(current.historyPast, current.placedUnits),
+      historyFuture: []
+    });
+    scheduleEvaluation(project, placedUnits);
     return status;
   },
   movePlacedSpaceUnit: (project, placedId, row, col) => {
@@ -191,9 +251,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       selectedSpaceUnitId: undefined,
       historyPast: historyPast.slice(0, -1),
       historyFuture: [get().placedUnits, ...get().historyFuture].slice(0, maxHistory),
-      contextMenu: { visible: false },
-      ...compute(project, placedUnits)
+      contextMenu: { visible: false }
     });
+    scheduleEvaluation(project, placedUnits);
   },
   redo: (project) => {
     const historyFuture = get().historyFuture;
@@ -206,9 +266,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       selectedSpaceUnitId: undefined,
       historyPast: withHistory(get().historyPast, get().placedUnits),
       historyFuture: historyFuture.slice(1),
-      contextMenu: { visible: false },
-      ...compute(project, placedUnits)
+      contextMenu: { visible: false }
     });
+    scheduleEvaluation(project, placedUnits);
   },
   setViewMode: (viewMode) => set({ viewMode, rotationMode: viewMode === "2d" ? false : get().rotationMode }),
   toggleRotationMode: () => set({ rotationMode: get().viewMode === "2d" ? false : !get().rotationMode }),
@@ -216,7 +276,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   resetViewportScale: () => set({ viewportScale: 1, viewportResetToken: get().viewportResetToken + 1 }),
   toggleLayer: (layerId) => set({ activeLayers: { ...get().activeLayers, [layerId]: !get().activeLayers[layerId] } }),
   setContextMenu: (contextMenu) => set({ contextMenu }),
-  recompute: (project) => set(compute(project, get().placedUnits))
+  recompute: (project) => scheduleEvaluation(project, get().placedUnits)
 }));
 
 export function getUnitByPlacement(project: Project, placed: PlacedSpaceUnit): SpaceUnit | undefined {

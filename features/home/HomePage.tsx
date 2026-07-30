@@ -51,7 +51,7 @@ const capabilities = [
     title: { zh: "方案库", en: "Design Gallery" },
     short: { zh: "保存、查看和比较本地方案。", en: "Save, review, and compare local layouts." },
     what: { zh: "方案库读取浏览器 localStorage 中保存的 DesignLayout。", en: "The gallery reads DesignLayouts saved in browser localStorage." },
-    action: { zh: "用户可以回看自己的方案和 mock 评分结果。", en: "Users revisit their layouts and mock score results." },
+    action: { zh: "用户可以回看自己的方案和 platform_v2 可解释评估结果。", en: "Users revisit their layouts and explainable platform_v2 evaluation results." },
     relation: { zh: "它支持多轮迭代，而不是一次性提交。", en: "It supports iterative participation instead of one-time submission." },
     href: "/projects/dtwin-student-community/gallery",
     icon: FileText
@@ -71,7 +71,7 @@ const capabilities = [
 const flow = [
   { zh: "选择模板或进入示例项目", en: "Choose a template or open the demo project" },
   { zh: "在 Studio 中布置空间单元", en: "Place SpaceUnits in Studio" },
-  { zh: "查看 mock 评分与模拟图层", en: "Review mock scores and simulation layers" },
+  { zh: "查看五维十二指标与评估图层", en: "Review the five-dimension evaluation and layers" },
   { zh: "保存方案并持续迭代", en: "Save and iterate layouts" }
 ];
 

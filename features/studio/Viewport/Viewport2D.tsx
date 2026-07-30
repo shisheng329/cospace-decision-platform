@@ -50,6 +50,8 @@ export function Viewport2D({ project }: { project: Project }) {
   const selectedSpaceUnitId = useStudioStore((state) => state.selectedSpaceUnitId);
   const selectedPlacedId = useStudioStore((state) => state.selectedPlacedId);
   const viewportScale = useStudioStore((state) => state.viewportScale);
+  const activeLayers = useStudioStore((state) => state.activeLayers);
+  const environmentLayers = useStudioStore((state) => state.environmentLayers);
   const setViewportScale = useStudioStore((state) => state.setViewportScale);
   const placeSpaceUnit = useStudioStore((state) => state.placeSpaceUnit);
   const movePlacedSpaceUnit = useStudioStore((state) => state.movePlacedSpaceUnit);
@@ -84,6 +86,16 @@ export function Viewport2D({ project }: { project: Project }) {
     });
     return map;
   }, [placedUnits, project]);
+
+  const activeLayerCells = useMemo(() => environmentLayers
+    .filter((layer) => activeLayers[layer.layerId])
+    .flatMap((layer) => layer.cells.map((cell) => ({
+      ...cell,
+      layerId: layer.layerId,
+      normalized: layer.min === null || layer.max === null || layer.max === layer.min
+        ? 0.5
+        : Math.max(0, Math.min(1, (cell.value - layer.min) / (layer.max - layer.min)))
+    }))), [activeLayers, environmentLayers]);
 
   const dragUnit = dragDraft ? getUnitByPlacement(project, placedUnits.find((placed) => placed.id === dragDraft.placedId) ?? { id: "", spaceUnitId: "", row: 0, col: 0, rotationDeg: 0 }) : undefined;
   const dragCells = dragUnit && dragDraft ? getRotatedFootprintCells(dragUnit, placedUnits.find((placed) => placed.id === dragDraft.placedId)?.rotationDeg ?? 0) : [];
@@ -280,6 +292,28 @@ export function Viewport2D({ project }: { project: Project }) {
               >
                 {project.grid.showCellLabels ? `${row + 1}-${col + 1}` : ""}
               </button>
+            );
+          })}
+          {activeLayerCells.map((cell) => {
+            const palette = {
+              "green-ratio": [34, 197, 94],
+              sunlight: [245, 158, 11],
+              wind: [14, 165, 233],
+              visibility: [139, 92, 246]
+            }[cell.layerId];
+            return (
+              <div
+                key={`layer-${cell.layerId}-${cell.row}-${cell.col}`}
+                className="pointer-events-none absolute z-[5]"
+                style={{
+                  left: cell.col * cellPx,
+                  top: cell.row * cellPx,
+                  width: cellPx,
+                  height: cellPx,
+                  backgroundColor: `rgba(${palette.join(",")},${0.12 + cell.normalized * 0.4})`
+                }}
+                title={`${cell.layerId}: ${Number(cell.value.toFixed(2))}`}
+              />
             );
           })}
           {placedUnits.flatMap((placed) => {

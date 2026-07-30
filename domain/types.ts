@@ -210,6 +210,8 @@ export type DesignLayout = {
   nickname: string;
   role?: ParticipantRole;
   placedUnits: PlacedSpaceUnit[];
+  evaluationResult?: EvaluationResult;
+  environmentLayers?: EvaluationLayerResult[];
   scoreResult?: ScoreResult;
   simulationResult?: SimulationResult;
   createdAt: string;

@@ -51,8 +51,8 @@ export function ProjectHomePage({ project }: { project: Project }) {
             <div className="flex items-center gap-2 text-sm font-bold text-slate-900"><CalendarClock size={18} /> {locale === "zh" ? "当前阶段" : "Current phase"}</div>
             <p className="mt-3 text-sm leading-6 text-slate-500">
               {locale === "zh"
-                ? "当前项目已接入真实场地、Base Unit、Space Unit、模型和预览图；评分与模拟图层仍为开发测试结果。暂不接真实后端、登录或高精度分析。"
-                : "This project uses real site, BaseUnit, SpaceUnit, model, and preview assets. Scoring and simulation layers remain development-only test results; backend, login, and high-fidelity analysis are not connected yet."}
+                ? "当前项目已接入真实场地、Base Unit、Space Unit、模型和 platform_v2 五维十二指标评估；日照、通风和视觉通透性为确定性简化评估。暂不接真实后端、登录或高精度仿真。"
+                : "This project uses real site, BaseUnit, SpaceUnit, and model assets with platform_v2 evaluation. Sunlight, wind, and visibility are deterministic simplified evaluations; backend, login, and high-fidelity simulation are not connected yet."}
             </p>
             <p className="mt-3 text-xs text-slate-400">{locale === "zh" ? "最近更新时间" : "Updated"}: {new Date(project.updatedAt).toLocaleString()}</p>
           </Card>

@@ -21,8 +21,9 @@ export function StudioPage({ project }: { project: Project }) {
   const { project: activeProject } = useProjectWithUserSpaceUnits(project);
   const setInitialLayout = useStudioStore((state) => state.setInitialLayout);
   const placedUnits = useStudioStore((state) => state.placedUnits);
-  const scoreResult = useStudioStore((state) => state.scoreResult);
-  const simulationResult = useStudioStore((state) => state.simulationResult);
+  const evaluationResult = useStudioStore((state) => state.evaluationResult);
+  const environmentLayers = useStudioStore((state) => state.environmentLayers);
+  const evaluationStatus = useStudioStore((state) => state.evaluationStatus);
   const [saveOpen, setSaveOpen] = useState(false);
   const [nickname, setNickname] = useState("");
   const [role, setRole] = useState<"" | ParticipantRole>("");
@@ -42,6 +43,10 @@ export function StudioPage({ project }: { project: Project }) {
       setSaveMessage(locale === "zh" ? "保存方案前必须填写昵称。" : "Enter a nickname before saving.");
       return;
     }
+    if (evaluationStatus === "calculating") {
+      setSaveMessage(locale === "zh" ? "方案正在评估，请稍候再保存。" : "The layout is being evaluated. Please wait before saving.");
+      return;
+    }
 
     const now = new Date().toISOString();
     new LocalStorageDesignRepository().saveDesign({
@@ -51,16 +56,16 @@ export function StudioPage({ project }: { project: Project }) {
       nickname: nickname.trim(),
       role: role || undefined,
       placedUnits,
-      scoreResult,
-      simulationResult,
+      evaluationResult,
+      environmentLayers,
       createdAt: now,
       updatedAt: now,
-      schemaVersion: "0.1.0",
+      schemaVersion: "0.2.0",
       projectVersion: activeProject.projectVersion,
       ruleSetVersion: activeProject.scoringRuleSet.version,
       simulationVersion: activeProject.simulationRuleSet.version
     });
-    setSaveMessage(locale === "zh" ? "方案已保存到 localStorage。" : "Layout saved to localStorage.");
+    setSaveMessage(locale === "zh" ? "方案已保存到当前浏览器。" : "Layout saved in this browser.");
     setSaveOpen(false);
   }
 
@@ -81,7 +86,7 @@ export function StudioPage({ project }: { project: Project }) {
               <input value={nickname} onChange={(event) => setNickname(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2" placeholder={locale === "zh" ? "请输入昵称" : "Enter nickname"} />
             </label>
             <label className="mt-4 block text-sm font-semibold">
-              {locale === "zh" ? "身份（推荐）" : "Role (recommended)"}
+              {locale === "zh" ? "身份（推荐填写）" : "Role (recommended)"}
               <select value={role} onChange={(event) => setRole(event.target.value as "" | ParticipantRole)} className="mt-2 w-full rounded-lg border border-slate-200 px-3 py-2">
                 <option value="">{locale === "zh" ? "暂不填写" : "Skip for now"}</option>
                 {roleOptions.map((option) => <option key={option.value} value={option.value}>{t(option.label)}</option>)}

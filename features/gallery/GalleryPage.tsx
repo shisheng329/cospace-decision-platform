@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useState } from "react";
 import { ProjectNav } from "@/components/layout/ProjectNav";
@@ -23,7 +23,7 @@ export function GalleryPage({ project }: { project: Project }) {
         <SectionTitle
           eyebrow={locale === "zh" ? "方案库" : "Gallery"}
           title={ui("gallery")}
-          description={locale === "zh" ? "读取 localStorage 中保存的 DesignLayout；mock demo 方案不伪装为真实提交。" : "Reads DesignLayouts saved in localStorage; mock demo layouts are not presented as real submissions."}
+          description={locale === "zh" ? "读取当前浏览器保存的方案；旧版 Mock 分数不会作为 platform_v2 结果展示。" : "Reads layouts saved in this browser. Legacy mock scores are not shown as platform_v2 results."}
         />
         {designs.length === 0 ? (
           <Card className="p-8 text-center">
@@ -32,14 +32,20 @@ export function GalleryPage({ project }: { project: Project }) {
           </Card>
         ) : (
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {designs.map((design) => (
-              <Card key={design.designId} className="p-5">
-                <div className="text-xs font-bold text-blue-600">{design.nickname} / {design.role ?? (locale === "zh" ? "未设置身份" : "role not set")}</div>
-                <h2 className="mt-2 text-lg font-bold">{design.title}</h2>
-                <p className="mt-2 text-sm text-slate-500">{design.placedUnits.length} {locale === "zh" ? "个已放置单元" : "placed units"} / {locale === "zh" ? "得分" : "score"} {design.scoreResult?.overallScore ?? 0}</p>
-                <Button href={`/design/${design.designId}`} variant="secondary" className="mt-4">{ui("viewDetails")}</Button>
-              </Card>
-            ))}
+            {designs.map((design) => {
+              const score = design.evaluationResult?.overallScore;
+              return (
+                <Card key={design.designId} className="p-5">
+                  <div className="text-xs font-bold text-blue-600">{design.nickname} / {design.role ?? (locale === "zh" ? "未设置身份" : "role not set")}</div>
+                  <h2 className="mt-2 text-lg font-bold">{design.title}</h2>
+                  <p className="mt-2 text-sm text-slate-500">
+                    {design.placedUnits.length} {locale === "zh" ? "个已放置单元" : "placed units"} / {locale === "zh" ? "评分" : "score"} {score === null || score === undefined ? "--" : Number(score.toFixed(1))}
+                  </p>
+                  {!design.evaluationResult ? <p className="mt-1 text-xs text-amber-700">{locale === "zh" ? "旧版方案，进入 Studio 后将按当前配置重新评估。" : "Legacy layout; reopen it in Studio to evaluate with the current configuration."}</p> : null}
+                  <Button href={`/design/${design.designId}`} variant="secondary" className="mt-4">{ui("viewDetails")}</Button>
+                </Card>
+              );
+            })}
           </div>
         )}
       </div>

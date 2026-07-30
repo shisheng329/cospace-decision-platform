@@ -16,7 +16,7 @@ const roleOptions: Array<{ value: ParticipantRole; label: { zh: string; en: stri
   { value: "other", label: { zh: "其他", en: "Other" } }
 ];
 
-export function StudioPage({ project }: { project: Project }) {
+export function StudioPage({ project, initialLayoutId }: { project: Project; initialLayoutId?: string }) {
   const { locale, t, ui } = useLocale();
   const { project: activeProject } = useProjectWithUserSpaceUnits(project);
   const setInitialLayout = useStudioStore((state) => state.setInitialLayout);
@@ -31,11 +31,43 @@ export function StudioPage({ project }: { project: Project }) {
   const [saveMessage, setSaveMessage] = useState("");
 
   useEffect(() => {
-    const compatibleDesign = new LocalStorageDesignRepository()
-      .listDesigns(activeProject.id)
-      .find((design) => design.projectVersion === activeProject.projectVersion);
-    setInitialLayout(activeProject, compatibleDesign?.placedUnits);
-  }, [activeProject, setInitialLayout]);
+    if (!initialLayoutId) {
+      setInitialLayout(activeProject, []);
+      setSaveMessage("");
+      return;
+    }
+
+    const design = new LocalStorageDesignRepository().getDesign(initialLayoutId);
+    if (!design || design.projectId !== activeProject.id) {
+      setInitialLayout(activeProject, []);
+      setSaveMessage(locale === "zh" ? "\u672a\u627e\u5230\u6307\u5b9a\u65b9\u6848\uff0c\u5df2\u6253\u5f00\u7a7a\u767d Studio\u3002" : "The requested layout was not found. An empty Studio was opened.");
+      return;
+    }
+
+    const validUnitIds = new Set(activeProject.spaceUnits.map((unit) => unit.id));
+    const compatibleUnits = design.placedUnits.filter((placed) => validUnitIds.has(placed.spaceUnitId));
+    setInitialLayout(activeProject, compatibleUnits, design.designId);
+    setTitle(design.title);
+    if (compatibleUnits.length !== design.placedUnits.length) {
+      setSaveMessage(locale === "zh" ? "\u65b9\u6848\u4e2d\u90e8\u5206\u65e7\u5355\u5143\u5df2\u5931\u6548\uff0c\u4ec5\u52a0\u8f7d\u4e86\u517c\u5bb9\u5355\u5143\u3002" : "Some legacy units are unavailable; only compatible units were loaded.");
+    } else {
+      setSaveMessage("");
+    }
+  }, [activeProject, initialLayoutId, locale, setInitialLayout]);
+
+  function restoreDefaultLayout() {
+    const demo = activeProject.designLayouts[0];
+    if (!demo) {
+      setSaveMessage(locale === "zh" ? "\u5f53\u524d\u9879\u76ee\u6ca1\u6709\u53ef\u7528\u7684\u9ed8\u8ba4\u793a\u4f8b\u65b9\u6848\u3002" : "No default example is available for this project.");
+      return;
+    }
+    const confirmed = window.confirm(locale === "zh"
+      ? "\u6062\u590d\u9ed8\u8ba4\u5e03\u5c40\u5c06\u6e05\u7a7a\u5f53\u524d\u672a\u4fdd\u5b58\u5185\u5bb9\u3001\u590d\u4f4d\u5de5\u4f5c\u533a\u5e76\u8f7d\u5165\u793a\u4f8b\u65b9\u6848\u3002\u662f\u5426\u7ee7\u7eed\uff1f"
+      : "Restore defaults will clear unsaved work, reset the workspace, and load the example layout. Continue?");
+    if (!confirmed) return;
+    setInitialLayout(activeProject, demo.placedUnits, demo.designId);
+    setSaveMessage(locale === "zh" ? "\u5df2\u8f7d\u5165\u9ed8\u8ba4\u793a\u4f8b\u65b9\u6848\u3002" : "The default example layout has been loaded.");
+  }
 
   function saveDesign() {
     if (!nickname.trim()) {
@@ -71,7 +103,7 @@ export function StudioPage({ project }: { project: Project }) {
 
   return (
     <>
-      <StudioLayout project={activeProject} onSave={() => setSaveOpen(true)} />
+      <StudioLayout project={activeProject} onSave={() => setSaveOpen(true)} onRestoreDefault={restoreDefaultLayout} />
       {saveOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/30 p-4">
           <div className="w-full max-w-md rounded-lg bg-white p-5 shadow-panel">

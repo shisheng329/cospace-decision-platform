@@ -1,4 +1,5 @@
 import baseUnits from "@/data/templates/dtwin-student-community/base-units.json";
+import demoLayouts from "@/data/templates/dtwin-student-community/demo-layouts.json";
 import grid from "@/data/templates/dtwin-student-community/grid.json";
 import project from "@/data/templates/dtwin-student-community/project.json";
 import scoringRules from "@/data/templates/dtwin-student-community/scoring-rules.json";
@@ -28,7 +29,7 @@ export class JsonProjectRepository {
       scoringRuleSet: scoringRules,
       scoringTargets,
       simulationRuleSet: simulationRules,
-      designLayouts: []
+      designLayouts: demoLayouts
     } as Project;
   }
 

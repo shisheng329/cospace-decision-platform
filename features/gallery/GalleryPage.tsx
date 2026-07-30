@@ -42,7 +42,10 @@ export function GalleryPage({ project }: { project: Project }) {
                     {design.placedUnits.length} {locale === "zh" ? "个已放置单元" : "placed units"} / {locale === "zh" ? "评分" : "score"} {score === null || score === undefined ? "--" : Number(score.toFixed(1))}
                   </p>
                   {!design.evaluationResult ? <p className="mt-1 text-xs text-amber-700">{locale === "zh" ? "旧版方案，进入 Studio 后将按当前配置重新评估。" : "Legacy layout; reopen it in Studio to evaluate with the current configuration."}</p> : null}
-                  <Button href={`/design/${design.designId}`} variant="secondary" className="mt-4">{ui("viewDetails")}</Button>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <Button href={`/design/${design.designId}`} variant="secondary">{ui("viewDetails")}</Button>
+                    <Button href={`/projects/${project.id}/studio?layoutId=${encodeURIComponent(design.designId)}`}>{locale === "zh" ? "? Studio ??" : "Open in Studio"}</Button>
+                  </div>
                 </Card>
               );
             })}

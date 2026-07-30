@@ -35,11 +35,12 @@ type StudioState = {
   evaluationStatus: EvaluationStatus;
   evaluationRevision: number;
   evaluationError?: string;
+  activeLayoutId?: string;
   contextMenu: ContextMenuState;
   clipboardPlacedUnit?: PlacedSpaceUnit;
   historyPast: PlacedSpaceUnit[][];
   historyFuture: PlacedSpaceUnit[][];
-  setInitialLayout: (project: Project, initialPlacedUnits?: PlacedSpaceUnit[]) => void;
+  setInitialLayout: (project: Project, initialPlacedUnits?: PlacedSpaceUnit[], activeLayoutId?: string) => void;
   selectSpaceUnit: (spaceUnitId?: string) => void;
   selectPlacedUnit: (placedId?: string) => void;
   placeSpaceUnit: (project: Project, row: number, col: number) => string;
@@ -139,7 +140,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   contextMenu: { visible: false },
   historyPast: [],
   historyFuture: [],
-  setInitialLayout: (project, initialPlacedUnits = []) => {
+  setInitialLayout: (project, initialPlacedUnits = [], activeLayoutId) => {
     const validUnitIds = new Set(project.spaceUnits.map((unit) => unit.id));
     const placedUnits = initialPlacedUnits.filter((placed) => validUnitIds.has(placed.spaceUnitId));
     const activeLayers = Object.fromEntries(project.simulationRuleSet.layers.map((layer) => [layer.id, layer.defaultVisible]));
@@ -154,7 +155,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       evaluationResult: undefined,
       environmentLayers: [],
       evaluationStatus: "idle",
-      evaluationError: undefined
+      evaluationError: undefined,
+      activeLayoutId
     });
     scheduleEvaluation(project, placedUnits);
   },

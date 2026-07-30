@@ -63,7 +63,15 @@ function CollapsedPanelButton({ label, onClick }: { label: string; onClick: () =
   );
 }
 
-export function StudioLayout({ project, onSave }: { project: Project; onSave: () => void }) {
+export function StudioLayout({
+  project,
+  onSave,
+  onRestoreDefault
+}: {
+  project: Project;
+  onSave: () => void;
+  onRestoreDefault: () => void;
+}) {
   const { locale } = useLocale();
   const rotateSelectedSpaceUnit = useStudioStore((state) => state.rotateSelectedSpaceUnit);
   const deleteSelectedSpaceUnit = useStudioStore((state) => state.deleteSelectedSpaceUnit);
@@ -150,7 +158,8 @@ export function StudioLayout({ project, onSave }: { project: Project; onSave: ()
     if (typeof window !== "undefined") {
       window.localStorage.setItem(layoutStorageKey(project.id), JSON.stringify(defaultWorkspaceLayout));
     }
-  }, [project.id, resetViewportScale, setViewMode]);
+    onRestoreDefault();
+  }, [onRestoreDefault, project.id, resetViewportScale, setViewMode]);
 
   const leftColumn = `${layout.leftWidth}px`;
   const rightColumn = layout.rightCollapsed ? "44px" : "340px";

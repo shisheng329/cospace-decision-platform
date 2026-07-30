@@ -29,4 +29,14 @@ export class LocalStorageUnitCompositionRepository {
     else drafts.unshift(draft);
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(drafts));
   }
+
+  clearDrafts(projectId: string): void {
+    if (typeof window === "undefined") return;
+    const remaining = readDrafts().filter((draft) => draft.projectId !== projectId);
+    if (remaining.length === 0) {
+      window.localStorage.removeItem(STORAGE_KEY);
+      return;
+    }
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(remaining));
+  }
 }

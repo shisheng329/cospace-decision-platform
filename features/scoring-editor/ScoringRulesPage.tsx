@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { ProjectNav } from "@/components/layout/ProjectNav";
@@ -15,7 +15,7 @@ export function ScoringRulesPage({ project }: { project: Project }) {
         <SectionTitle
           eyebrow={locale === "zh" ? "评分" : "Scoring"}
           title={locale === "zh" ? "评分规则" : "Scoring rules"}
-          description={locale === "zh" ? "五维十二指标来自 mock scoring-rules.json；真实公式全部保留 TODO。" : "The five dimensions and twelve indicators come from mock scoring-rules.json; real formulas remain TODO."}
+          description={locale === "zh" ? "五维十二指标结构与权重已对齐真实研究数据；当前计算仍为测试结果。" : "The five dimensions, twelve indicators, and weights align with research data; calculations remain test results."}
         />
         <div className="grid gap-4">
           {project.scoringRuleSet.dimensions.map((dimension) => (

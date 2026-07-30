@@ -2,17 +2,19 @@
 
 import Image from "next/image";
 import { Copy, RotateCw, Save, Trash2, Undo2, Redo2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { ProjectNav } from "@/components/layout/ProjectNav";
 import type { BaseUnit, BaseUnitPlacement, Project } from "@/domain/types";
 import { getPlacedGridCells, getRectFootprintCells, isEditableShortcutTarget, offsetPlacement, rotatePlacementAroundCenter, validateGridEditPlacement } from "@/engines/grid-edit-engine";
 import { gridPlacementCenterToWorld } from "@/engines/grid-coordinate-engine";
-import { ThreeModelCanvas, type ThreeModelInstance } from "@/features/studio/Viewport/ThreeModelCanvas";
+import type { ThreeModelInstance } from "@/features/studio/Viewport/ThreeModelCanvas";
+import { LazyThreeModelCanvas } from "@/features/studio/Viewport/LazyThreeModelCanvas";
 import { getUnitDisplayColor, formatUnitHeight } from "@/features/studio/unit-presentation";
 import { LocalStorageUnitCompositionRepository } from "@/repositories";
 import { useProjectWithUserSpaceUnits } from "@/features/space-units/useProjectWithUserSpaceUnits";
+import { useAxonometricPreviewCapture } from "@/features/space-units/useAxonometricPreviewCapture";
 import { createSpaceUnitFromComposition } from "./create-space-unit-from-composition";
 
 const builderRows = 6;
@@ -76,26 +78,36 @@ export function UnitBuilderPage({ project }: { project: Project }) {
   const [historyPast, setHistoryPast] = useState<BaseUnitPlacement[][]>([]);
   const [historyFuture, setHistoryFuture] = useState<BaseUnitPlacement[][]>([]);
   const [clipboardPlacement, setClipboardPlacement] = useState<BaseUnitPlacement>();
-  const [draftId, setDraftId] = useState(`base-composition-${project.id}`);
-  const [createdAt, setCreatedAt] = useState(() => new Date().toISOString());
-  const [name, setName] = useState(locale === "zh" ? "未命名 Base Unit 组合" : "Untitled Base Unit composition");
+  const [name, setName] = useState("");
   const [message, setMessage] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const { handleCaptureReady, capturePreview } = useAxonometricPreviewCapture();
   const gridRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragRef | undefined>(undefined);
   const suppressClickRef = useRef(false);
   const [hoverCell, setHoverCell] = useState<{ row: number; col: number }>();
   const [dragDraft, setDragDraft] = useState<DragDraft>();
 
-  useEffect(() => {
-    const latest = new LocalStorageUnitCompositionRepository().listDrafts(project.id)[0];
-    if (!latest) return;
-    setDraftId(latest.id);
-    setCreatedAt(latest.createdAt);
-    setName(latest.name);
-    setPlacements(latest.placedUnits.filter((item) => project.baseUnits.some((unit) => unit.id === item.baseUnitId)));
+  const resetEditor = useCallback((nextMessage = "") => {
+    setName("");
+    setPlacements([]);
+    setSelectedBaseUnitId(undefined);
+    setSelectedPlacementId(undefined);
+    setPlacementRotation(0);
     setHistoryPast([]);
     setHistoryFuture([]);
-  }, [project.baseUnits, project.id]);
+    setClipboardPlacement(undefined);
+    setHoverCell(undefined);
+    setDragDraft(undefined);
+    dragRef.current = undefined;
+    suppressClickRef.current = false;
+    setMessage(nextMessage);
+  }, []);
+
+  useEffect(() => {
+    new LocalStorageUnitCompositionRepository().clearDrafts(project.id);
+    resetEditor();
+  }, [project.id, resetEditor]);
 
   const occupiedByCell = useMemo(() => {
     const map = new Map<string, string>();
@@ -233,44 +245,59 @@ export function UnitBuilderPage({ project }: { project: Project }) {
     setSelectedBaseUnitId(undefined);
   }
 
-  function saveDraft() {
+  async function saveComposition() {
+    if (isSaving) return;
     const trimmedName = name.trim();
     if (!trimmedName) {
-      setMessage(locale === "zh" ? "\u8bf7\u5148\u586b\u5199\u7ec4\u5408\u540d\u79f0\u3002" : "Enter a composition name first.");
+      setMessage(locale === "zh" ? "请先填写组合名称。" : "Enter a composition name first.");
       return;
     }
     if (placements.length === 0) {
-      setMessage(locale === "zh" ? "\u8bf7\u81f3\u5c11\u653e\u7f6e\u4e00\u4e2a Base Unit \u540e\u518d\u4fdd\u5b58\u3002" : "Place at least one BaseUnit before saving.");
+      setMessage(locale === "zh" ? "请至少放置一个 Base Unit 后再保存。" : "Place at least one BaseUnit before saving.");
       return;
     }
 
+    setIsSaving(true);
+    let generatedPreview: string | undefined;
+    let usedPreviewFallback = false;
+
     try {
+      setMessage(locale === "zh" ? "正在生成轴测预览图..." : "Generating axonometric preview...");
+      try {
+        generatedPreview = await capturePreview();
+      } catch (error) {
+        usedPreviewFallback = true;
+        console.warn("Axonometric preview capture failed.", error);
+      }
+
       const nowDate = new Date();
       const spaceUnit = createSpaceUnitFromComposition({
         project: activeProject,
         placements,
         name: trimmedName,
         existingIds: new Set(activeProject.spaceUnits.map((unit) => unit.id)),
-        now: nowDate
+        now: nowDate,
+        previewImage: generatedPreview
       });
       saveUserSpaceUnit(spaceUnit);
-      new LocalStorageUnitCompositionRepository().saveDraft({
-        id: draftId,
-        projectId: project.id,
-        name: trimmedName,
-        placedUnits: placements,
-        createdAt,
-        updatedAt: nowDate.toISOString()
-      });
-      setMessage(locale === "zh" ? "\u7ec4\u5408\u5df2\u4fdd\u5b58\u4e3a\u7a7a\u95f4\u5355\u5143\uff0c\u53ef\u5728 Studio \u548c\u7a7a\u95f4\u5355\u5143\u7ba1\u7406\u9875\u4f7f\u7528\u3002" : "Composition saved as a SpaceUnit and is available in Studio and SpaceUnit management.");
+
+      const success = locale === "zh"
+        ? "组合已保存为空间单元，可在 Studio 和空间单元管理页使用。"
+        : "Composition saved as a SpaceUnit and is available in Studio and SpaceUnit management.";
+      const fallback = locale === "zh"
+        ? "轴测预览未生成，已使用首个 Base Unit 图片。"
+        : "The axonometric preview was not generated; the first BaseUnit image is used.";
+      resetEditor(usedPreviewFallback ? success + " " + fallback : success);
     } catch (error) {
       const code = error instanceof Error ? error.message : "unknown";
       const textByCode = {
-        name_required: locale === "zh" ? "\u8bf7\u5148\u586b\u5199\u7ec4\u5408\u540d\u79f0\u3002" : "Enter a composition name first.",
-        empty_composition: locale === "zh" ? "\u8bf7\u81f3\u5c11\u653e\u7f6e\u4e00\u4e2a Base Unit \u540e\u518d\u4fdd\u5b58\u3002" : "Place at least one BaseUnit before saving.",
-        invalid_base_unit_reference: locale === "zh" ? "\u7ec4\u5408\u4e2d\u5b58\u5728\u65e0\u6548 Base Unit\uff0c\u8bf7\u91cd\u65b0\u68c0\u67e5\u3002" : "The composition contains an invalid BaseUnit reference."
+        name_required: locale === "zh" ? "请先填写组合名称。" : "Enter a composition name first.",
+        empty_composition: locale === "zh" ? "请至少放置一个 Base Unit 后再保存。" : "Place at least one BaseUnit before saving.",
+        invalid_base_unit_reference: locale === "zh" ? "组合中存在无效 Base Unit，请重新检查。" : "The composition contains an invalid BaseUnit reference."
       } as Record<string, string>;
-      setMessage(textByCode[code] ?? (locale === "zh" ? "\u4fdd\u5b58\u5931\u8d25\uff0c\u8bf7\u68c0\u67e5\u7ec4\u5408\u540e\u91cd\u8bd5\u3002" : "Save failed. Check the composition and try again."));
+      setMessage(textByCode[code] ?? (locale === "zh" ? "保存失败，请检查组合后重试。" : "Save failed. Check the composition and try again."));
+    } finally {
+      setIsSaving(false);
     }
   }
 
@@ -370,7 +397,7 @@ export function UnitBuilderPage({ project }: { project: Project }) {
           <div>
             <div className="text-xs font-bold uppercase text-blue-600">Unit Builder</div>
             <h1 className="mt-1 text-xl font-bold">{locale === "zh" ? "Base Unit 自由组合" : "BaseUnit composition"}</h1>
-            <p className="mt-1 text-sm text-slate-500">{locale === "zh" ? "选择真实 Base Unit 后点击网格放置；组合草稿保存在当前浏览器。" : "Select a real BaseUnit and click the grid to place it. Drafts are saved in this browser."}</p>
+            <p className="mt-1 text-sm text-slate-500">{locale === "zh" ? "选择真实 Base Unit 后点击网格放置；保存后会创建 SpaceUnit 并清空编辑器。" : "Select a real BaseUnit and click the grid to place it. Saving creates a SpaceUnit and clears the editor."}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" onClick={copySelection} disabled={!selectedPlacementId} className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-semibold hover:bg-slate-50 disabled:opacity-40"><Copy size={16} />{locale === "zh" ? "复制" : "Copy"}</button>
@@ -378,7 +405,7 @@ export function UnitBuilderPage({ project }: { project: Project }) {
             <button type="button" onClick={redo} disabled={historyFuture.length === 0} className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-semibold hover:bg-slate-50 disabled:opacity-40"><Redo2 size={16} />{locale === "zh" ? "重做" : "Redo"}</button>
             <button type="button" onClick={rotateSelection} className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-semibold hover:bg-slate-50"><RotateCw size={16} />{locale === "zh" ? "旋转" : "Rotate"}</button>
             <button type="button" onClick={deleteSelection} disabled={!selectedPlacementId} className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-semibold hover:bg-slate-50 disabled:opacity-40"><Trash2 size={16} />{locale === "zh" ? "删除" : "Delete"}</button>
-            <button type="button" onClick={saveDraft} className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700"><Save size={16} />{locale === "zh" ? "保存组合" : "Save composition"}</button>
+            <button type="button" onClick={saveComposition} disabled={isSaving} className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60"><Save size={16} />{isSaving ? (locale === "zh" ? "正在生成预览..." : "Generating preview...") : (locale === "zh" ? "保存组合" : "Save composition")}</button>
           </div>
         </div>
 
@@ -401,7 +428,7 @@ export function UnitBuilderPage({ project }: { project: Project }) {
                     {userSpaceUnits.map((unit) => (
                       <div key={unit.id} className="rounded-md border border-blue-100 bg-blue-50 px-3 py-2">
                         <div className="truncate text-sm font-bold text-slate-900">{t(unit.name)}</div>
-                        <div className="mt-1 text-xs text-slate-500">{unit.footprint.w}{" ? "}{unit.footprint.h} / {unit.simulationGeometry.footprintCells.length} {locale === "zh" ? "\u683c" : "cells"}</div>
+                        <div className="mt-1 text-xs text-slate-500">{unit.footprint.w}{" × "}{unit.footprint.h} / {unit.simulationGeometry.footprintCells.length} {locale === "zh" ? "\u683c" : "cells"}</div>
                       </div>
                     ))}
                   </div>
@@ -435,8 +462,8 @@ export function UnitBuilderPage({ project }: { project: Project }) {
           </section>
 
           <section className="overflow-hidden rounded-md border border-slate-200 bg-white">
-            <div className="border-b border-slate-200 p-3"><label className="text-xs font-bold text-slate-500">{locale === "zh" ? "组合名称" : "Composition name"}<input value={name} onChange={(event) => setName(event.target.value)} className="mt-2 w-full rounded-md border border-slate-200 px-3 py-2 text-sm text-slate-900" /></label></div>
-            <ThreeModelCanvas models={models} grid={{ rows: builderRows, cols: builderCols, cellSizeM: project.grid.cellSizeM }} className="h-[360px] w-full" />
+            <div className="border-b border-slate-200 p-3"><label className="text-xs font-bold text-slate-500">{locale === "zh" ? "组合名称" : "Composition name"}<input value={name} onChange={(event) => setName(event.target.value)} placeholder={locale === "zh" ? "请输入新组合名称" : "Enter a new composition name"} className="mt-2 w-full rounded-md border border-slate-200 px-3 py-2 text-sm text-slate-900" /></label></div>
+            <LazyThreeModelCanvas models={models} grid={{ rows: builderRows, cols: builderCols, cellSizeM: project.grid.cellSizeM }} className="h-[360px] w-full" onCaptureReady={handleCaptureReady} />
             <div className="border-t border-slate-200 p-3 text-xs text-slate-500">{locale === "zh" ? `已放置 ${placements.length} 个 Base Unit。模型优先使用 GLB 自带材质。` : `${placements.length} BaseUnits placed. Embedded GLB materials take priority.`}</div>
           </section>
         </div>

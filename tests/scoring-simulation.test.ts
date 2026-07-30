@@ -53,4 +53,39 @@ describe("scoring and simulation engines", () => {
       expect(layer.score).toBeLessThanOrEqual(100);
     });
   });
+
+  it("matches the five research dimensions and twelve workbook indicators", async () => {
+    const project = await getProject();
+    const dimensions = project.scoringRuleSet.dimensions;
+
+    expect(project.scoringRuleSet.version).toBe("0.2.0-real-indicators-mock-formulas");
+    expect(dimensions.map((dimension) => dimension.id)).toEqual([
+      "functional-rationality",
+      "spatial-efficiency",
+      "social-interaction",
+      "environment-quality",
+      "aesthetic-cultural-fit"
+    ]);
+    expect(dimensions.map((dimension) => dimension.weight)).toEqual([0.462, 0.258, 0.146, 0.093, 0.041]);
+    expect(dimensions.flatMap((dimension) => dimension.indicators.map((indicator) => indicator.id))).toEqual([
+      "functional-coverage",
+      "service-accessibility",
+      "space-utilization",
+      "circulation-conflict",
+      "public-open-space-ratio",
+      "activity-capacity",
+      "green-ratio",
+      "sunlight",
+      "wind",
+      "visual-permeability",
+      "architectural-form-richness",
+      "campus-symbol-density"
+    ]);
+    expect(dimensions.flatMap((dimension) => dimension.indicators)).toHaveLength(12);
+    expect(dimensions.reduce((sum, dimension) => sum + dimension.weight, 0)).toBeCloseTo(1, 8);
+    dimensions.forEach((dimension) => {
+      expect(dimension.indicators.reduce((sum, indicator) => sum + indicator.weight, 0)).toBeCloseTo(1, 8);
+      expect(dimension.mock).toBe(true);
+    });
+  });
 });

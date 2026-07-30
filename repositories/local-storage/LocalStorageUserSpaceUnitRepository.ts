@@ -1,4 +1,4 @@
-import type { SpaceUnit } from "@/domain/types";
+import type { LocalizedText, SpaceUnit } from "@/domain/types";
 
 export const USER_SPACE_UNITS_STORAGE_KEY = "cospace.user-space-units.v1";
 export const USER_SPACE_UNITS_SCHEMA_VERSION = "1.0.0";
@@ -16,8 +16,53 @@ type UserSpaceUnitStorage = {
   records: UserSpaceUnitRecord[];
 };
 
+type SanitizedRecord = {
+  record: UserSpaceUnitRecord;
+  changed: boolean;
+};
+
+const corruptedTextPattern = /\?{3,}|\uFFFD|\u951b|\u9428|\u7ecc|\u59af|\u9422|\u9352|\u6d98|\u935a|\u6d93|\u9286|\u7039|\u7487|\u5bee/;
+
 function isSpaceUnitLike(value: unknown): value is SpaceUnit {
   return Boolean(value && typeof value === "object" && "id" in value && "name" in value && "footprint" in value && "simulationGeometry" in value);
+}
+
+function hasCorruptedText(value: unknown): boolean {
+  if (typeof value === "string") return corruptedTextPattern.test(value);
+  if (!value || typeof value !== "object") return false;
+  return Object.values(value).some(hasCorruptedText);
+}
+
+function createUnitBuilderDescription(compositionCount: number): LocalizedText {
+  return {
+    zh: `\u7531 Unit Builder \u521b\u5efa\u7684\u81ea\u5b9a\u4e49\u7ec4\u5408\uff0c\u5305\u542b ${compositionCount} \u4e2a Base Unit\u3002`,
+    en: `Custom Unit Builder composition with ${compositionCount} BaseUnits.`
+  };
+}
+
+function sanitizeUserSpaceUnitRecord(record: UserSpaceUnitRecord): SanitizedRecord {
+  const unit = record.unit;
+  if (unit.source !== "custom" || unit.composition.length === 0) {
+    return { record, changed: false };
+  }
+
+  const descriptionCorrupted = hasCorruptedText(unit.description);
+  const tagsCorrupted = hasCorruptedText(unit.tags);
+  if (!descriptionCorrupted && !tagsCorrupted) {
+    return { record, changed: false };
+  }
+
+  return {
+    record: {
+      ...record,
+      unit: {
+        ...unit,
+        description: descriptionCorrupted ? createUnitBuilderDescription(unit.composition.length) : unit.description,
+        tags: tagsCorrupted ? [{ zh: "Unit Builder", en: "Unit Builder" }] : unit.tags
+      }
+    },
+    changed: true
+  };
 }
 
 function readStorage(): UserSpaceUnitStorage {
@@ -30,7 +75,7 @@ function readStorage(): UserSpaceUnitStorage {
     if (!parsed || typeof parsed !== "object" || !("records" in parsed) || !Array.isArray(parsed.records)) {
       return { schemaVersion: USER_SPACE_UNITS_SCHEMA_VERSION, records: [] };
     }
-    const records = parsed.records.filter((record): record is UserSpaceUnitRecord => {
+    const validRecords = parsed.records.filter((record): record is UserSpaceUnitRecord => {
       return Boolean(
         record &&
         typeof record === "object" &&
@@ -40,7 +85,12 @@ function readStorage(): UserSpaceUnitStorage {
         isSpaceUnitLike(record.unit)
       );
     });
-    return { schemaVersion: USER_SPACE_UNITS_SCHEMA_VERSION, records };
+    const sanitized = validRecords.map(sanitizeUserSpaceUnitRecord);
+    const storage = { schemaVersion: USER_SPACE_UNITS_SCHEMA_VERSION, records: sanitized.map((item) => item.record) };
+    if (sanitized.some((item) => item.changed)) {
+      writeStorage(storage);
+    }
+    return storage;
   } catch {
     window.localStorage.removeItem(USER_SPACE_UNITS_STORAGE_KEY);
     return { schemaVersion: USER_SPACE_UNITS_SCHEMA_VERSION, records: [] };

@@ -35,7 +35,7 @@ export function UnitCard({ unit, active, onOpenDetails }: { unit: SpaceUnit; act
     >
       <div className="flex gap-2.5">
         <div className="relative h-[52px] w-[52px] shrink-0 overflow-hidden rounded-md border border-slate-200 bg-slate-50">
-          <Image src={unit.previewImage} alt={t(unit.name)} fill sizes="52px" className="object-contain p-1" loading="lazy" />
+          <Image unoptimized={unit.previewImage.startsWith("data:")} src={unit.previewImage} alt={t(unit.name)} fill sizes="52px" className="object-contain p-1" loading="lazy" />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-start gap-2">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gridCellCenterToWorld, gridPlacementCenterToWorld, worldToGridCell } from "@/engines/grid-coordinate-engine";
+import { getRectangularGridLineSegments, gridCellCenterToWorld, gridPlacementCenterToWorld, worldToGridCell } from "@/engines/grid-coordinate-engine";
 
 describe("grid-coordinate-engine", () => {
   it("maps grid cells to stable world centers", () => {
@@ -24,5 +24,20 @@ describe("grid-coordinate-engine", () => {
       footprintCells: [{ row: 0, col: 0 }, { row: 1, col: 1 }],
       rotationDeg: 0
     })).toEqual({ x: 3, z: 2 });
+  });
+
+  it("generates exact rectangular site grid boundaries without half-cell offsets", () => {
+    const segments = getRectangularGridLineSegments({ rows: 13, cols: 18, cellSizeM: 12 });
+    const vertical = segments.slice(0, 19);
+    const horizontal = segments.slice(19);
+
+    expect(segments).toHaveLength(33);
+    expect(vertical[0]).toEqual({ start: { x: 0, z: 0 }, end: { x: 0, z: 156 } });
+    expect(vertical[1].start.x).toBe(12);
+    expect(vertical.at(-1)).toEqual({ start: { x: 216, z: 0 }, end: { x: 216, z: 156 } });
+    expect(horizontal[0]).toEqual({ start: { x: 0, z: 0 }, end: { x: 216, z: 0 } });
+    expect(horizontal[1].start.z).toBe(12);
+    expect(horizontal.at(-1)).toEqual({ start: { x: 0, z: 156 }, end: { x: 216, z: 156 } });
+    expect(horizontal.some((segment) => segment.start.z === 6)).toBe(false);
   });
 });

@@ -50,6 +50,49 @@ describe("user SpaceUnit persistence", () => {
     expect(unit.metrics.siteAreaM2).toBe(project.grid.cellSizeM * project.grid.cellSizeM * 2);
   });
 
+  it("uses a generated preview when provided and falls back when omitted", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    const placement = [{ id: "a", baseUnitId: "base-arch-a", row: 0, col: 0, rotationDeg: 0 }];
+    const generatedPreview = "data:image/webp;base64,UklGRg==";
+    const generated = createSpaceUnitFromComposition({
+      project,
+      placements: placement,
+      name: "Generated preview",
+      existingIds: new Set(project.spaceUnits.map((item) => item.id)),
+      now: new Date("2026-07-15T00:00:00.000Z"),
+      previewImage: generatedPreview
+    });
+    const fallback = createSpaceUnitFromComposition({
+      project,
+      placements: placement,
+      name: "Fallback preview",
+      existingIds: new Set([...project.spaceUnits.map((item) => item.id), generated.id]),
+      now: new Date("2026-07-15T00:00:01.000Z")
+    });
+
+    expect(generated.previewImage).toBe(generatedPreview);
+    expect(fallback.previewImage).toBe(project.baseUnits.find((unit) => unit.id === "base-arch-a")?.previewImage);
+  });
+
+  it("persists generated WebP data URLs without changing them", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    const generatedPreview = "data:image/webp;base64,UklGRg==";
+    const unit = createSpaceUnitFromComposition({
+      project,
+      placements: [{ id: "a", baseUnitId: "base-arch-a", row: 0, col: 0, rotationDeg: 0 }],
+      name: "Persistent preview",
+      existingIds: new Set(project.spaceUnits.map((item) => item.id)),
+      now: new Date("2026-07-15T00:00:00.000Z"),
+      previewImage: generatedPreview
+    });
+    const repository = new LocalStorageUserSpaceUnitRepository();
+
+    repository.saveUnit(project.id, unit);
+
+    expect(repository.listUnits(project.id)[0].previewImage).toBe(generatedPreview);
+    expect(localStorage.getItem(USER_SPACE_UNITS_STORAGE_KEY)).toContain(generatedPreview);
+  });
+
   it("saves, reads, replaces, deletes, and survives invalid JSON", async () => {
     const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
     const unit = createSpaceUnitFromComposition({
@@ -74,5 +117,42 @@ describe("user SpaceUnit persistence", () => {
     localStorage.setItem(USER_SPACE_UNITS_STORAGE_KEY, "not json");
     expect(repository.listUnits(project.id)).toEqual([]);
     expect(localStorage.getItem(USER_SPACE_UNITS_STORAGE_KEY)).toBeNull();
+  });
+
+  it("repairs legacy corrupted Unit Builder descriptions without dropping custom units", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    const unit = createSpaceUnitFromComposition({
+      project,
+      placements: [
+        { id: "a", baseUnitId: "base-arch-a", row: 0, col: 0, rotationDeg: 0 },
+        { id: "b", baseUnitId: "base-arch-b", row: 0, col: 1, rotationDeg: 0 },
+        { id: "c", baseUnitId: "base-arch-c", row: 1, col: 0, rotationDeg: 0 }
+      ],
+      name: "011",
+      existingIds: new Set(project.spaceUnits.map((item) => item.id)),
+      now: new Date("2026-07-15T00:00:00.000Z")
+    });
+    localStorage.setItem(USER_SPACE_UNITS_STORAGE_KEY, JSON.stringify({
+      schemaVersion: "1.0.0",
+      records: [{
+        schemaVersion: "1.0.0",
+        projectId: project.id,
+        unit: {
+          ...unit,
+          description: { zh: "? Unit Builder ????? 3 ? Base Unit?", en: "? Unit Builder ????? 3 ? Base Unit?" },
+          tags: [{ zh: "????", en: "Unit Builder" }]
+        },
+        createdAt: "2026-07-15T00:00:00.000Z",
+        updatedAt: "2026-07-15T00:00:00.000Z"
+      }]
+    }));
+
+    const [repaired] = new LocalStorageUserSpaceUnitRepository().listUnits(project.id);
+    expect(repaired).toBeDefined();
+    expect(repaired.name.zh).toBe("011");
+    expect(repaired.description.zh).toBe("\u7531 Unit Builder \u521b\u5efa\u7684\u81ea\u5b9a\u4e49\u7ec4\u5408\uff0c\u5305\u542b 3 \u4e2a Base Unit\u3002");
+    expect(repaired.description.en).toBe("Custom Unit Builder composition with 3 BaseUnits.");
+    expect(repaired.composition).toHaveLength(3);
+    expect(localStorage.getItem(USER_SPACE_UNITS_STORAGE_KEY)).not.toContain("???");
   });
 });

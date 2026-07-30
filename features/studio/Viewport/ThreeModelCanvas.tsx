@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { getRectangularGridLineSegments } from "@/engines/grid-coordinate-engine";
 
 export type ThreeModelInstance = {
   id: string;
@@ -17,6 +18,18 @@ export type ThreeModelInstance = {
   cellSizeM?: number;
   heightM?: number;
   fallbackColor: string;
+};
+
+export type CaptureAxonometricPreview = () => Promise<string>;
+
+export type ThreeModelCanvasProps = {
+  models: ThreeModelInstance[];
+  grid: { rows: number; cols: number; cellSizeM?: number };
+  className?: string;
+  showPerformancePanel?: boolean;
+  cameraAzimuthDeg?: number;
+  resetViewKey?: number;
+  onCaptureReady?: (capture: CaptureAxonometricPreview | undefined) => void;
 };
 
 type LoadedModelAsset = {
@@ -62,7 +75,7 @@ type ThreeRuntime = {
   controls: OrbitControls;
   resizeObserver: ResizeObserver;
   ground: THREE.Mesh;
-  gridHelper: THREE.GridHelper;
+  gridHelper: THREE.LineSegments;
   modelRecords: Map<string, ModelRecord>;
   loadedUrls: Set<string>;
   frameTimes: number[];
@@ -70,6 +83,7 @@ type ThreeRuntime = {
   renderFrameId?: number;
   dampingFrameId?: number;
   idleTimerId?: number;
+  resizeFrameId?: number;
   syncToken: number;
   disposed: boolean;
   updatePerformance: (snapshot: PerformanceSnapshot) => void;
@@ -348,15 +362,37 @@ function getGridWorldSize(grid: { rows: number; cols: number; cellSizeM?: number
   return { width: grid.cols * cellSizeM, depth: grid.rows * cellSizeM, cellSizeM };
 }
 
-function updateCameraForGrid(runtime: ThreeRuntime, grid: { rows: number; cols: number; cellSizeM?: number }) {
+function createRectangularGrid(grid: { rows: number; cols: number; cellSizeM?: number }) {
+  const positions = getRectangularGridLineSegments(grid).flatMap((segment) => [
+    segment.start.x, 0, segment.start.z,
+    segment.end.x, 0, segment.end.z
+  ]);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: 0x94a3b8 }));
+}
+
+function updateCameraForGrid(runtime: ThreeRuntime, grid: { rows: number; cols: number; cellSizeM?: number }, cameraAzimuthDeg = 45) {
   const { width, depth } = getGridWorldSize(grid);
   const centerX = width / 2;
   const centerZ = depth / 2;
-  const distance = Math.max(width, depth) * 1.15;
-  runtime.camera.position.set(centerX + distance * 0.65, distance * 0.7, centerZ + distance * 0.8);
+  const maxDimension = Math.max(width, depth);
+  const azimuthRad = THREE.MathUtils.degToRad(cameraAzimuthDeg);
+  const horizontalDistance = maxDimension * 0.72;
+  const verticalDistance = maxDimension * 1.02;
+
+  runtime.camera.near = 0.1;
+  runtime.camera.far = Math.max(1000, maxDimension * 8);
+  runtime.camera.position.set(
+    centerX + Math.cos(azimuthRad) * horizontalDistance,
+    verticalDistance,
+    centerZ + Math.sin(azimuthRad) * horizontalDistance
+  );
+  runtime.camera.updateProjectionMatrix();
   runtime.controls.target.set(centerX, 0, centerZ);
-  runtime.controls.minDistance = 2;
-  runtime.controls.maxDistance = Math.max(12, distance * 4);
+  runtime.controls.minDistance = Math.max(2, maxDimension * 0.08);
+  runtime.controls.maxDistance = Math.max(80, maxDimension * 4);
+  runtime.controls.update();
 }
 
 function updateGridObjects(runtime: ThreeRuntime, grid: { rows: number; cols: number; cellSizeM?: number }) {
@@ -368,16 +404,16 @@ function updateGridObjects(runtime: ThreeRuntime, grid: { rows: number; cols: nu
   runtime.scene.remove(runtime.gridHelper);
   runtime.gridHelper.geometry.dispose();
   getMaterialList(runtime.gridHelper.material).forEach((material) => material.dispose());
-  runtime.gridHelper = new THREE.GridHelper(Math.max(width, depth), Math.max(grid.cols, grid.rows), 0x94a3b8, 0xcbd5e1);
-  runtime.gridHelper.position.set(width / 2, -0.01, depth / 2);
+  runtime.gridHelper = createRectangularGrid(grid);
+  runtime.gridHelper.position.set(0, -0.01, 0);
   runtime.scene.add(runtime.gridHelper);
 }
 
-function createRuntime(host: HTMLDivElement, grid: { rows: number; cols: number; cellSizeM?: number }, updatePerformance: (snapshot: PerformanceSnapshot) => void): ThreeRuntime {
+function createRuntime(host: HTMLDivElement, grid: { rows: number; cols: number; cellSizeM?: number }, updatePerformance: (snapshot: PerformanceSnapshot) => void, cameraAzimuthDeg = 45): ThreeRuntime {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color("#f8fafc");
 
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.01, 300);
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 1000);
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   rendererCreateCount += 1;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
@@ -385,6 +421,9 @@ function createRuntime(host: HTMLDivElement, grid: { rows: number; cols: number;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.15;
   renderer.shadowMap.enabled = quality.shadows;
+  renderer.domElement.style.display = "block";
+  renderer.domElement.style.width = "100%";
+  renderer.domElement.style.height = "100%";
   host.appendChild(renderer.domElement);
 
   const controls = new OrbitControls(camera, renderer.domElement);
@@ -407,7 +446,7 @@ function createRuntime(host: HTMLDivElement, grid: { rows: number; cols: number;
   ground.receiveShadow = quality.shadows;
   scene.add(ground);
 
-  const gridHelper = new THREE.GridHelper(Math.max(initialWidth, initialDepth), Math.max(grid.cols, grid.rows), 0x94a3b8, 0xcbd5e1);
+  const gridHelper = createRectangularGrid(grid);
   scene.add(gridHelper);
 
   const runtime: ThreeRuntime = {
@@ -428,13 +467,22 @@ function createRuntime(host: HTMLDivElement, grid: { rows: number; cols: number;
     updatePerformance
   };
 
-  updateCameraForGrid(runtime, grid);
+  updateCameraForGrid(runtime, grid, cameraAzimuthDeg);
   updateGridObjects(runtime, grid);
   keyLight.position.set(initialWidth / 2 + 8, 36, initialDepth / 2 + 5);
 
   function resize() {
-    const width = Math.max(1, host.clientWidth);
-    const height = Math.max(1, host.clientHeight);
+    const width = host.clientWidth;
+    const height = host.clientHeight;
+    if (width < 2 || height < 2) {
+      if (!runtime.resizeFrameId) {
+        runtime.resizeFrameId = window.requestAnimationFrame(() => {
+          runtime.resizeFrameId = undefined;
+          resize();
+        });
+      }
+      return;
+    }
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
@@ -466,6 +514,7 @@ function disposeRuntime(runtime: ThreeRuntime) {
   if (runtime.renderFrameId) window.cancelAnimationFrame(runtime.renderFrameId);
   if (runtime.dampingFrameId) window.cancelAnimationFrame(runtime.dampingFrameId);
   if (runtime.idleTimerId) window.clearTimeout(runtime.idleTimerId);
+  if (runtime.resizeFrameId) window.cancelAnimationFrame(runtime.resizeFrameId);
   runtime.resizeObserver.disconnect();
   runtime.controls.dispose();
   runtime.modelRecords.forEach(disposeModelRecord);
@@ -476,6 +525,95 @@ function disposeRuntime(runtime: ThreeRuntime) {
   getMaterialList(runtime.gridHelper.material).forEach((material) => material.dispose());
   runtime.renderer.dispose();
   runtime.renderer.domElement.remove();
+}
+
+async function captureAxonometricPreview(runtime: ThreeRuntime): Promise<string> {
+  const records = Array.from(runtime.modelRecords.values());
+  if (records.length === 0) throw new Error("preview_models_not_ready");
+  if (records.some((record) => record.isFallback)) throw new Error("preview_model_fallback");
+
+  const bounds = new THREE.Box3();
+  records.forEach((record) => bounds.expandByObject(record.group));
+  if (bounds.isEmpty()) throw new Error("preview_bounds_empty");
+
+  const sphere = bounds.getBoundingSphere(new THREE.Sphere());
+  const halfSize = Math.max(1, sphere.radius * 1.22);
+  const distance = Math.max(4, sphere.radius * 4);
+  const azimuth = THREE.MathUtils.degToRad(45);
+  const elevation = THREE.MathUtils.degToRad(35.264);
+  const horizontal = Math.cos(elevation);
+
+  const camera = new THREE.OrthographicCamera(-halfSize, halfSize, halfSize, -halfSize, 0.1, distance * 4 + halfSize);
+  camera.position.set(
+    sphere.center.x + Math.cos(azimuth) * horizontal * distance,
+    sphere.center.y + Math.sin(elevation) * distance,
+    sphere.center.z + Math.sin(azimuth) * horizontal * distance
+  );
+  camera.lookAt(sphere.center);
+  camera.updateProjectionMatrix();
+
+  const size = 384;
+  const target = new THREE.WebGLRenderTarget(size, size, {
+    depthBuffer: true,
+    magFilter: THREE.LinearFilter,
+    minFilter: THREE.LinearFilter
+  });
+  target.texture.colorSpace = THREE.SRGBColorSpace;
+
+  const previousTarget = runtime.renderer.getRenderTarget();
+  const previousBackground = runtime.scene.background;
+  const previousGroundVisibility = runtime.ground.visible;
+  const previousGridVisibility = runtime.gridHelper.visible;
+  const previousViewport = runtime.renderer.getViewport(new THREE.Vector4());
+  const visibility = records.map((record) => ({
+    record,
+    real: record.realObject.visible,
+    proxy: record.proxy.visible
+  }));
+
+  try {
+    runtime.ground.visible = false;
+    runtime.gridHelper.visible = false;
+    visibility.forEach(({ record }) => {
+      record.realObject.visible = true;
+      record.proxy.visible = false;
+    });
+    runtime.scene.background = new THREE.Color(0xe2e8f0);
+    runtime.renderer.setRenderTarget(target);
+    runtime.renderer.setViewport(0, 0, size, size);
+    runtime.renderer.clear();
+    runtime.renderer.render(runtime.scene, camera);
+
+    const pixels = new Uint8Array(size * size * 4);
+    runtime.renderer.readRenderTargetPixels(target, 0, 0, size, size, pixels);
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("preview_canvas_unavailable");
+    const image = context.createImageData(size, size);
+    for (let row = 0; row < size; row += 1) {
+      const sourceOffset = (size - row - 1) * size * 4;
+      const targetOffset = row * size * 4;
+      image.data.set(pixels.subarray(sourceOffset, sourceOffset + size * 4), targetOffset);
+    }
+    context.putImageData(image, 0, 0);
+    const dataUrl = canvas.toDataURL("image/webp", 0.82);
+    if (!dataUrl.startsWith("data:image/webp")) throw new Error("preview_webp_unavailable");
+    return dataUrl;
+  } finally {
+    runtime.renderer.setRenderTarget(previousTarget);
+    runtime.renderer.setViewport(previousViewport);
+    runtime.scene.background = previousBackground;
+    runtime.ground.visible = previousGroundVisibility;
+    runtime.gridHelper.visible = previousGridVisibility;
+    visibility.forEach(({ record, real, proxy }) => {
+      record.realObject.visible = real;
+      record.proxy.visible = proxy;
+    });
+    target.dispose();
+    requestRender(runtime, "preview-captured");
+  }
 }
 
 function sameRenderableModel(a: ThreeModelInstance, b: ThreeModelInstance) {
@@ -497,26 +635,25 @@ export function ThreeModelCanvas({
   models,
   grid,
   className = "",
-  showPerformancePanel = false
-}: {
-  models: ThreeModelInstance[];
-  grid: { rows: number; cols: number; cellSizeM?: number };
-  className?: string;
-  showPerformancePanel?: boolean;
-}) {
+  showPerformancePanel = false,
+  cameraAzimuthDeg = 45,
+  resetViewKey = 0,
+  onCaptureReady
+}: ThreeModelCanvasProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const runtimeRef = useRef<ThreeRuntime | undefined>(undefined);
   const initialGridRef = useRef(grid);
+  const initialCameraAzimuthRef = useRef(cameraAzimuthDeg);
   const [loading, setLoading] = useState(models.length > 0);
   const [failed, setFailed] = useState(0);
   const [performance, setPerformance] = useState<PerformanceSnapshot>(emptyPerformance);
-  const debugAvailable = showPerformancePanel || process.env.NODE_ENV === "development";
+  const debugAvailable = showPerformancePanel;
   const [panelOpen, setPanelOpen] = useState(false);
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const runtime = createRuntime(host, initialGridRef.current, setPerformance);
+    const runtime = createRuntime(host, initialGridRef.current, setPerformance, initialCameraAzimuthRef.current);
     runtimeRef.current = runtime;
     return () => {
       disposeRuntime(runtime);
@@ -528,7 +665,6 @@ export function ThreeModelCanvas({
     const runtime = runtimeRef.current;
     if (!runtime || runtime.disposed) return;
     const currentGrid = { rows: grid.rows, cols: grid.cols, cellSizeM: grid.cellSizeM };
-    updateCameraForGrid(runtime, currentGrid);
     updateGridObjects(runtime, currentGrid);
     requestRender(runtime, "grid-update");
   }, [grid.cellSizeM, grid.cols, grid.rows]);
@@ -536,6 +672,14 @@ export function ThreeModelCanvas({
   useEffect(() => {
     const runtime = runtimeRef.current;
     if (!runtime || runtime.disposed) return;
+    updateCameraForGrid(runtime, { rows: grid.rows, cols: grid.cols, cellSizeM: grid.cellSizeM }, cameraAzimuthDeg);
+    requestRender(runtime, "camera-fit");
+  }, [cameraAzimuthDeg, grid.cellSizeM, grid.cols, grid.rows, resetViewKey]);
+
+  useEffect(() => {
+    const runtime = runtimeRef.current;
+    if (!runtime || runtime.disposed) return;
+    onCaptureReady?.(undefined);
     const token = runtime.syncToken + 1;
     runtime.syncToken = token;
 
@@ -595,8 +739,15 @@ export function ThreeModelCanvas({
       setFailed(Array.from(runtime.modelRecords.values()).filter((record) => record.isFallback).length);
       setLoading(false);
       requestRender(runtime, "models-ready");
+      if (models.length > 0) {
+        onCaptureReady?.(() => captureAxonometricPreview(runtime));
+      }
     });
-  }, [models]);
+
+    return () => {
+      onCaptureReady?.(undefined);
+    };
+  }, [models, onCaptureReady]);
 
   return (
     <div ref={hostRef} className={`relative overflow-hidden ${className}`}>

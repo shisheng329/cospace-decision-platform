@@ -42,6 +42,7 @@ export function createSpaceUnitFromComposition(options: {
   name: string;
   existingIds: Set<string>;
   now?: Date;
+  previewImage?: string;
 }): SpaceUnit {
   const trimmedName = options.name.trim();
   if (!trimmedName) throw new Error("name_required");
@@ -82,14 +83,14 @@ export function createSpaceUnitFromComposition(options: {
     source: "custom",
     name: { zh: trimmedName, en: trimmedName },
     description: {
-      zh: `? Unit Builder ??????????? ${options.placements.length} ? Base Unit?`,
+      zh: `由 Unit Builder 创建的自定义组合，包含 ${options.placements.length} 个 Base Unit。`,
       en: `Custom Unit Builder composition with ${options.placements.length} BaseUnits.`
     },
     category: chooseCategory(units),
     footprint: { w: maxCol + 1, h: maxRow + 1 },
     floors: Math.max(...units.map((unit) => unit.floors ?? 0)) || undefined,
     heightM: Math.max(...units.map((unit) => unit.heightM ?? 0)) || undefined,
-    previewImage: firstUnit.previewImage,
+    previewImage: options.previewImage ?? firstUnit.previewImage,
     visualModel: null,
     simulationGeometry: {
       footprintCells: normalizedCells,

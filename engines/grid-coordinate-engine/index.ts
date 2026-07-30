@@ -6,6 +6,33 @@ export type WorldPoint = {
   z: number;
 };
 
+export type GridLineSegment = {
+  start: WorldPoint;
+  end: WorldPoint;
+};
+
+export function getRectangularGridLineSegments(options: {
+  rows: number;
+  cols: number;
+  cellSizeM?: number;
+}): GridLineSegment[] {
+  const cellSizeM = options.cellSizeM ?? 1;
+  const width = options.cols * cellSizeM;
+  const depth = options.rows * cellSizeM;
+  const segments: GridLineSegment[] = [];
+
+  for (let col = 0; col <= options.cols; col += 1) {
+    const x = col * cellSizeM;
+    segments.push({ start: { x, z: 0 }, end: { x, z: depth } });
+  }
+  for (let row = 0; row <= options.rows; row += 1) {
+    const z = row * cellSizeM;
+    segments.push({ start: { x: 0, z }, end: { x: width, z } });
+  }
+
+  return segments;
+}
+
 export function gridCellCenterToWorld(cell: GridCellRef, cellSizeM = 1): WorldPoint {
   return { x: (cell.col + 0.5) * cellSizeM, z: (cell.row + 0.5) * cellSizeM };
 }

@@ -45,13 +45,17 @@ export function ProjectNav({ project }: { project: Project }) {
     setPendingHref(undefined);
   }, [pathname]);
 
+  function startNavigation(href: string) {
+    setPendingHref(href === pathname ? undefined : href);
+  }
+
   return (
-    <div className="border-b border-slate-200 bg-white">
+    <div className="relative border-b border-slate-200 bg-white">
       <div className="mx-auto flex max-w-7xl flex-col gap-1.5 px-4 py-1.5 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0 lg:max-w-[360px] xl:max-w-[420px]">
           <div className="truncate text-[11px] font-semibold text-slate-400">
             <span>CoSpace / </span>
-            <Link href="/projects" onClick={() => setPendingHref("/projects")} className="hover:text-blue-700">Projects</Link>
+            <Link href="/projects" onClick={() => startNavigation("/projects")} className="hover:text-blue-700">Projects</Link>
             <span> / {project.id}</span>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
@@ -70,7 +74,7 @@ export function ProjectNav({ project }: { project: Project }) {
               <Link
                 key={item.suffix}
                 href={href}
-                onClick={() => setPendingHref(href)}
+                onClick={() => startNavigation(href)}
                 className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1.5 transition ${active ? "bg-blue-50 text-blue-700" : "text-slate-600 hover:bg-slate-100"}`}
               >
                 <Icon size={14} />
@@ -80,6 +84,11 @@ export function ProjectNav({ project }: { project: Project }) {
           })}
         </nav>
       </div>
+      {pendingHref ? (
+        <div aria-hidden className="absolute inset-x-0 bottom-0 h-0.5 overflow-hidden bg-blue-100">
+          <div className="h-full w-full origin-left animate-pulse bg-blue-600" />
+        </div>
+      ) : null}
     </div>
   );
 }

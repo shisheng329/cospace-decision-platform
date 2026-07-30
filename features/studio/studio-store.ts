@@ -18,6 +18,7 @@ type StudioState = {
   viewMode: ViewMode;
   rotationMode: boolean;
   viewportScale: number;
+  viewportResetToken: number;
   activeLayers: Record<string, boolean>;
   scoreResult?: ScoreResult;
   simulationResult?: SimulationResult;
@@ -89,6 +90,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   viewMode: "2d",
   rotationMode: false,
   viewportScale: 1,
+  viewportResetToken: 0,
   activeLayers: {},
   contextMenu: { visible: false },
   historyPast: [],
@@ -211,7 +213,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setViewMode: (viewMode) => set({ viewMode, rotationMode: viewMode === "2d" ? false : get().rotationMode }),
   toggleRotationMode: () => set({ rotationMode: get().viewMode === "2d" ? false : !get().rotationMode }),
   setViewportScale: (scale) => set({ viewportScale: clampScale(scale) }),
-  resetViewportScale: () => set({ viewportScale: 1 }),
+  resetViewportScale: () => set({ viewportScale: 1, viewportResetToken: get().viewportResetToken + 1 }),
   toggleLayer: (layerId) => set({ activeLayers: { ...get().activeLayers, [layerId]: !get().activeLayers[layerId] } }),
   setContextMenu: (contextMenu) => set({ contextMenu }),
   recompute: (project) => set(compute(project, get().placedUnits))

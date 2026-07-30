@@ -74,6 +74,39 @@ describe("repositories", () => {
     expect(repository.listDesigns()).toHaveLength(1);
   });
 
+  it("counts saved-design references to a SpaceUnit", () => {
+    const repository = new LocalStorageDesignRepository();
+    repository.saveDesign(createDesign({
+      placedUnits: [
+        { id: "placed-1", spaceUnitId: "custom-unit", row: 0, col: 0, rotationDeg: 0 },
+        { id: "placed-2", spaceUnitId: "custom-unit", row: 1, col: 1, rotationDeg: 0 }
+      ]
+    }));
+    repository.saveDesign(createDesign({
+      designId: "design-2",
+      placedUnits: [
+        { id: "placed-3", spaceUnitId: "custom-unit", row: 2, col: 2, rotationDeg: 0 },
+        { id: "placed-4", spaceUnitId: "other-unit", row: 3, col: 3, rotationDeg: 0 }
+      ]
+    }));
+    repository.saveDesign(createDesign({
+      designId: "other-project-design",
+      projectId: "other-project",
+      placedUnits: [
+        { id: "placed-5", spaceUnitId: "custom-unit", row: 0, col: 0, rotationDeg: 0 }
+      ]
+    }));
+
+    expect(repository.getSpaceUnitReferenceSummary("dtwin-student-community", "custom-unit")).toEqual({
+      designCount: 2,
+      instanceCount: 3
+    });
+    expect(repository.getSpaceUnitReferenceSummary("dtwin-student-community", "unused-unit")).toEqual({
+      designCount: 0,
+      instanceCount: 0
+    });
+  });
+
   it("does not crash on invalid localStorage JSON", () => {
     localStorage.setItem(storageKey, "not valid json");
     const repository = new LocalStorageDesignRepository();

@@ -2,8 +2,8 @@
   "id": "dtwin-scoring-v0-1",
   "mock": true,
   "name": { "zh": "DTwin 五维十二指标评分体系", "en": "DTwin Five-Dimension Twelve-Indicator Scoring System" },
-  "description": { "zh": "Prototype 0.1 mock 评分规则；真实公式待后续提供。", "en": "Prototype 0.1 mock scoring rules; real formulas are TODO." },
-  "version": "0.1.0-mock",
+  "description": { "zh": "指标结构与权重来自真实研究数据；当前计算公式仍为开发测试占位。", "en": "Indicator structure and weights come from research data; calculation formulas remain development placeholders." },
+  "version": "0.2.0-real-indicators-mock-formulas",
   "formulaTemplates": [
     {
       "id": "formula-todo-normalized",
@@ -16,66 +16,65 @@
   ],
   "dimensions": [
     {
+      "id": "functional-rationality",
+      "mock": true,
+      "name": { "zh": "功能合理性", "en": "Functional Rationality" },
+      "description": { "zh": "评估社区功能覆盖和服务设施可达程度。", "en": "Evaluates community function coverage and service accessibility." },
+      "helpText": { "zh": "名称与权重来自真实指标表；计算公式待接入。", "en": "Names and weights come from the research indicator table; formulas are pending." },
+      "weight": 0.462,
+      "indicators": [
+        { "id": "functional-coverage", "mock": true, "name": { "zh": "功能覆盖率", "en": "Functional Coverage" }, "description": { "zh": "衡量社区功能是否覆盖学生核心需求。", "en": "Measures whether community functions cover students' core needs." }, "helpText": { "zh": "真实指标名称与权重；当前使用占位计算。", "en": "Research indicator name and weight; calculation is currently a placeholder." }, "weight": 0.817, "formulaTemplateId": "formula-todo-normalized" },
+        { "id": "service-accessibility", "mock": true, "name": { "zh": "服务可达性", "en": "Service Accessibility" }, "description": { "zh": "衡量服务设施在步行范围内的可达程度。", "en": "Measures access to services within walking distance." }, "helpText": { "zh": "真实指标名称与权重；当前使用占位计算。", "en": "Research indicator name and weight; calculation is currently a placeholder." }, "weight": 0.183, "formulaTemplateId": "formula-todo-normalized" }
+      ]
+    },
+    {
       "id": "spatial-efficiency",
       "mock": true,
-      "name": { "zh": "空间效率", "en": "Spatial Efficiency" },
-      "description": { "zh": "关注布局紧凑度、面积利用和功能复合。", "en": "Evaluates compactness, area use, and functional mix." },
-      "helpText": { "zh": "真实权重和公式待配置。", "en": "Real weights and formulas are pending." },
-      "weight": 0.2,
+      "name": { "zh": "空间效率评估", "en": "Spatial Efficiency Assessment" },
+      "description": { "zh": "评估场地空间利用和动线冲突风险。", "en": "Evaluates site utilization and circulation conflict risk." },
+      "helpText": { "zh": "名称与权重来自真实指标表；计算公式待接入。", "en": "Names and weights come from the research indicator table; formulas are pending." },
+      "weight": 0.258,
       "indicators": [
-        { "id": "floor-area-efficiency", "mock": true, "name": { "zh": "面积效率", "en": "Floor Area Efficiency" }, "description": { "zh": "面积利用占位指标。", "en": "Placeholder for floor area use." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.34, "formulaTemplateId": "formula-todo-normalized" },
-        { "id": "functional-mix", "mock": true, "name": { "zh": "功能复合度", "en": "Functional Mix" }, "description": { "zh": "功能多样性占位指标。", "en": "Placeholder for functional diversity." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.33, "formulaTemplateId": "formula-todo-normalized" },
-        { "id": "grid-compactness", "mock": true, "name": { "zh": "布局紧凑度", "en": "Layout Compactness" }, "description": { "zh": "布局连续性占位指标。", "en": "Placeholder for layout continuity." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.33, "formulaTemplateId": "formula-todo-normalized" }
+        { "id": "space-utilization", "mock": true, "name": { "zh": "空间利用率", "en": "Space Utilization" }, "description": { "zh": "衡量建筑和公共空间对场地的有效利用。", "en": "Measures effective use of the site by buildings and public spaces." }, "helpText": { "zh": "真实指标名称与权重；当前使用占位计算。", "en": "Research indicator name and weight; calculation is currently a placeholder." }, "weight": 0.818, "formulaTemplateId": "formula-todo-normalized" },
+        { "id": "circulation-conflict", "mock": true, "name": { "zh": "动线交叉率", "en": "Circulation Intersection Rate" }, "description": { "zh": "衡量不同路径交叉和拥堵风险。", "en": "Measures path intersections and congestion risk." }, "helpText": { "zh": "真实指标名称与权重；当前使用占位计算。", "en": "Research indicator name and weight; calculation is currently a placeholder." }, "weight": 0.182, "formulaTemplateId": "formula-todo-normalized" }
       ]
     },
     {
-      "id": "public-life",
+      "id": "social-interaction",
       "mock": true,
-      "name": { "zh": "公共生活", "en": "Public Life" },
-      "description": { "zh": "关注公共空间、活动和可达性。", "en": "Evaluates public space, activity, and accessibility." },
-      "helpText": { "zh": "真实权重和公式待配置。", "en": "Real weights and formulas are pending." },
-      "weight": 0.2,
+      "name": { "zh": "社会互动性", "en": "Social Interaction" },
+      "description": { "zh": "评估公共开放空间和社区活动承载能力。", "en": "Evaluates public open space and community activity capacity." },
+      "helpText": { "zh": "名称与权重来自真实指标表；计算公式待接入。", "en": "Names and weights come from the research indicator table; formulas are pending." },
+      "weight": 0.146,
       "indicators": [
-        { "id": "public-space-ratio", "mock": true, "name": { "zh": "公共空间占比", "en": "Public Space Ratio" }, "description": { "zh": "公共空间占比占位指标。", "en": "Placeholder for public space ratio." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.34, "formulaTemplateId": "formula-todo-normalized" },
-        { "id": "activity-support", "mock": true, "name": { "zh": "活动支持度", "en": "Activity Support" }, "description": { "zh": "活动功能支持占位指标。", "en": "Placeholder for activity support." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.33, "formulaTemplateId": "formula-todo-normalized" },
-        { "id": "circulation-access", "mock": true, "name": { "zh": "动线可达性", "en": "Circulation Access" }, "description": { "zh": "路径连接占位指标。", "en": "Placeholder for circulation access." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.33, "formulaTemplateId": "formula-todo-normalized" }
+        { "id": "public-open-space-ratio", "mock": true, "name": { "zh": "公共开放空间比例", "en": "Public Open Space Ratio" }, "description": { "zh": "衡量开放公共空间占比。", "en": "Measures the share of open public space." }, "helpText": { "zh": "真实指标名称与权重；当前使用占位计算。", "en": "Research indicator name and weight; calculation is currently a placeholder." }, "weight": 0.807, "formulaTemplateId": "formula-todo-normalized" },
+        { "id": "activity-capacity", "mock": true, "name": { "zh": "社区活动承载力", "en": "Community Activity Capacity" }, "description": { "zh": "衡量公共活动可承载人数。", "en": "Measures the capacity of public activity spaces." }, "helpText": { "zh": "真实指标名称与权重；当前使用占位计算。", "en": "Research indicator name and weight; calculation is currently a placeholder." }, "weight": 0.193, "formulaTemplateId": "formula-todo-normalized" }
       ]
     },
     {
-      "id": "ecological-comfort",
+      "id": "environment-quality",
       "mock": true,
-      "name": { "zh": "生态舒适", "en": "Ecological Comfort" },
-      "description": { "zh": "关注绿化、日照和通风。", "en": "Evaluates greenery, sunlight, and wind comfort." },
-      "helpText": { "zh": "真实权重和公式待配置。", "en": "Real weights and formulas are pending." },
-      "weight": 0.2,
+      "name": { "zh": "环境品质评估", "en": "Environmental Quality Assessment" },
+      "description": { "zh": "评估绿化、日照、通风和视觉通透性。", "en": "Evaluates greenery, sunlight, ventilation, and visual permeability." },
+      "helpText": { "zh": "名称与权重来自真实指标表；环境分析和计算公式待接入。", "en": "Names and weights come from the research indicator table; environmental analyses and formulas are pending." },
+      "weight": 0.093,
       "indicators": [
-        { "id": "green-ratio", "mock": true, "name": { "zh": "绿化贡献", "en": "Green Contribution" }, "description": { "zh": "绿化占位指标。", "en": "Placeholder for greenery." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.34, "formulaTemplateId": "formula-todo-normalized" },
-        { "id": "sunlight-potential", "mock": true, "name": { "zh": "日照潜力", "en": "Sunlight Potential" }, "description": { "zh": "日照影响占位指标。", "en": "Placeholder for sunlight effects." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.33, "formulaTemplateId": "formula-todo-normalized" },
-        { "id": "wind-potential", "mock": true, "name": { "zh": "通风潜力", "en": "Wind Potential" }, "description": { "zh": "通风影响占位指标。", "en": "Placeholder for wind effects." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.33, "formulaTemplateId": "formula-todo-normalized" }
+        { "id": "green-ratio", "mock": true, "name": { "zh": "绿化率", "en": "Green Ratio" }, "description": { "zh": "衡量方案绿化水平。", "en": "Measures the greenery level of the proposal." }, "helpText": { "zh": "真实指标名称与权重；当前使用占位计算。", "en": "Research indicator name and weight; calculation is currently a placeholder." }, "weight": 0.504, "formulaTemplateId": "formula-todo-normalized" },
+        { "id": "sunlight", "mock": true, "name": { "zh": "日照条件", "en": "Sunlight Conditions" }, "description": { "zh": "衡量日照条件。", "en": "Measures sunlight conditions." }, "helpText": { "zh": "真实指标名称与权重；真实日照分析待接入。", "en": "Research indicator name and weight; real sunlight analysis is pending." }, "weight": 0.286, "formulaTemplateId": "formula-todo-normalized" },
+        { "id": "wind", "mock": true, "name": { "zh": "通风条件", "en": "Ventilation Conditions" }, "description": { "zh": "衡量通风条件。", "en": "Measures ventilation conditions." }, "helpText": { "zh": "真实指标名称与权重；真实通风分析待接入。", "en": "Research indicator name and weight; real ventilation analysis is pending." }, "weight": 0.139, "formulaTemplateId": "formula-todo-normalized" },
+        { "id": "visual-permeability", "mock": true, "name": { "zh": "视觉通透性", "en": "Visual Permeability" }, "description": { "zh": "衡量视线和空间通透感。", "en": "Measures sightline and spatial permeability." }, "helpText": { "zh": "真实指标名称与权重；真实视觉分析待接入。", "en": "Research indicator name and weight; real visibility analysis is pending." }, "weight": 0.071, "formulaTemplateId": "formula-todo-normalized" }
       ]
     },
     {
-      "id": "participation-fairness",
+      "id": "aesthetic-cultural-fit",
       "mock": true,
-      "name": { "zh": "参与公平", "en": "Participation Fairness" },
-      "description": { "zh": "关注不同使用者对方案的理解和反馈。", "en": "Evaluates how different users can understand and respond to a design." },
-      "helpText": { "zh": "真实权重和公式待配置。", "en": "Real weights and formulas are pending." },
-      "weight": 0.2,
+      "name": { "zh": "美学与文化适配性", "en": "Aesthetic and Cultural Fit" },
+      "description": { "zh": "评估建筑形式丰富度和校园文化表达。", "en": "Evaluates architectural form diversity and campus cultural expression." },
+      "helpText": { "zh": "名称与权重来自真实指标表；计算公式待接入。", "en": "Names and weights come from the research indicator table; formulas are pending." },
+      "weight": 0.041,
       "indicators": [
-        { "id": "readability", "mock": true, "name": { "zh": "方案可读性", "en": "Design Readability" }, "description": { "zh": "方案表达占位指标。", "en": "Placeholder for design readability." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.5, "formulaTemplateId": "formula-todo-normalized" },
-        { "id": "choice-diversity", "mock": true, "name": { "zh": "选择多样性", "en": "Choice Diversity" }, "description": { "zh": "空间选择占位指标。", "en": "Placeholder for choice diversity." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.5, "formulaTemplateId": "formula-todo-normalized" }
-      ]
-    },
-    {
-      "id": "implementation-feasibility",
-      "mock": true,
-      "name": { "zh": "实施可行", "en": "Implementation Feasibility" },
-      "description": { "zh": "关注复杂度和规则约束。", "en": "Evaluates complexity and rule constraints." },
-      "helpText": { "zh": "真实权重和公式待配置。", "en": "Real weights and formulas are pending." },
-      "weight": 0.2,
-      "indicators": [
-        { "id": "construction-complexity", "mock": true, "name": { "zh": "建造复杂度", "en": "Construction Complexity" }, "description": { "zh": "建造难度占位指标。", "en": "Placeholder for construction complexity." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.5, "formulaTemplateId": "formula-todo-normalized" },
-        { "id": "limit-compliance", "mock": true, "name": { "zh": "限制符合度", "en": "Limit Compliance" }, "description": { "zh": "项目限制占位指标。", "en": "Placeholder for project limit compliance." }, "helpText": { "zh": "TODO：真实公式待提供。", "en": "TODO: real formula required." }, "weight": 0.5, "formulaTemplateId": "formula-todo-normalized" }
+        { "id": "architectural-form-richness", "mock": true, "name": { "zh": "建筑形式丰富度", "en": "Architectural Form Diversity" }, "description": { "zh": "衡量建筑形式组合丰富度。", "en": "Measures the diversity of architectural form combinations." }, "helpText": { "zh": "真实指标名称与权重；当前使用占位计算。", "en": "Research indicator name and weight; calculation is currently a placeholder." }, "weight": 0.823, "formulaTemplateId": "formula-todo-normalized" },
+        { "id": "campus-symbol-density", "mock": true, "name": { "zh": "校园文化符号密度", "en": "Campus Cultural Symbol Density" }, "description": { "zh": "衡量校园文化表达。", "en": "Measures campus cultural expression." }, "helpText": { "zh": "真实指标名称与权重；当前使用占位计算。", "en": "Research indicator name and weight; calculation is currently a placeholder." }, "weight": 0.177, "formulaTemplateId": "formula-todo-normalized" }
       ]
     }
   ]

@@ -35,6 +35,17 @@ export class LocalStorageDesignRepository {
     return this.listDesigns().find((design) => design.designId === designId);
   }
 
+  getSpaceUnitReferenceSummary(projectId: string, spaceUnitId: string): { designCount: number; instanceCount: number } {
+    const references = this.listDesigns(projectId)
+      .map((design) => design.placedUnits.filter((unit) => unit.spaceUnitId === spaceUnitId).length)
+      .filter((count) => count > 0);
+
+    return {
+      designCount: references.length,
+      instanceCount: references.reduce((total, count) => total + count, 0)
+    };
+  }
+
   saveDesign(design: DesignLayout): void {
     if (typeof window === "undefined") {
       return;

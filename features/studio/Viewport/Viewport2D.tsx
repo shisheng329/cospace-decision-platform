@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import type { PlacementStatus, Project } from "@/domain/types";
+import { Lock } from "lucide-react";
 import { getPlacedCells, getRotatedFootprintCells, validatePlacement } from "@/engines/geometry-engine";
-import { isEditableShortcutTarget } from "@/engines/grid-edit-engine";
+import { getCandidatePreview } from "@/engines/candidate-layout-engine";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { getUnitDisplayColor } from "../unit-presentation";
 import { isEvaluationLayerAvailable } from "../Layers/layer-availability";
@@ -53,18 +54,13 @@ export function Viewport2D({ project }: { project: Project }) {
   const viewportScale = useStudioStore((state) => state.viewportScale);
   const activeLayers = useStudioStore((state) => state.activeLayers);
   const environmentLayers = useStudioStore((state) => state.environmentLayers);
+  const candidate = useStudioStore((state) => state.candidate);
+  const candidatePreviewOpen = useStudioStore((state) => state.candidatePreviewOpen);
   const setViewportScale = useStudioStore((state) => state.setViewportScale);
   const placeSpaceUnit = useStudioStore((state) => state.placeSpaceUnit);
   const movePlacedSpaceUnit = useStudioStore((state) => state.movePlacedSpaceUnit);
-  const selectSpaceUnit = useStudioStore((state) => state.selectSpaceUnit);
   const selectPlacedUnit = useStudioStore((state) => state.selectPlacedUnit);
   const setContextMenu = useStudioStore((state) => state.setContextMenu);
-  const rotateSelectedSpaceUnit = useStudioStore((state) => state.rotateSelectedSpaceUnit);
-  const deleteSelectedSpaceUnit = useStudioStore((state) => state.deleteSelectedSpaceUnit);
-  const copySelectedSpaceUnit = useStudioStore((state) => state.copySelectedSpaceUnit);
-  const pasteCopiedSpaceUnit = useStudioStore((state) => state.pasteCopiedSpaceUnit);
-  const undo = useStudioStore((state) => state.undo);
-  const redo = useStudioStore((state) => state.redo);
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const panRef = useRef<{ x: number; y: number; left: number; top: number } | undefined>(undefined);
@@ -97,6 +93,7 @@ export function Viewport2D({ project }: { project: Project }) {
         ? 0.5
         : Math.max(0, Math.min(1, (cell.value - layer.min) / (layer.max - layer.min)))
     }))), [activeLayers, environmentLayers]);
+  const candidatePreview = useMemo(() => candidate && candidatePreviewOpen ? getCandidatePreview(candidate) : [], [candidate, candidatePreviewOpen]);
 
   const dragUnit = dragDraft ? getUnitByPlacement(project, placedUnits.find((placed) => placed.id === dragDraft.placedId) ?? { id: "", spaceUnitId: "", row: 0, col: 0, rotationDeg: 0 }) : undefined;
   const dragCells = dragUnit && dragDraft ? getRotatedFootprintCells(dragUnit, placedUnits.find((placed) => placed.id === dragDraft.placedId)?.rotationDeg ?? 0) : [];
@@ -137,6 +134,7 @@ export function Viewport2D({ project }: { project: Project }) {
     if (!placed) return;
     event.stopPropagation();
     selectPlacedUnit(placedId);
+    if (placed.locked) return;
     dragRef.current = {
       placedId,
       startX: event.clientX,
@@ -185,51 +183,6 @@ export function Viewport2D({ project }: { project: Project }) {
     setPanning(false);
   }
 
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (isEditableShortcutTarget(event.target)) return;
-      const command = event.ctrlKey || event.metaKey;
-      const key = event.key.toLowerCase();
-      if (command && key === "c") {
-        event.preventDefault();
-        copySelectedSpaceUnit();
-        return;
-      }
-      if (command && key === "v") {
-        event.preventDefault();
-        pasteCopiedSpaceUnit(project, hoverCell);
-        return;
-      }
-      if (command && key === "z") {
-        event.preventDefault();
-        if (event.shiftKey) redo(project);
-        else undo(project);
-        return;
-      }
-      if (command && key === "y") {
-        event.preventDefault();
-        redo(project);
-        return;
-      }
-      if (event.key === "Escape") {
-        event.preventDefault();
-        if (selectedSpaceUnitId) selectSpaceUnit(undefined);
-        else selectPlacedUnit(undefined);
-        return;
-      }
-      if (event.key === "Delete" || event.key === "Backspace") {
-        event.preventDefault();
-        deleteSelectedSpaceUnit(project);
-        return;
-      }
-      if (key === "r") {
-        event.preventDefault();
-        rotateSelectedSpaceUnit(project);
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [copySelectedSpaceUnit, deleteSelectedSpaceUnit, hoverCell, pasteCopiedSpaceUnit, project, redo, rotateSelectedSpaceUnit, selectPlacedUnit, selectSpaceUnit, selectedSpaceUnitId, undo]);
 
   const statusLabel = dragDraft
     ? t(statusText[dragDraft.status])
@@ -317,6 +270,27 @@ export function Viewport2D({ project }: { project: Project }) {
               />
             );
           })}
+          {candidatePreview.flatMap((preview) => {
+            const unit = getUnitByPlacement(project, preview.placement);
+            if (!unit) return [];
+            const tone = !preview.valid ? "border-amber-500 bg-amber-400/25" : preview.phase === "before" ? "border-rose-500 bg-rose-400/20" : "border-cyan-500 bg-cyan-400/30";
+            return getPlacedCells(unit, preview.placement).map((cell) => (
+              <div
+                key={`candidate-${preview.operationId}-${preview.phase}-${cell.row}-${cell.col}`}
+                data-candidate-operation={preview.operationId}
+                data-candidate-phase={preview.phase}
+                className={`pointer-events-none absolute z-20 border-2 border-dashed ${tone}`}
+                style={{
+                  left: cell.col * cellPx,
+                  top: cell.row * cellPx,
+                  width: cellPx,
+                  height: cellPx
+                }}
+                title={`Candidate ${preview.kind} ${preview.phase}`}
+              />
+            ));
+          })}
+
           {placedUnits.flatMap((placed) => {
             const unit = getUnitByPlacement(project, placed);
             if (!unit) return [];
@@ -326,7 +300,9 @@ export function Viewport2D({ project }: { project: Project }) {
               <button
                 key={`${placed.id}-${cell.row}-${cell.col}`}
                 type="button"
-                aria-label={t(unit.name)}
+                aria-label={`${t(unit.name)}${placed.locked ? (locale === "zh" ? "\uFF08\u5DF2\u9501\u5B9A\uFF09" : " (locked)") : ""}`}
+                data-locked={placed.locked ? "true" : "false"}
+                data-placement-root={index === 0 ? placed.id : undefined}
                 onMouseDown={(event) => onPlacedMouseDown(event, placed.id, cell)}
                 onClick={(event) => {
                   event.stopPropagation();
@@ -343,9 +319,9 @@ export function Viewport2D({ project }: { project: Project }) {
                 }}
                 className={`absolute z-10 flex items-center justify-center border text-center text-[8px] font-bold leading-3 text-white shadow-sm ${selectedPlacedId === placed.id ? "border-slate-950 ring-1 ring-slate-900/20" : "border-white/70"} ${isDragging ? "opacity-35" : ""}`}
                 style={{ left: cell.col * cellPx, top: cell.row * cellPx, width: cellPx, height: cellPx, backgroundColor: color }}
-                title={`${t(unit.name)} / ${placed.rotationDeg}deg`}
+                title={`${t(unit.name)} / ${placed.rotationDeg}deg${placed.locked ? " / locked" : ""}`}
               >
-                {index === 0 ? <span className="line-clamp-2 px-0.5">{t(unit.name)}</span> : null}
+                {index === 0 ? <span className="flex items-center gap-0.5 px-0.5">{placed.locked ? <Lock size={10} aria-hidden="true" /> : null}<span className="line-clamp-2">{t(unit.name)}</span></span> : null}
               </button>
             ));
           })}

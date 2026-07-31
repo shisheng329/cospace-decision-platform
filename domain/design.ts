@@ -1,0 +1,86 @@
+import type { LayoutOperation, LayoutOperationStatus } from "./layout";
+import type {
+  EvaluationLayerResult,
+  EvaluationResult,
+  ParticipantRole,
+  PlacedSpaceUnit
+} from "./types";
+
+export type Design = {
+  id: string;
+  projectId: string;
+  title: string;
+  nickname: string;
+  role?: ParticipantRole;
+  currentVersionId: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type DesignVersionSource = "save" | "migration" | "restore" | "candidate";
+
+export type DesignVersion = {
+  id: string;
+  designId: string;
+  versionNumber: number;
+  parentVersionId?: string;
+  source: DesignVersionSource;
+  restoredFromVersionId?: string;
+  placedUnits: PlacedSpaceUnit[];
+  evaluationResult?: EvaluationResult;
+  environmentLayers?: EvaluationLayerResult[];
+  createdAt: string;
+  schemaVersion: "1.0.0";
+  projectVersion: string;
+  ruleSetVersion: string;
+  simulationVersion: string;
+};
+
+export type WorkingLayoutRevision = {
+  id: string;
+  projectId: string;
+  designId?: string;
+  baseVersionId?: string;
+  revisionNumber: number;
+  placedUnits: PlacedSpaceUnit[];
+  createdAt: string;
+};
+
+export type CandidateOperationState = "pending" | "accepted" | "rejected" | "invalid";
+
+export type CandidateLayoutOperation = {
+  operation: LayoutOperation;
+  state: CandidateOperationState;
+  validationStatus?: LayoutOperationStatus;
+};
+
+export type CandidateLayoutStatus = "pending" | "partially_accepted" | "accepted" | "rejected" | "stale";
+
+export type CandidateLayout = {
+  id: string;
+  projectId: string;
+  designId?: string;
+  title: string;
+  source: "local-demo" | "ai" | "collaboration";
+  baseRevisionId: string;
+  operations: CandidateLayoutOperation[];
+  status: CandidateLayoutStatus;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type DesignMigrationDiagnostics = {
+  attempted: boolean;
+  migratedCount: number;
+  skippedCount: number;
+  issues: string[];
+};
+
+export type DesignStorageEnvelopeV1 = {
+  schemaVersion: "1.0.0";
+  designs: Design[];
+  versions: DesignVersion[];
+  workingRevisions: WorkingLayoutRevision[];
+  candidates: CandidateLayout[];
+  migration: DesignMigrationDiagnostics;
+};

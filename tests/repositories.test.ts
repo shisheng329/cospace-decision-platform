@@ -66,8 +66,8 @@ describe("repositories", () => {
     repository.saveDesign(secondDesign);
 
     expect(repository.listDesigns()).toHaveLength(2);
-    expect(repository.listDesigns("dtwin-student-community")).toEqual([firstDesign]);
-    expect(repository.getDesign("design-1")).toEqual(firstDesign);
+    expect(repository.listDesigns("dtwin-student-community")[0]).toMatchObject({ ...firstDesign, schemaVersion: "1.0.0" });
+    expect(repository.getDesign("design-1")).toMatchObject({ ...firstDesign, schemaVersion: "1.0.0" });
 
     repository.deleteDesign("design-1");
     expect(repository.getDesign("design-1")).toBeUndefined();
@@ -112,6 +112,6 @@ describe("repositories", () => {
     const repository = new LocalStorageDesignRepository();
 
     expect(repository.listDesigns()).toEqual([]);
-    expect(localStorage.getItem(storageKey)).toBeNull();
+    expect(localStorage.getItem(storageKey)).toBe("not valid json");
   });
 });

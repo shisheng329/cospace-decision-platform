@@ -85,7 +85,7 @@ export function DesignDetailPage({ designId }: { designId: string }) {
 
       <div className="mt-5">
         <Button href={`/projects/${design.projectId}/gallery`} variant="secondary">{locale === "zh" ? "返回方案库" : "Back to gallery"}</Button>
-        <Button href={`/projects/${design.projectId}/studio?layoutId=${encodeURIComponent(design.designId)}`} className="ml-2">{locale === "zh" ? "? Studio ??" : "Open in Studio"}</Button>
+        <Button href={`/projects/${design.projectId}/studio?layoutId=${encodeURIComponent(design.designId)}`} className="ml-2">{locale === "zh" ? "\u5728 Studio \u6253\u5f00" : "Open in Studio"}</Button>
       </div>
     </div>
   );

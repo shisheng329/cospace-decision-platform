@@ -21,6 +21,8 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
   const { project: activeProject } = useProjectWithUserSpaceUnits(project);
   const setInitialLayout = useStudioStore((state) => state.setInitialLayout);
   const placedUnits = useStudioStore((state) => state.placedUnits);
+  const activeLayoutId = useStudioStore((state) => state.activeLayoutId);
+  const setVersionContext = useStudioStore((state) => state.setVersionContext);
   const evaluationResult = useStudioStore((state) => state.evaluationResult);
   const environmentLayers = useStudioStore((state) => state.environmentLayers);
   const evaluationStatus = useStudioStore((state) => state.evaluationStatus);
@@ -32,12 +34,20 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
 
   useEffect(() => {
     if (!initialLayoutId) {
-      setInitialLayout(activeProject, []);
+      const repository = new LocalStorageDesignRepository();
+      const revision = repository.getLatestWorkingRevision(activeProject.id);
+      const activeDesignId = revision?.designId;
+      const design = activeDesignId ? repository.getDesign(activeDesignId) : undefined;
+      const candidate = repository.getActiveCandidate(activeProject.id, activeDesignId);
+      setInitialLayout(activeProject, revision?.placedUnits ?? [], activeDesignId, revision?.id, candidate);
+      if (design) setTitle(design.title);
+      else setTitle("Untitled CoSpace layout");
       setSaveMessage("");
       return;
     }
 
-    const design = new LocalStorageDesignRepository().getDesign(initialLayoutId);
+    const repository = new LocalStorageDesignRepository();
+    const design = repository.getDesign(initialLayoutId);
     if (!design || design.projectId !== activeProject.id) {
       setInitialLayout(activeProject, []);
       setSaveMessage(locale === "zh" ? "\u672a\u627e\u5230\u6307\u5b9a\u65b9\u6848\uff0c\u5df2\u6253\u5f00\u7a7a\u767d Studio\u3002" : "The requested layout was not found. An empty Studio was opened.");
@@ -45,8 +55,11 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
     }
 
     const validUnitIds = new Set(activeProject.spaceUnits.map((unit) => unit.id));
-    const compatibleUnits = design.placedUnits.filter((placed) => validUnitIds.has(placed.spaceUnitId));
-    setInitialLayout(activeProject, compatibleUnits, design.designId);
+    const revision = repository.getLatestWorkingRevision(activeProject.id, design.designId);
+    const sourceUnits = revision?.placedUnits ?? design.placedUnits;
+    const compatibleUnits = sourceUnits.filter((placed) => validUnitIds.has(placed.spaceUnitId));
+    const candidate = repository.getActiveCandidate(activeProject.id, design.designId);
+    setInitialLayout(activeProject, compatibleUnits, design.designId, revision?.id, candidate);
     setTitle(design.title);
     if (compatibleUnits.length !== design.placedUnits.length) {
       setSaveMessage(locale === "zh" ? "\u65b9\u6848\u4e2d\u90e8\u5206\u65e7\u5355\u5143\u5df2\u5931\u6548\uff0c\u4ec5\u52a0\u8f7d\u4e86\u517c\u5bb9\u5355\u5143\u3002" : "Some legacy units are unavailable; only compatible units were loaded.");
@@ -81,8 +94,10 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
     }
 
     const now = new Date().toISOString();
-    new LocalStorageDesignRepository().saveDesign({
-      designId: `design-${activeProject.id}-${Date.now()}`,
+    const repository = new LocalStorageDesignRepository();
+    const designId = activeLayoutId ?? `design-${activeProject.id}-${Date.now()}`;
+    const version = repository.saveDesign({
+      designId,
       projectId: activeProject.id,
       title: title.trim() || "Untitled CoSpace layout",
       nickname: nickname.trim(),
@@ -97,6 +112,14 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
       ruleSetVersion: activeProject.scoringRuleSet.version,
       simulationVersion: activeProject.simulationRuleSet.version
     });
+    const revision = repository.saveWorkingRevision({
+      projectId: activeProject.id,
+      designId,
+      baseVersionId: version.id,
+      placedUnits
+    });
+    setVersionContext(designId, revision.id);
+
     setSaveMessage(locale === "zh" ? "方案已保存到当前浏览器。" : "Layout saved in this browser.");
     setSaveOpen(false);
   }

@@ -8,6 +8,8 @@ const runtimeTextFiles = [
   "features/unit-builder/UnitBuilderPage.tsx",
   "features/studio/UnitLibrary/UnitCard.tsx",
   "features/space-units/SpaceUnitsPage.tsx",
+  "features/studio/CandidateVersionPanel.tsx",
+  "features/studio/Toolbar/StudioToolbar.tsx",
   "repositories/local-storage/LocalStorageUserSpaceUnitRepository.ts",
   "features/studio/StudioPage.tsx",
   "features/studio/Viewport/Viewport2D.tsx",

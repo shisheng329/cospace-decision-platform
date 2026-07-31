@@ -44,7 +44,7 @@ export function GalleryPage({ project }: { project: Project }) {
                   {!design.evaluationResult ? <p className="mt-1 text-xs text-amber-700">{locale === "zh" ? "旧版方案，进入 Studio 后将按当前配置重新评估。" : "Legacy layout; reopen it in Studio to evaluate with the current configuration."}</p> : null}
                   <div className="mt-4 flex flex-wrap gap-2">
                     <Button href={`/design/${design.designId}`} variant="secondary">{ui("viewDetails")}</Button>
-                    <Button href={`/projects/${project.id}/studio?layoutId=${encodeURIComponent(design.designId)}`}>{locale === "zh" ? "? Studio ??" : "Open in Studio"}</Button>
+                    <Button href={`/projects/${project.id}/studio?layoutId=${encodeURIComponent(design.designId)}`}>{locale === "zh" ? "\u5728 Studio \u6253\u5f00" : "Open in Studio"}</Button>
                   </div>
                 </Card>
               );

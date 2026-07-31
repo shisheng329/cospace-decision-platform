@@ -94,7 +94,8 @@ export function validatePlacement(project: Project, placedUnits: PlacedSpaceUnit
   if (cells.some((cell) => occupied.has(cellKey(cell)))) {
     return "collision";
   }
-  if (placedUnits.length >= project.projectLimits.maxPlacedUnits) {
+  const addsPlacement = !placedUnits.some((placed) => placed.id === draft.id);
+  if (addsPlacement && placedUnits.length >= project.projectLimits.maxPlacedUnits) {
     return "invalid_by_rule";
   }
   return "valid";

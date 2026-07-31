@@ -1,9 +1,9 @@
 ﻿"use client";
 
 import type { LucideIcon } from "lucide-react";
-import { Box, CheckCircle2, Copy, MousePointer2, Move3d, RotateCcw, RotateCw, Share2, Square, SplitSquareHorizontal } from "lucide-react";
+import { Box, CheckCircle2, Copy, MousePointer2, Move3d, Redo2, RotateCcw, RotateCw, Share2, Square, SplitSquareHorizontal, Undo2 } from "lucide-react";
 import { useState } from "react";
-import type { ViewMode } from "@/domain/types";
+import type { Project, ViewMode } from "@/domain/types";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { useStudioStore } from "../studio-store";
 
@@ -18,7 +18,7 @@ function toolButtonClass(active = false) {
   return `inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-bold transition ${active ? "bg-blue-600 text-white shadow-sm" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 hover:text-slate-950"}`;
 }
 
-export function StudioToolbar({ onSave, onResetLayout }: { onSave: () => void; onResetLayout: () => void }) {
+export function StudioToolbar({ project, onSave, onResetLayout }: { project: Project; onSave: () => void; onResetLayout: () => void }) {
   const { locale, t, ui } = useLocale();
   const [shareCopied, setShareCopied] = useState(false);
   const viewMode = useStudioStore((state) => state.viewMode);
@@ -29,6 +29,10 @@ export function StudioToolbar({ onSave, onResetLayout }: { onSave: () => void; o
   const resetViewportScale = useStudioStore((state) => state.resetViewportScale);
   const selectSpaceUnit = useStudioStore((state) => state.selectSpaceUnit);
   const selectPlacedUnit = useStudioStore((state) => state.selectPlacedUnit);
+  const canUndo = useStudioStore((state) => state.canUndo);
+  const canRedo = useStudioStore((state) => state.canRedo);
+  const undo = useStudioStore((state) => state.undo);
+  const redo = useStudioStore((state) => state.redo);
 
   async function shareCurrentView() {
     const url = typeof window === "undefined" ? "" : window.location.href;
@@ -64,6 +68,12 @@ export function StudioToolbar({ onSave, onResetLayout }: { onSave: () => void; o
         </button>
         <button type="button" onClick={resetViewportScale} className={toolButtonClass(false)}>
           <RotateCcw size={14} /> <span className="hidden xl:inline">{ui("resetZoom")}</span><span className="xl:hidden">{locale === "zh" ? "缩放" : "Reset"}</span>
+        </button>
+        <button type="button" aria-label={locale === "zh" ? "\u64A4\u9500\u5E03\u5C40\u64CD\u4F5C" : "Undo layout operation"} title={locale === "zh" ? "\u64A4\u9500 (Ctrl+Z)" : "Undo (Ctrl+Z)"} disabled={!canUndo} onClick={() => undo(project)} className={`${toolButtonClass(false)} disabled:cursor-not-allowed disabled:opacity-40`}>
+          <Undo2 size={14} /> <span className="hidden xl:inline">{locale === "zh" ? "\u64A4\u9500" : "Undo"}</span>
+        </button>
+        <button type="button" aria-label={locale === "zh" ? "\u91CD\u505A\u5E03\u5C40\u64CD\u4F5C" : "Redo layout operation"} title={locale === "zh" ? "\u91CD\u505A (Ctrl+Shift+Z)" : "Redo (Ctrl+Shift+Z)"} disabled={!canRedo} onClick={() => redo(project)} className={`${toolButtonClass(false)} disabled:cursor-not-allowed disabled:opacity-40`}>
+          <Redo2 size={14} /> <span className="hidden xl:inline">{locale === "zh" ? "\u91CD\u505A" : "Redo"}</span>
         </button>
       </div>
 

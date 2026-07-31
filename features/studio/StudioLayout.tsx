@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight, GripHorizontal, PanelLeftOpen, PanelRightClo
 import type { Project, ViewMode } from "@/domain/types";
 import { ProjectNav } from "@/components/layout/ProjectNav";
 import { useLocale } from "@/components/layout/LocaleProvider";
+import { CandidateVersionPanel } from "./CandidateVersionPanel";
 import { SpaceUnitContextMenu } from "./ContextMenu/SpaceUnitContextMenu";
 import { LayerPanel } from "./Layers/LayerPanel";
 import { ScoreDashboard } from "./ScoreDashboard/ScoreDashboard";
@@ -12,6 +13,7 @@ import { StudioToolbar } from "./Toolbar/StudioToolbar";
 import { UnitLibrary } from "./UnitLibrary/UnitLibrary";
 import { ViewportContainer } from "./Viewport/ViewportContainer";
 import { useStudioStore } from "./studio-store";
+import { useStudioShortcuts } from "./useStudioShortcuts";
 
 type WorkspaceLayoutState = {
   leftWidth: number;
@@ -73,17 +75,13 @@ export function StudioLayout({
   onRestoreDefault: () => void;
 }) {
   const { locale } = useLocale();
-  const rotateSelectedSpaceUnit = useStudioStore((state) => state.rotateSelectedSpaceUnit);
-  const deleteSelectedSpaceUnit = useStudioStore((state) => state.deleteSelectedSpaceUnit);
-  const selectPlacedUnit = useStudioStore((state) => state.selectPlacedUnit);
-  const selectSpaceUnit = useStudioStore((state) => state.selectSpaceUnit);
-  const setContextMenu = useStudioStore((state) => state.setContextMenu);
   const viewMode = useStudioStore((state) => state.viewMode);
   const setViewMode = useStudioStore((state) => state.setViewMode);
   const resetViewportScale = useStudioStore((state) => state.resetViewportScale);
   const [layout, setLayout] = useState<WorkspaceLayoutState>(defaultWorkspaceLayout);
   const [hydrated, setHydrated] = useState(false);
   const [draggingSplit, setDraggingSplit] = useState(false);
+  useStudioShortcuts(project);
   const leftSidebarRef = useRef<HTMLElement>(null);
 
   const labels = {
@@ -97,23 +95,6 @@ export function StudioLayout({
     scorePanel: locale === "zh" ? "评分与分析" : "Score"
   };
 
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        selectPlacedUnit(undefined);
-        selectSpaceUnit(undefined);
-        setContextMenu({ visible: false });
-      }
-      if (event.key === "Delete") {
-        deleteSelectedSpaceUnit(project);
-      }
-      if (event.key.toLowerCase() === "r") {
-        rotateSelectedSpaceUnit(project);
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [deleteSelectedSpaceUnit, project, rotateSelectedSpaceUnit, selectPlacedUnit, selectSpaceUnit, setContextMenu]);
 
   useEffect(() => {
     const stored = readStoredLayout(project.id);
@@ -218,7 +199,7 @@ export function StudioLayout({
           </aside>
 
           <section className="relative min-h-0 overflow-hidden bg-slate-100">
-            <StudioToolbar onSave={onSave} onResetLayout={resetLayout} />
+            <StudioToolbar project={project} onSave={onSave} onResetLayout={resetLayout} />
             <ViewportContainer project={project} />
             <SpaceUnitContextMenu project={project} />
           </section>
@@ -238,6 +219,7 @@ export function StudioLayout({
                   </button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto">
+                  <CandidateVersionPanel project={project} />
                   <ScoreDashboard project={project} />
                 </div>
               </div>

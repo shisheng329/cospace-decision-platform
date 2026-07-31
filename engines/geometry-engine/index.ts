@@ -2,23 +2,58 @@ import type { GridCellRef, GridConfig, PlacedSpaceUnit, PlacementStatus, Project
 
 const cellKey = (cell: GridCellRef) => `${cell.row}:${cell.col}`;
 
-export function getRotatedFootprint(unit: SpaceUnit, rotationDeg: number): { w: number; h: number } {
+function normalizeRotation(rotationDeg: number): 0 | 90 | 180 | 270 {
   const normalized = ((rotationDeg % 360) + 360) % 360;
+  if (normalized === 90 || normalized === 180 || normalized === 270) {
+    return normalized;
+  }
+  return 0;
+}
+
+function getBaseFootprintCells(unit: SpaceUnit): GridCellRef[] {
+  if (unit.simulationGeometry.footprintCells.length > 0) {
+    return unit.simulationGeometry.footprintCells;
+  }
+
+  return Array.from({ length: unit.footprint.w * unit.footprint.h }, (_, index) => ({
+    row: Math.floor(index / unit.footprint.w),
+    col: index % unit.footprint.w
+  }));
+}
+
+export function getRotatedFootprint(unit: SpaceUnit, rotationDeg: number): { w: number; h: number } {
+  const normalized = normalizeRotation(rotationDeg);
   if (normalized === 90 || normalized === 270) {
     return { w: unit.footprint.h, h: unit.footprint.w };
   }
   return unit.footprint;
 }
 
+export function getRotatedFootprintCells(unit: SpaceUnit, rotationDeg: number): GridCellRef[] {
+  const rotation = normalizeRotation(rotationDeg);
+  const { w, h } = unit.footprint;
+
+  return getBaseFootprintCells(unit)
+    .map((cell) => {
+      if (rotation === 90) {
+        return { row: cell.col, col: h - 1 - cell.row };
+      }
+      if (rotation === 180) {
+        return { row: h - 1 - cell.row, col: w - 1 - cell.col };
+      }
+      if (rotation === 270) {
+        return { row: w - 1 - cell.col, col: cell.row };
+      }
+      return { row: cell.row, col: cell.col };
+    })
+    .sort((a, b) => a.row - b.row || a.col - b.col);
+}
+
 export function getPlacedCells(unit: SpaceUnit, placement: Pick<PlacedSpaceUnit, "row" | "col" | "rotationDeg">): GridCellRef[] {
-  const footprint = getRotatedFootprint(unit, placement.rotationDeg);
-  const cells: GridCellRef[] = [];
-  for (let y = 0; y < footprint.h; y += 1) {
-    for (let x = 0; x < footprint.w; x += 1) {
-      cells.push({ row: placement.row + y, col: placement.col + x });
-    }
-  }
-  return cells;
+  return getRotatedFootprintCells(unit, placement.rotationDeg).map((cell) => ({
+    row: placement.row + cell.row,
+    col: placement.col + cell.col
+  }));
 }
 
 export function isAllowedCell(grid: GridConfig, cell: GridCellRef): boolean {

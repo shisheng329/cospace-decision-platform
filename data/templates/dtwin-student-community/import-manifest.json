@@ -1,0 +1,30 @@
+{
+  "sourceFile": "20260730-DTwin真实数据模板_platform_v2参数已补全.xlsx",
+  "sourceSha256": "92c29aa5d4a4eda421e5c4b436ab514168252c3cd0ca230965c6a159fea9ebc3",
+  "dataVersion": "2026-07-30",
+  "formulaVersion": "platform_v2",
+  "sheetNames": [
+    "01_site",
+    "02_grid_boundary",
+    "03_space_units",
+    "04_space_unit_shape_cells",
+    "05_base_units",
+    "06_space_unit_composition",
+    "07_scoring",
+    "08_targets",
+    "09_layers",
+    "15_platform_v2说明"
+  ],
+  "rowCounts": {
+    "site": 1,
+    "gridBlockedCells": 66,
+    "spaceUnits": 11,
+    "shapeCells": 23,
+    "baseUnits": 11,
+    "compositionInstances": 23,
+    "scoringIndicators": 12,
+    "scoringParameters": 67,
+    "layers": 6
+  },
+  "validationPassed": true
+}

@@ -1,0 +1,1051 @@
+{
+  "formulaVersion": "platform_v2",
+  "parameters": [
+    {
+      "id": "fc_expected_learning",
+      "indicatorId": "functional-coverage",
+      "name": {
+        "zh": "学习与知识共享目标占比",
+        "en": "fc_expected_learning"
+      },
+      "value": 0.1943,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "比例",
+      "role": "distribution_target",
+      "sourceNote": "关于学生社区参与式设计的调查问卷-默认报告.pdf",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "fc_expected_living",
+      "indicatorId": "functional-coverage",
+      "name": {
+        "zh": "生活服务与休闲目标占比",
+        "en": "fc_expected_living"
+      },
+      "value": 0.2793,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "比例",
+      "role": "distribution_target",
+      "sourceNote": "关于学生社区参与式设计的调查问卷-默认报告.pdf",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "fc_expected_health",
+      "indicatorId": "functional-coverage",
+      "name": {
+        "zh": "健康与运动目标占比",
+        "en": "fc_expected_health"
+      },
+      "value": 0.1687,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "比例",
+      "role": "distribution_target",
+      "sourceNote": "关于学生社区参与式设计的调查问卷-默认报告.pdf",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "fc_expected_social",
+      "indicatorId": "functional-coverage",
+      "name": {
+        "zh": "社交与综合目标占比",
+        "en": "fc_expected_social"
+      },
+      "value": 0.1456,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "比例",
+      "role": "distribution_target",
+      "sourceNote": "关于学生社区参与式设计的调查问卷-默认报告.pdf",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "fc_expected_commercial",
+      "indicatorId": "functional-coverage",
+      "name": {
+        "zh": "商业与多功能目标占比",
+        "en": "fc_expected_commercial"
+      },
+      "value": 0.1252,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "比例",
+      "role": "distribution_target",
+      "sourceNote": "关于学生社区参与式设计的调查问卷-默认报告.pdf",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "fc_expected_innovation",
+      "indicatorId": "functional-coverage",
+      "name": {
+        "zh": "创新与创业目标占比",
+        "en": "fc_expected_innovation"
+      },
+      "value": 0.0869,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "比例",
+      "role": "distribution_target",
+      "sourceNote": "关于学生社区参与式设计的调查问卷-默认报告.pdf",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "fc_sse_max",
+      "indicatorId": "functional-coverage",
+      "name": {
+        "zh": "功能分布理论最大SSE",
+        "en": "fc_sse_max"
+      },
+      "value": 1.01484668,
+      "minValue": 0,
+      "maxValue": 2,
+      "unit": "SSE",
+      "role": "derived_auto",
+      "sourceNote": "关于学生社区参与式设计的调查问卷-默认报告.pdf；platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认（引擎重算）",
+      "note": "由目标向量自动计算，不建议在代码中写死。"
+    },
+    {
+      "id": "sa_weight_learning",
+      "indicatorId": "service-accessibility",
+      "name": {
+        "zh": "学习服务权重",
+        "en": "sa_weight_learning"
+      },
+      "value": 0.183162,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "权重",
+      "role": "service_category_weight",
+      "sourceNote": "关于学生社区参与式设计的调查问卷-默认报告.pdf",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "sa_weight_living",
+      "indicatorId": "service-accessibility",
+      "name": {
+        "zh": "生活服务权重",
+        "en": "sa_weight_living"
+      },
+      "value": 0.206449,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "权重",
+      "role": "service_category_weight",
+      "sourceNote": "关于学生社区参与式设计的调查问卷-默认报告.pdf",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "sa_weight_health",
+      "indicatorId": "service-accessibility",
+      "name": {
+        "zh": "健康运动服务权重",
+        "en": "sa_weight_health"
+      },
+      "value": 0.17107,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "权重",
+      "role": "service_category_weight",
+      "sourceNote": "关于学生社区参与式设计的调查问卷-默认报告.pdf",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "sa_weight_social",
+      "indicatorId": "service-accessibility",
+      "name": {
+        "zh": "社交综合服务权重",
+        "en": "sa_weight_social"
+      },
+      "value": 0.178236,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "权重",
+      "role": "service_category_weight",
+      "sourceNote": "关于学生社区参与式设计的调查问卷-默认报告.pdf",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "sa_weight_commercial",
+      "indicatorId": "service-accessibility",
+      "name": {
+        "zh": "商业服务权重",
+        "en": "sa_weight_commercial"
+      },
+      "value": 0.138379,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "权重",
+      "role": "service_category_weight",
+      "sourceNote": "关于学生社区参与式设计的调查问卷-默认报告.pdf",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "sa_weight_innovation",
+      "indicatorId": "service-accessibility",
+      "name": {
+        "zh": "创新创业服务权重",
+        "en": "sa_weight_innovation"
+      },
+      "value": 0.122704,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "权重",
+      "role": "service_category_weight",
+      "sourceNote": "关于学生社区参与式设计的调查问卷-默认报告.pdf",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "sa_full_distance_m",
+      "indicatorId": "service-accessibility",
+      "name": {
+        "zh": "完全可达距离",
+        "en": "sa_full_distance_m"
+      },
+      "value": 60,
+      "minValue": 0,
+      "maxValue": 300,
+      "unit": "m",
+      "role": "piecewise_full",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": "等于5个12m网格；距离不超过该值时单类服务得分为1。"
+    },
+    {
+      "id": "sa_max_distance_m",
+      "indicatorId": "service-accessibility",
+      "name": {
+        "zh": "最大可达距离",
+        "en": "sa_max_distance_m"
+      },
+      "value": 120,
+      "minValue": 60,
+      "maxValue": 600,
+      "unit": "m",
+      "role": "piecewise_zero",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": "等于10个12m网格；60–120m线性衰减，超过120m为0。"
+    },
+    {
+      "id": "sa_path_mode",
+      "indicatorId": "service-accessibility",
+      "name": {
+        "zh": "路径距离模式",
+        "en": "sa_path_mode"
+      },
+      "value": "grid_shortest_path",
+      "unit": "enum",
+      "role": "config",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": "基于可步行网格和入口端口，不使用GLB三角面。"
+    },
+    {
+      "id": "su_coverage_target",
+      "indicatorId": "space-utilization",
+      "name": {
+        "zh": "有效占用率目标",
+        "en": "su_coverage_target"
+      },
+      "value": 0.7,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "比例",
+      "role": "saturation_target",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": "达到70%后该子项封顶，避免鼓励无限填满场地。"
+    },
+    {
+      "id": "su_far_target",
+      "indicatorId": "space-utilization",
+      "name": {
+        "zh": "容积率目标",
+        "en": "su_far_target"
+      },
+      "value": 2,
+      "minValue": 0,
+      "maxValue": 5,
+      "unit": "FAR",
+      "role": "saturation_target",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": "平台初始校准值，后续可根据典型方案调整。"
+    },
+    {
+      "id": "su_coverage_weight",
+      "indicatorId": "space-utilization",
+      "name": {
+        "zh": "占用率子项权重",
+        "en": "su_coverage_weight"
+      },
+      "value": 0.5,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "权重",
+      "role": "component_weight",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "su_far_weight",
+      "indicatorId": "space-utilization",
+      "name": {
+        "zh": "容积率子项权重",
+        "en": "su_far_weight"
+      },
+      "value": 0.5,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "权重",
+      "role": "component_weight",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "cc_endpoint_tolerance_m",
+      "indicatorId": "circulation-conflict",
+      "name": {
+        "zh": "共享端点排除容差",
+        "en": "cc_endpoint_tolerance_m"
+      },
+      "value": 1,
+      "minValue": 0,
+      "maxValue": 6,
+      "unit": "m",
+      "role": "geometry_tolerance",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "cc_overlap_weight",
+      "indicatorId": "circulation-conflict",
+      "name": {
+        "zh": "同向长距离重叠冲突权重",
+        "en": "cc_overlap_weight"
+      },
+      "value": 0.5,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "权重",
+      "role": "conflict_weight",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "cc_opposite_weight",
+      "indicatorId": "circulation-conflict",
+      "name": {
+        "zh": "对向重叠冲突权重",
+        "en": "cc_opposite_weight"
+      },
+      "value": 1,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "权重",
+      "role": "conflict_weight",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "po_target_ratio",
+      "indicatorId": "public-open-space-ratio",
+      "name": {
+        "zh": "公共开放空间目标比例",
+        "en": "po_target_ratio"
+      },
+      "value": 0.45,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "比例",
+      "role": "closest_to_target",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "po_denominator",
+      "indicatorId": "public-open-space-ratio",
+      "name": {
+        "zh": "公共空间比例分母",
+        "en": "po_denominator"
+      },
+      "value": "occupied_area",
+      "unit": "enum",
+      "role": "config",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": "使用已配置模块占地面积，而非整个33696㎡场地。"
+    },
+    {
+      "id": "ac_expected_le50",
+      "indicatorId": "activity-capacity",
+      "name": {
+        "zh": "≤50人活动空间目标占比",
+        "en": "ac_expected_le50"
+      },
+      "value": 0.220478,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "比例",
+      "role": "distribution_target",
+      "sourceNote": "关于学生社区参与式设计的调查问卷-默认报告.pdf",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "ac_expected_50_100",
+      "indicatorId": "activity-capacity",
+      "name": {
+        "zh": "50–100人活动空间目标占比",
+        "en": "ac_expected_50_100"
+      },
+      "value": 0.637736,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "比例",
+      "role": "distribution_target",
+      "sourceNote": "关于学生社区参与式设计的调查问卷-默认报告.pdf",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "ac_expected_100_200",
+      "indicatorId": "activity-capacity",
+      "name": {
+        "zh": "100–200人活动空间目标占比",
+        "en": "ac_expected_100_200"
+      },
+      "value": 0.10239,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "比例",
+      "role": "distribution_target",
+      "sourceNote": "关于学生社区参与式设计的调查问卷-默认报告.pdf",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "ac_expected_ge200",
+      "indicatorId": "activity-capacity",
+      "name": {
+        "zh": "≥200人活动空间目标占比",
+        "en": "ac_expected_ge200"
+      },
+      "value": 0.039396,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "比例",
+      "role": "distribution_target",
+      "sourceNote": "关于学生社区参与式设计的调查问卷-默认报告.pdf",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "ac_sse_max",
+      "indicatorId": "activity-capacity",
+      "name": {
+        "zh": "活动容量分布理论最大SSE",
+        "en": "ac_sse_max"
+      },
+      "value": 1.388562,
+      "minValue": 0,
+      "maxValue": 2,
+      "unit": "SSE",
+      "role": "derived_auto",
+      "sourceNote": "关于学生社区参与式设计的调查问卷-默认报告.pdf；platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认（引擎重算）",
+      "note": "由四档目标向量自动计算。"
+    },
+    {
+      "id": "ac_bin_edges",
+      "indicatorId": "activity-capacity",
+      "name": {
+        "zh": "活动容量分档边界",
+        "en": "ac_bin_edges"
+      },
+      "value": "50|100|200",
+      "unit": "人",
+      "role": "config",
+      "sourceNote": "关于学生社区参与式设计的调查问卷-默认报告.pdf",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "gr_low",
+      "indicatorId": "green-ratio",
+      "name": {
+        "zh": "绿化率低阈值",
+        "en": "gr_low"
+      },
+      "value": 0.25,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "比例",
+      "role": "piecewise_breakpoint",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "gr_mid",
+      "indicatorId": "green-ratio",
+      "name": {
+        "zh": "绿化率中阈值",
+        "en": "gr_mid"
+      },
+      "value": 0.3,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "比例",
+      "role": "piecewise_breakpoint",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "gr_high",
+      "indicatorId": "green-ratio",
+      "name": {
+        "zh": "绿化率高阈值",
+        "en": "gr_high"
+      },
+      "value": 0.35,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "比例",
+      "role": "piecewise_breakpoint",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "gr_score_low",
+      "indicatorId": "green-ratio",
+      "name": {
+        "zh": "低阈值得分",
+        "en": "gr_score_low"
+      },
+      "value": 60,
+      "minValue": 0,
+      "maxValue": 100,
+      "unit": "分",
+      "role": "piecewise_score",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "gr_score_mid",
+      "indicatorId": "green-ratio",
+      "name": {
+        "zh": "中阈值得分",
+        "en": "gr_score_mid"
+      },
+      "value": 80,
+      "minValue": 0,
+      "maxValue": 100,
+      "unit": "分",
+      "role": "piecewise_score",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "gr_score_high",
+      "indicatorId": "green-ratio",
+      "name": {
+        "zh": "高阈值得分",
+        "en": "gr_score_high"
+      },
+      "value": 100,
+      "minValue": 0,
+      "maxValue": 100,
+      "unit": "分",
+      "role": "piecewise_score",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "sl_eval_month_day",
+      "indicatorId": "sunlight",
+      "name": {
+        "zh": "日照评价月日",
+        "en": "sl_eval_month_day"
+      },
+      "value": "12-21",
+      "unit": "MM-DD",
+      "role": "config",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": "采用冬至代表日；实现可使用任一固定基准年。"
+    },
+    {
+      "id": "sl_start_time",
+      "indicatorId": "sunlight",
+      "name": {
+        "zh": "评价开始时间",
+        "en": "sl_start_time"
+      },
+      "value": "09:00",
+      "unit": "HH:mm",
+      "role": "config",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "sl_end_time",
+      "indicatorId": "sunlight",
+      "name": {
+        "zh": "评价结束时间",
+        "en": "sl_end_time"
+      },
+      "value": "15:00",
+      "unit": "HH:mm",
+      "role": "config",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "sl_step_minutes",
+      "indicatorId": "sunlight",
+      "name": {
+        "zh": "时间步长",
+        "en": "sl_step_minutes"
+      },
+      "value": 30,
+      "minValue": 5,
+      "maxValue": 60,
+      "unit": "min",
+      "role": "config",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "sl_target_hours",
+      "indicatorId": "sunlight",
+      "name": {
+        "zh": "单点目标日照时数",
+        "en": "sl_target_hours"
+      },
+      "value": 2,
+      "minValue": 0,
+      "maxValue": 6,
+      "unit": "h",
+      "role": "saturation_target",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "sl_sample_spacing_m",
+      "indicatorId": "sunlight",
+      "name": {
+        "zh": "采样点间距",
+        "en": "sl_sample_spacing_m"
+      },
+      "value": 6,
+      "minValue": 3,
+      "maxValue": 12,
+      "unit": "m",
+      "role": "config",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "sl_sample_height_m",
+      "indicatorId": "sunlight",
+      "name": {
+        "zh": "采样高度",
+        "en": "sl_sample_height_m"
+      },
+      "value": 0.1,
+      "minValue": 0,
+      "maxValue": 2,
+      "unit": "m",
+      "role": "config",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "sl_occlusion_mode",
+      "indicatorId": "sunlight",
+      "name": {
+        "zh": "遮挡模型",
+        "en": "sl_occlusion_mode"
+      },
+      "value": "footprint_height",
+      "unit": "enum",
+      "role": "config",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": "使用建筑占地和heightM进行简化射线遮挡，不使用高精度GLB三角面。"
+    },
+    {
+      "id": "sl_longitude",
+      "indicatorId": "sunlight",
+      "name": {
+        "zh": "太阳计算经度(WGS84近似)",
+        "en": "sl_longitude"
+      },
+      "value": 114.328868,
+      "minValue": -180,
+      "maxValue": 180,
+      "unit": "°",
+      "role": "site_input",
+      "sourceNote": "用户提供高德坐标并近似反算",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "sl_latitude",
+      "indicatorId": "sunlight",
+      "name": {
+        "zh": "太阳计算纬度(WGS84近似)",
+        "en": "sl_latitude"
+      },
+      "value": 30.507726,
+      "minValue": -90,
+      "maxValue": 90,
+      "unit": "°",
+      "role": "site_input",
+      "sourceNote": "用户提供高德坐标并近似反算",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "sl_timezone",
+      "indicatorId": "sunlight",
+      "name": {
+        "zh": "太阳计算时区",
+        "en": "sl_timezone"
+      },
+      "value": "Asia/Shanghai",
+      "unit": "IANA",
+      "role": "site_input",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "wd_directions",
+      "indicatorId": "wind",
+      "name": {
+        "zh": "代表风向",
+        "en": "wd_directions"
+      },
+      "value": [
+        "SE",
+        "NW"
+      ],
+      "unit": "enum_list",
+      "role": "config",
+      "sourceNote": "https://lalavision.com/cn/article/pdf/preview/20181005.pdf；https://www.wuhan.gov.cn/hdjl/rdhy/202406/t20240606_2412145.shtml",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "wd_direction_weights",
+      "indicatorId": "wind",
+      "name": {
+        "zh": "风向权重",
+        "en": "wd_direction_weights"
+      },
+      "value": [
+        0.5,
+        0.5
+      ],
+      "unit": "权重列表",
+      "role": "config",
+      "sourceNote": "https://lalavision.com/cn/article/pdf/preview/20181005.pdf；https://www.wuhan.gov.cn/hdjl/rdhy/202406/t20240606_2412145.shtml",
+      "status": "已确认",
+      "note": "等权代表夏季与冬季场景，不宣称为全年风频。"
+    },
+    {
+      "id": "wd_blockage_weight",
+      "indicatorId": "wind",
+      "name": {
+        "zh": "迎风遮挡子项权重",
+        "en": "wd_blockage_weight"
+      },
+      "value": 0.6,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "权重",
+      "role": "component_weight",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "wd_corridor_weight",
+      "indicatorId": "wind",
+      "name": {
+        "zh": "贯通通廊子项权重",
+        "en": "wd_corridor_weight"
+      },
+      "value": 0.4,
+      "minValue": 0,
+      "maxValue": 1,
+      "unit": "权重",
+      "role": "component_weight",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "wd_analysis_height_m",
+      "indicatorId": "wind",
+      "name": {
+        "zh": "行人层分析高度",
+        "en": "wd_analysis_height_m"
+      },
+      "value": 1.5,
+      "minValue": 0.5,
+      "maxValue": 3,
+      "unit": "m",
+      "role": "config",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "wd_method",
+      "indicatorId": "wind",
+      "name": {
+        "zh": "通风简化方法",
+        "en": "wd_method"
+      },
+      "value": "grid_blockage_corridor",
+      "unit": "enum",
+      "role": "config",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "vp_ray_count",
+      "indicatorId": "visual-permeability",
+      "name": {
+        "zh": "每视点射线数量",
+        "en": "vp_ray_count"
+      },
+      "value": 72,
+      "minValue": 24,
+      "maxValue": 360,
+      "unit": "条",
+      "role": "config",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "vp_max_distance_m",
+      "indicatorId": "visual-permeability",
+      "name": {
+        "zh": "最大视距",
+        "en": "vp_max_distance_m"
+      },
+      "value": 60,
+      "minValue": 12,
+      "maxValue": 200,
+      "unit": "m",
+      "role": "config",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "vp_observer_height_m",
+      "indicatorId": "visual-permeability",
+      "name": {
+        "zh": "观察者高度",
+        "en": "vp_observer_height_m"
+      },
+      "value": 1.6,
+      "minValue": 1.2,
+      "maxValue": 2,
+      "unit": "m",
+      "role": "config",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "vp_viewpoint_source",
+      "indicatorId": "visual-permeability",
+      "name": {
+        "zh": "视点来源",
+        "en": "vp_viewpoint_source"
+      },
+      "value": "public_and_path_cells",
+      "unit": "enum",
+      "role": "config",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "vp_landscape_field",
+      "indicatorId": "visual-permeability",
+      "name": {
+        "zh": "景观通透系数字段",
+        "en": "vp_landscape_field"
+      },
+      "value": "visualPermeability",
+      "unit": "field",
+      "role": "config",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "fd_type_count",
+      "indicatorId": "architectural-form-richness",
+      "name": {
+        "zh": "建筑Base Unit类型数",
+        "en": "fd_type_count"
+      },
+      "value": 6,
+      "minValue": 1,
+      "maxValue": 20,
+      "unit": "类",
+      "role": "entropy_denominator",
+      "sourceNote": "0615基于数字孪生技术的学生社区协同决策平台设计.pdf；公式.jpg；03.png",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "fd_basis",
+      "indicatorId": "architectural-form-richness",
+      "name": {
+        "zh": "类型比例统计口径",
+        "en": "fd_basis"
+      },
+      "value": "base_unit_instance_count",
+      "unit": "enum",
+      "role": "config",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": "Space Unit展开后按A–F实例数量统计；景观不计。"
+    },
+    {
+      "id": "cs_target_per_ha",
+      "indicatorId": "campus-symbol-density",
+      "name": {
+        "zh": "校园文化符号目标密度",
+        "en": "cs_target_per_ha"
+      },
+      "value": 10,
+      "minValue": 0,
+      "maxValue": 100,
+      "unit": "个/公顷",
+      "role": "saturation_target",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": "初始校准值，达到10个/公顷时100分。"
+    },
+    {
+      "id": "cs_area_divisor",
+      "indicatorId": "campus-symbol-density",
+      "name": {
+        "zh": "平方米转公顷除数",
+        "en": "cs_area_divisor"
+      },
+      "value": 10000,
+      "minValue": 10000,
+      "maxValue": 10000,
+      "unit": "㎡/ha",
+      "role": "unit_conversion",
+      "sourceNote": "0615基于数字孪生技术的学生社区协同决策平台设计.pdf；公式.jpg；03.png",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "global_score_min",
+      "indicatorId": "global",
+      "name": {
+        "zh": "指标最低分",
+        "en": "global_score_min"
+      },
+      "value": 0,
+      "minValue": 0,
+      "maxValue": 0,
+      "unit": "分",
+      "role": "clamp",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "global_score_max",
+      "indicatorId": "global",
+      "name": {
+        "zh": "指标最高分",
+        "en": "global_score_max"
+      },
+      "value": 100,
+      "minValue": 100,
+      "maxValue": 100,
+      "unit": "分",
+      "role": "clamp",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": ""
+    },
+    {
+      "id": "global_missing_policy",
+      "indicatorId": "global",
+      "name": {
+        "zh": "缺失指标处理",
+        "en": "global_missing_policy"
+      },
+      "value": "incomplete_no_total_score",
+      "unit": "enum",
+      "role": "config",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": "任何必需指标无法计算时，不生成正式综合分，不以假分补齐。"
+    },
+    {
+      "id": "global_weight_normalization",
+      "indicatorId": "global",
+      "name": {
+        "zh": "权重自动归一化",
+        "en": "global_weight_normalization"
+      },
+      "value": true,
+      "unit": "boolean",
+      "role": "config",
+      "sourceNote": "platform_v2公式审核；用户于2026-07-30确认",
+      "status": "已确认",
+      "note": "尤其用于环境维度0.504+0.286+0.139+0.072=1.001的舍入误差。"
+    }
+  ]
+}

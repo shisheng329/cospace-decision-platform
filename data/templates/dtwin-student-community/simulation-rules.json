@@ -1,15 +1,124 @@
 {
-  "id": "dtwin-simulation-v0-1",
-  "mock": true,
-  "name": { "zh": "DTwin 模拟图层规则", "en": "DTwin Simulation Layer Rules" },
-  "description": { "zh": "Prototype 0.1 mock 模拟图层，不代表高精度模拟。", "en": "Prototype 0.1 mock simulation layers, not high-fidelity simulation." },
-  "version": "0.1.0-mock",
+  "id": "dtwin-environment-platform-v2",
+  "mock": false,
+  "name": {
+    "zh": "DTwin platform_v2 环境图层",
+    "en": "DTwin platform_v2 Environmental Layers"
+  },
+  "description": {
+    "zh": "评分与图层共享同一份实时计算结果。日照和通风为简化评估。",
+    "en": "Scores and layers share the same runtime results. Sunlight and wind are simplified estimates."
+  },
+  "version": "2.0.0-platform-v2",
+  "formulaVersion": "platform_v2",
   "layers": [
-    { "id": "green", "mock": true, "name": { "zh": "绿化图层", "en": "Green Layer" }, "description": { "zh": "显示绿化贡献占位结果。", "en": "Shows placeholder greenery contribution." }, "defaultVisible": true, "legend": { "zh": "绿色越深表示绿化贡献越高。", "en": "Darker green indicates higher greenery contribution." } },
-    { "id": "public_space", "mock": true, "name": { "zh": "公共空间图层", "en": "Public Space Layer" }, "description": { "zh": "显示公共空间贡献占位结果。", "en": "Shows placeholder public space contribution." }, "defaultVisible": true, "legend": { "zh": "橙色越深表示公共开放程度越高。", "en": "Darker orange indicates more public openness." } },
-    { "id": "sunlight", "mock": true, "name": { "zh": "日照图层", "en": "Sunlight Layer" }, "description": { "zh": "显示日照影响占位结果。", "en": "Shows placeholder sunlight effects." }, "defaultVisible": false, "legend": { "zh": "黄色表示日照潜力。", "en": "Yellow indicates sunlight potential." } },
-    { "id": "wind", "mock": true, "name": { "zh": "通风图层", "en": "Wind Layer" }, "description": { "zh": "显示通风影响占位结果。", "en": "Shows placeholder wind effects." }, "defaultVisible": false, "legend": { "zh": "蓝色表示通风潜力。", "en": "Blue indicates wind potential." } },
-    { "id": "visibility", "mock": true, "name": { "zh": "视线图层", "en": "Visibility Layer" }, "description": { "zh": "显示视线组织占位结果。", "en": "Shows placeholder visibility organization." }, "defaultVisible": false, "legend": { "zh": "紫色表示视线影响。", "en": "Purple indicates visibility effects." } },
-    { "id": "circulation", "mock": true, "name": { "zh": "动线图层", "en": "Circulation Layer" }, "description": { "zh": "显示慢行连接占位结果。", "en": "Shows placeholder circulation connectivity." }, "defaultVisible": false, "legend": { "zh": "灰色表示路径连接潜力。", "en": "Gray indicates circulation connectivity." } }
+    {
+      "id": "green-ratio",
+      "mock": false,
+      "name": {
+        "zh": "绿化率",
+        "en": "Green Ratio"
+      },
+      "description": {
+        "zh": "按模块绿化面积生成实时网格/单元着色。",
+        "en": "按模块绿化面积生成实时网格/单元着色。"
+      },
+      "defaultVisible": false,
+      "legend": {
+        "zh": "0–1 比例",
+        "en": "0–1 比例"
+      },
+      "formulaId": "green_ratio_v2",
+      "formulaVersion": "platform_v2",
+      "dataSource": "computed_realtime",
+      "valueRange": [
+        0,
+        1
+      ],
+      "unit": "比例",
+      "colorRamp": "green",
+      "estimated": false
+    },
+    {
+      "id": "sunlight",
+      "mock": false,
+      "name": {
+        "zh": "日照",
+        "en": "Sunlight"
+      },
+      "description": {
+        "zh": "冬至代表日09:00–15:00简化日照时数图；结果标记为estimated。",
+        "en": "冬至代表日09:00–15:00简化日照时数图；结果标记为estimated。"
+      },
+      "defaultVisible": false,
+      "legend": {
+        "zh": "0–6 日照时数(h)",
+        "en": "0–6 日照时数(h)"
+      },
+      "formulaId": "sunlight_v2",
+      "formulaVersion": "platform_v2",
+      "dataSource": "computed_realtime_simplified",
+      "valueRange": [
+        0,
+        6
+      ],
+      "unit": "日照时数(h)",
+      "colorRamp": "orange-blue",
+      "estimated": true
+    },
+    {
+      "id": "wind",
+      "mock": false,
+      "name": {
+        "zh": "通风",
+        "en": "Wind"
+      },
+      "description": {
+        "zh": "SE/NW双场景的遮挡率与通廊率简化图；结果标记为estimated。",
+        "en": "SE/NW双场景的遮挡率与通廊率简化图；结果标记为estimated。"
+      },
+      "defaultVisible": false,
+      "legend": {
+        "zh": "0–1 通风潜力",
+        "en": "0–1 通风潜力"
+      },
+      "formulaId": "wind_v2",
+      "formulaVersion": "platform_v2",
+      "dataSource": "computed_realtime_simplified",
+      "valueRange": [
+        0,
+        1
+      ],
+      "unit": "通风潜力",
+      "colorRamp": "blue-red",
+      "estimated": true
+    },
+    {
+      "id": "visibility",
+      "mock": false,
+      "name": {
+        "zh": "视觉通透性",
+        "en": "Visual Permeability"
+      },
+      "description": {
+        "zh": "公共空间和路径视点的等视域射线通透性图。",
+        "en": "公共空间和路径视点的等视域射线通透性图。"
+      },
+      "defaultVisible": false,
+      "legend": {
+        "zh": "0–1 可视距离比例",
+        "en": "0–1 可视距离比例"
+      },
+      "formulaId": "visual_permeability_v2",
+      "formulaVersion": "platform_v2",
+      "dataSource": "computed_realtime",
+      "valueRange": [
+        0,
+        1
+      ],
+      "unit": "可视距离比例",
+      "colorRamp": "purple",
+      "estimated": false
+    }
   ]
 }

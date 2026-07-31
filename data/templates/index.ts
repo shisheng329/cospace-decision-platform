@@ -3,14 +3,14 @@ import type { ProjectTemplate } from "@/domain/types";
 export const projectTemplates: ProjectTemplate[] = [
   {
     id: "template-dtwin-student-community",
-    mock: true,
+    mock: false,
     name: {
       zh: "DTwin 学生社区模板",
       en: "DTwin Student Community Template"
     },
     description: {
-      zh: "内置学生社区协同决策 mock 模板，包含场地、18x13 网格、空间单元、评分和模拟规则。",
-      en: "Built-in mock template for student community co-decision, including site, 18x13 grid, units, scoring, and simulation rules."
+      zh: "已接入真实场地与空间单元资源；评分和模拟仍为开发测试配置。",
+      en: "Real site and unit assets are connected; scoring and simulation remain development-only test configurations."
     },
     category: "student-community",
     coverImage: "/placeholders/dtwin-cover.svg",

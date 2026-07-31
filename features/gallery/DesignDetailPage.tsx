@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useLocale } from "@/components/layout/LocaleProvider";
 import { Button } from "@/components/ui/Button";
 import { Card, SectionTitle } from "@/components/ui/Card";
 import type { DesignLayout } from "@/domain/types";
 import { LocalStorageDesignRepository } from "@/repositories";
 
 export function DesignDetailPage({ designId }: { designId: string }) {
+  const { locale, ui } = useLocale();
   const [design, setDesign] = useState<DesignLayout | undefined>();
   const [loaded, setLoaded] = useState(false);
 
@@ -18,7 +20,7 @@ export function DesignDetailPage({ designId }: { designId: string }) {
   if (!loaded) {
     return (
       <div className="mx-auto max-w-4xl px-4 py-8">
-        <SectionTitle eyebrow="Design Detail" title="方案详情" description="正在读取浏览器 localStorage 中保存的方案。" />
+        <SectionTitle eyebrow="Design Detail" title={locale === "zh" ? "方案详情" : "Design detail"} description={locale === "zh" ? "正在读取浏览器 localStorage 中保存的方案。" : "Reading the saved layout from browser localStorage."} />
       </div>
     );
   }
@@ -26,10 +28,10 @@ export function DesignDetailPage({ designId }: { designId: string }) {
   if (!design) {
     return (
       <div className="mx-auto max-w-4xl px-4 py-8">
-        <SectionTitle eyebrow="Design Detail" title="未找到本地方案" description="该方案详情从当前浏览器的 localStorage 读取，换浏览器或清空缓存后将无法显示。" />
+        <SectionTitle eyebrow="Design Detail" title={locale === "zh" ? "未找到本地方案" : "Local design not found"} description={locale === "zh" ? "该方案详情从当前浏览器的 localStorage 读取，换浏览器或清空缓存后将无法显示。" : "This detail page reads from the current browser localStorage. It will not appear after switching browsers or clearing storage."} />
         <Card className="p-6">
           <p className="text-sm text-slate-600">Design ID: {designId}</p>
-          <Button href="/projects/dtwin-student-community/gallery" className="mt-4" variant="secondary">返回方案库</Button>
+          <Button href="/projects/dtwin-student-community/gallery" className="mt-4" variant="secondary">{locale === "zh" ? "返回方案库" : "Back to gallery"}</Button>
         </Card>
       </div>
     );
@@ -37,27 +39,27 @@ export function DesignDetailPage({ designId }: { designId: string }) {
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8">
-      <SectionTitle eyebrow="Design Detail" title={design.title} description="该页面读取 localStorage 中保存的 DesignLayout，用于 Prototype 0.1 的本地方案回看。" />
+      <SectionTitle eyebrow="Design Detail" title={design.title} description={locale === "zh" ? "该页面读取 localStorage 中保存的 DesignLayout，用于 Prototype 0.1 的本地方案回看。" : "This page reads a DesignLayout from localStorage for Prototype 0.1 local review."} />
       <div className="grid gap-4 md:grid-cols-3">
         <Card className="p-4">
-          <div className="text-xs font-bold uppercase tracking-widest text-slate-400">提交者</div>
+          <div className="text-xs font-bold uppercase tracking-widest text-slate-400">{locale === "zh" ? "提交者" : "Participant"}</div>
           <div className="mt-2 text-lg font-bold">{design.nickname}</div>
-          <div className="mt-1 text-sm text-slate-500">{design.role ?? "未填写身份"}</div>
+          <div className="mt-1 text-sm text-slate-500">{design.role ?? (locale === "zh" ? "未填写身份" : "Role not set")}</div>
         </Card>
         <Card className="p-4">
-          <div className="text-xs font-bold uppercase tracking-widest text-slate-400">综合评分</div>
-          <div className="mt-2 text-3xl font-extrabold text-blue-600">{design.scoreResult?.overallScore ?? 0}</div>
-          <div className="mt-1 text-sm text-slate-500">mock score</div>
+          <div className="text-xs font-bold uppercase tracking-widest text-slate-400">{locale === "zh" ? "综合评分" : "Overall score"}</div>
+          <div className="mt-2 text-3xl font-extrabold text-blue-600">{design.evaluationResult?.overallScore === null || design.evaluationResult?.overallScore === undefined ? "--" : Number(design.evaluationResult.overallScore.toFixed(1))}</div>
+          <div className="mt-1 text-sm text-slate-500">{design.evaluationResult ? "platform_v2" : (locale === "zh" ? "旧版方案，尚未按当前配置评估" : "Legacy layout, not evaluated with the current configuration")}</div>
         </Card>
         <Card className="p-4">
-          <div className="text-xs font-bold uppercase tracking-widest text-slate-400">空间单元</div>
+          <div className="text-xs font-bold uppercase tracking-widest text-slate-400">{ui("units")}</div>
           <div className="mt-2 text-3xl font-extrabold">{design.placedUnits.length}</div>
-          <div className="mt-1 text-sm text-slate-500">placed units</div>
+          <div className="mt-1 text-sm text-slate-500">{locale === "zh" ? "已放置单元" : "placed units"}</div>
         </Card>
       </div>
 
       <Card className="mt-4 p-4">
-        <h2 className="text-sm font-bold">版本信息</h2>
+        <h2 className="text-sm font-bold">{locale === "zh" ? "版本信息" : "Version info"}</h2>
         <div className="mt-3 grid gap-2 text-sm text-slate-600 md:grid-cols-2">
           <div>Project: {design.projectId}</div>
           <div>Design ID: {design.designId}</div>
@@ -71,7 +73,7 @@ export function DesignDetailPage({ designId }: { designId: string }) {
       </Card>
 
       <Card className="mt-4 p-4">
-        <h2 className="text-sm font-bold">已放置 SpaceUnit</h2>
+        <h2 className="text-sm font-bold">{locale === "zh" ? "已放置 SpaceUnit" : "Placed SpaceUnits"}</h2>
         <div className="mt-3 grid gap-2">
           {design.placedUnits.map((unit) => (
             <div key={unit.id} className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
@@ -82,7 +84,8 @@ export function DesignDetailPage({ designId }: { designId: string }) {
       </Card>
 
       <div className="mt-5">
-        <Button href={`/projects/${design.projectId}/gallery`} variant="secondary">返回方案库</Button>
+        <Button href={`/projects/${design.projectId}/gallery`} variant="secondary">{locale === "zh" ? "返回方案库" : "Back to gallery"}</Button>
+        <Button href={`/projects/${design.projectId}/studio?layoutId=${encodeURIComponent(design.designId)}`} className="ml-2">{locale === "zh" ? "? Studio ??" : "Open in Studio"}</Button>
       </div>
     </div>
   );

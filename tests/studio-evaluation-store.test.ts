@@ -17,7 +17,7 @@ describe("Studio platform_v2 evaluation scheduling", () => {
       evaluationStatus: "idle",
       evaluationResult: undefined,
       environmentLayers: [],
-      activeLayers: {}
+      activeAnalysisLayer: undefined
     });
     vi.advanceTimersByTime(500);
     expect(useStudioStore.getState().evaluationStatus).toBe("idle");
@@ -56,7 +56,7 @@ describe("Studio platform_v2 evaluation scheduling", () => {
     expect(state.placedUnits).toHaveLength(1);
     expect(state.evaluationResult?.layoutRevision).toBe(startRevision + 2);
     expect(state.evaluationResult?.formulaVersion).toBe("platform_v2");
-    expect(state.environmentLayers).toHaveLength(4);
+    expect(state.environmentLayers).toHaveLength(3);
     expect(state.evaluationStatus).toBe("complete");
   });
 });

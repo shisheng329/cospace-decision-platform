@@ -8,8 +8,8 @@ import type {
   EvaluationResult,
   PlacedSpaceUnit,
   Project,
-  SimulationLayerType,
   SpaceUnit,
+  VisibilityProbe,
   ViewMode
 } from "@/domain/types";
 import { revalidateCandidate } from "@/engines/candidate-layout-engine";
@@ -23,6 +23,9 @@ import {
   makeLayoutOperationId
 } from "@/engines/layout-operation-engine";
 import { evaluateLayoutBundle } from "@/engines/scoring-engine/platform-v2";
+import { analyzeVisibilityProbe, createDefaultVisibilityProbe } from "@/engines/visibility-analysis-engine";
+import { LocalStorageAnalysisRepository } from "@/repositories";
+import type { AnalysisAuxiliaryVisibility, PrimaryAnalysisLayer } from "@/repositories";
 import { isEvaluationLayerAvailable } from "./Layers/layer-availability";
 import {
   acceptAllCandidateOperationsAction,
@@ -46,7 +49,13 @@ type StudioState = {
   rotationMode: boolean;
   viewportScale: number;
   viewportResetToken: number;
-  activeLayers: Record<string, boolean>;
+  activeAnalysisLayer?: PrimaryAnalysisLayer;
+  analysisOpacity: number;
+  analysisAuxiliary: AnalysisAuxiliaryVisibility;
+  visibilityProbe?: VisibilityProbe;
+  visibilityProbeDraft?: VisibilityProbe;
+  visibilityProbeMode: "idle" | "selecting" | "editing";
+  probeError?: string;
   evaluationResult?: EvaluationResult;
   environmentLayers: EvaluationLayerResult[];
   evaluationStatus: EvaluationStatus;
@@ -81,7 +90,14 @@ type StudioState = {
   toggleRotationMode: () => void;
   setViewportScale: (scale: number) => void;
   resetViewportScale: () => void;
-  toggleLayer: (layerId: SimulationLayerType) => void;
+  setActiveAnalysisLayer: (project: Project, layerId?: PrimaryAnalysisLayer) => void;
+  setAnalysisOpacity: (project: Project, opacity: number) => void;
+  toggleAnalysisAuxiliary: (project: Project, key: keyof AnalysisAuxiliaryVisibility) => void;
+  selectVisibilityProbeCell: (project: Project, row: number, col: number) => void;
+  updateVisibilityProbeDraft: (patch: Partial<VisibilityProbe>) => void;
+  confirmVisibilityProbe: (project: Project) => void;
+  editVisibilityProbe: () => void;
+  deleteVisibilityProbe: (project: Project) => void;
   setContextMenu: (contextMenu: ContextMenuState) => void;
   recompute: (project: Project) => void;
   createDemoCandidate: (project: Project) => LayoutOperationStatus;
@@ -98,16 +114,16 @@ const legacySnapshotHistory = new LegacySnapshotHistory();
 let evaluationTimer: ReturnType<typeof setTimeout> | undefined;
 let latestEvaluationRunId = 0;
 
-function cancelEvaluationForEmptyLayout() {
+function cancelEvaluationForEmptyLayout(project: Project) {
   latestEvaluationRunId += 1;
   if (evaluationTimer) {
     clearTimeout(evaluationTimer);
     evaluationTimer = undefined;
   }
+  const probe = useStudioStore.getState().visibilityProbe;
   useStudioStore.setState({
     evaluationResult: undefined,
-    environmentLayers: [],
-    activeLayers: {},
+    environmentLayers: probe ? [analyzeVisibilityProbe(project, [], probe)] : [],
     evaluationStatus: "idle",
     evaluationRevision: latestEvaluationRunId,
     evaluationError: undefined
@@ -116,7 +132,7 @@ function cancelEvaluationForEmptyLayout() {
 
 function scheduleEvaluation(project: Project, placedUnits: PlacedSpaceUnit[]) {
   if (placedUnits.length === 0) {
-    cancelEvaluationForEmptyLayout();
+    cancelEvaluationForEmptyLayout(project);
     return;
   }
   const runId = ++latestEvaluationRunId;
@@ -134,9 +150,13 @@ function scheduleEvaluation(project: Project, placedUnits: PlacedSpaceUnit[]) {
       const context = buildEvaluationContext(project, { placedUnits });
       const bundle = evaluateLayoutBundle(context, project.scoringRuleSet, project.scoringTargets, runId);
       if (runId !== latestEvaluationRunId) return;
+      const currentProbe = useStudioStore.getState().visibilityProbe;
       useStudioStore.setState({
         evaluationResult: bundle.evaluationResult,
-        environmentLayers: bundle.environmentLayers,
+        environmentLayers: [
+          ...bundle.environmentLayers,
+          ...(currentProbe ? [analyzeVisibilityProbe(project, placedUnits, currentProbe)] : [])
+        ],
         evaluationStatus: bundle.evaluationResult.completion.completedIndicators === 12 && bundle.evaluationResult.overallScore !== null ? "complete" : "partial",
         evaluationError: undefined
       });
@@ -150,6 +170,23 @@ function scheduleEvaluation(project: Project, placedUnits: PlacedSpaceUnit[]) {
       });
     }
   }, evaluationDebounceMs);
+}
+
+function persistAnalysisPreferences(project: Project) {
+  const state = useStudioStore.getState();
+  new LocalStorageAnalysisRepository().save({
+    schemaVersion: "1.0.0",
+    projectId: project.id,
+    activeLayer: state.activeAnalysisLayer,
+    opacity: state.analysisOpacity,
+    auxiliary: state.analysisAuxiliary,
+    probe: state.visibilityProbe
+  });
+}
+
+function replaceVisibilityResult(project: Project, placedUnits: PlacedSpaceUnit[], probe?: VisibilityProbe) {
+  const base = useStudioStore.getState().environmentLayers.filter((layer) => layer.layerId !== "visibility");
+  return probe ? [...base, analyzeVisibilityProbe(project, placedUnits, probe)] : base;
 }
 
 function clampScale(scale: number) {
@@ -240,7 +277,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   rotationMode: false,
   viewportScale: 1,
   viewportResetToken: 0,
-  activeLayers: {},
+  activeAnalysisLayer: undefined,
+  analysisOpacity: 0.55,
+  analysisAuxiliary: { grid: true, unitOutlines: true, unitNames: true },
+  visibilityProbeMode: "idle",
   environmentLayers: [],
   evaluationStatus: "idle",
   evaluationRevision: 0,
@@ -251,6 +291,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   historyDepth: 0,
   lastOperationStatus: "valid",
   setInitialLayout: (project, initialPlacedUnits = [], activeLayoutId, workingRevisionId, candidate) => {
+    const preferences = new LocalStorageAnalysisRepository().load(project.id);
     const validUnitIds = new Set(project.spaceUnits.map((unit) => unit.id));
     const placedUnits = initialPlacedUnits.filter((placed) => validUnitIds.has(placed.spaceUnitId));
     const hydratedCandidate = candidate
@@ -262,7 +303,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     legacySnapshotHistory.clear();
     set({
       placedUnits,
-      activeLayers: {},
+      activeAnalysisLayer: preferences.activeLayer,
+      analysisOpacity: preferences.opacity,
+      analysisAuxiliary: preferences.auxiliary,
+      visibilityProbe: preferences.probe,
+      visibilityProbeDraft: undefined,
+      visibilityProbeMode: preferences.activeLayer === "visibility" && !preferences.probe ? "selecting" : "idle",
+      probeError: undefined,
       selectedPlacedId: undefined,
       selectedSpaceUnitId: undefined,
       clipboardPlacedUnit: undefined,
@@ -388,11 +435,72 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   toggleRotationMode: () => set({ rotationMode: get().viewMode === "2d" ? false : !get().rotationMode }),
   setViewportScale: (scale) => set({ viewportScale: clampScale(scale) }),
   resetViewportScale: () => set({ viewportScale: 1, viewportResetToken: get().viewportResetToken + 1 }),
-  toggleLayer: (layerId) => {
+  setActiveAnalysisLayer: (project, layerId) => {
     const state = get();
-    const result = state.environmentLayers.find((layer) => layer.layerId === layerId);
-    if (!isEvaluationLayerAvailable(result)) return;
-    set({ activeLayers: { ...state.activeLayers, [layerId]: !state.activeLayers[layerId] } });
+    if (layerId && layerId !== "visibility") {
+      const result = state.environmentLayers.find((item) => item.layerId === layerId);
+      if (state.evaluationStatus !== "calculating" && !isEvaluationLayerAvailable(result)) return;
+    }
+    set({
+      activeAnalysisLayer: layerId,
+      visibilityProbeMode: layerId === "visibility" && !state.visibilityProbe ? "selecting" : "idle",
+      visibilityProbeDraft: layerId === "visibility" ? state.visibilityProbeDraft : undefined,
+      probeError: undefined
+    });
+    persistAnalysisPreferences(project);
+  },
+  setAnalysisOpacity: (project, opacity) => {
+    set({ analysisOpacity: Math.max(0.1, Math.min(0.9, opacity)) });
+    persistAnalysisPreferences(project);
+  },
+  toggleAnalysisAuxiliary: (project, key) => {
+    set({ analysisAuxiliary: { ...get().analysisAuxiliary, [key]: !get().analysisAuxiliary[key] } });
+    persistAnalysisPreferences(project);
+  },
+  selectVisibilityProbeCell: (project, row, col) => {
+    const draft = createDefaultVisibilityProbe(project, { row, col });
+    const result = analyzeVisibilityProbe(project, get().placedUnits, draft);
+    if (result.status === "invalid") {
+      set({ probeError: result.warnings[0] ?? "PROBE_CELL_INVALID" });
+      return;
+    }
+    set({ visibilityProbeDraft: draft, visibilityProbeMode: "editing", probeError: undefined });
+  },
+  updateVisibilityProbeDraft: (patch) => {
+    const current = get().visibilityProbeDraft;
+    if (!current) return;
+    set({ visibilityProbeDraft: { ...current, ...patch }, probeError: undefined });
+  },
+  confirmVisibilityProbe: (project) => {
+    const draft = get().visibilityProbeDraft;
+    if (!draft) return;
+    const result = analyzeVisibilityProbe(project, get().placedUnits, draft);
+    if (result.status === "invalid") {
+      set({ probeError: result.warnings[0] ?? "PROBE_INVALID" });
+      return;
+    }
+    set({
+      visibilityProbe: result.probe,
+      visibilityProbeDraft: undefined,
+      visibilityProbeMode: "idle",
+      probeError: undefined,
+      environmentLayers: replaceVisibilityResult(project, get().placedUnits, result.probe)
+    });
+    persistAnalysisPreferences(project);
+  },
+  editVisibilityProbe: () => {
+    const probe = get().visibilityProbe;
+    if (probe) set({ visibilityProbeDraft: { ...probe }, visibilityProbeMode: "editing", probeError: undefined });
+  },
+  deleteVisibilityProbe: (project) => {
+    set({
+      visibilityProbe: undefined,
+      visibilityProbeDraft: undefined,
+      visibilityProbeMode: get().activeAnalysisLayer === "visibility" ? "selecting" : "idle",
+      probeError: undefined,
+      environmentLayers: get().environmentLayers.filter((layer) => layer.layerId !== "visibility")
+    });
+    persistAnalysisPreferences(project);
   },
   setContextMenu: (contextMenu) => set({ contextMenu }),
   recompute: (project) => scheduleEvaluation(project, get().placedUnits),

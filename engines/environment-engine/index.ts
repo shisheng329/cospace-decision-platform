@@ -1,4 +1,4 @@
-import type { EvaluationLayerResult, FormulaId, GridCellRef, IndicatorStatus } from "@/domain/types";
+import type { FormulaId, GridCellRef, IndicatorStatus, ScalarGridResult, VectorGridResult } from "@/domain/types";
 import type { EvaluationContext } from "@/engines/evaluation-context";
 import type { ScoringParameterResolver } from "@/engines/scoring-engine/platform-v2/parameters";
 import { clamp01, clampScore, normalizedWeightedAverage } from "@/engines/scoring-engine/platform-v2/math";
@@ -29,7 +29,7 @@ type LandscapeAttributes = Pick<OutdoorAnalysisCell, "greenRatio" | "visualPerme
 
 export type EnvironmentalEvaluationResult = {
   indicators: Record<"sunlight_v2" | "wind_v2" | "visual_permeability_v2", EnvironmentalIndicatorOutput>;
-  layers: EvaluationLayerResult[];
+  layers: Array<ScalarGridResult | VectorGridResult>;
   outdoorCells: OutdoorAnalysisCell[];
 };
 
@@ -200,8 +200,13 @@ function directionVector(direction: string): { row: number; col: number } {
   return vectors[direction] ?? { row: 0, col: 0 };
 }
 
+function headingFromVector(vectorX: number, vectorZ: number): number {
+  if (Math.abs(vectorX) < 1e-9 && Math.abs(vectorZ) < 1e-9) return 0;
+  return ((Math.atan2(vectorX, -vectorZ) * 180 / Math.PI) % 360 + 360) % 360;
+}
+
 function evaluateWind(context: EvaluationContext, parameters: ScoringParameterResolver, outdoorCells: OutdoorAnalysisCell[]) {
-  if (outdoorCells.length === 0) return { indicator: incomplete("wind_v2", "ratio", "NO_OUTDOOR_ANALYSIS_CELLS"), cells: [] as Array<GridCellRef & { value: number }> };
+  if (outdoorCells.length === 0) return { indicator: incomplete("wind_v2", "ratio", "NO_OUTDOOR_ANALYSIS_CELLS"), cells: [] as VectorGridResult["cells"] };
   const directions = parameters.getStringList("wd_directions");
   const directionWeights = parameters.getNumberList("wd_direction_weights");
   const blockageWeight = parameters.getNumber("wd_blockage_weight");
@@ -241,7 +246,16 @@ function evaluateWind(context: EvaluationContext, parameters: ScoringParameterRe
     return { direction, weight: directionWeights[index] ?? 0, blockageRatio, corridorRatio, potential, cellPotentials };
   });
   const aggregate = normalizedWeightedAverage(perDirection.map((item) => ({ value: item.potential, weight: item.weight }))) ?? 0;
-  const cells = outdoorCells.map((cell) => ({ ...cell, value: normalizedWeightedAverage(perDirection.map((item) => ({ value: item.cellPotentials.find((candidate) => key(candidate.cell) === key(cell))?.value ?? 0, weight: item.weight }))) ?? 0 }));
+  const cells = outdoorCells.map((cell) => {
+    const weighted = perDirection.map((item) => {
+      const potential = item.cellPotentials.find((candidate) => key(candidate.cell) === key(cell))?.value ?? 0;
+      return { vector: directionVector(item.direction), potential, weight: item.weight };
+    });
+    const weightTotal = weighted.reduce((sum, item) => sum + item.weight, 0);
+    const vectorX = weightTotal > 0 ? weighted.reduce((sum, item) => sum + item.vector.col * item.potential * item.weight, 0) / weightTotal : 0;
+    const vectorZ = weightTotal > 0 ? weighted.reduce((sum, item) => sum + item.vector.row * item.potential * item.weight, 0) / weightTotal : 0;
+    return { row: cell.row, col: cell.col, magnitude: clamp01(Math.hypot(vectorX, vectorZ)), directionDeg: headingFromVector(vectorX, vectorZ), vectorX, vectorZ };
+  });
   return {
     cells,
     indicator: {
@@ -300,30 +314,38 @@ function evaluateVisibility(context: EvaluationContext, parameters: ScoringParam
   };
 }
 
-function greenLayer(outdoorCells: OutdoorAnalysisCell[]): EvaluationLayerResult {
-  const cells = outdoorCells.map((cell) => ({
-    row: cell.row,
-    col: cell.col,
-    value: cell.greenRatio
-  }));
+function greenLayer(outdoorCells: OutdoorAnalysisCell[]): ScalarGridResult {
+  const cells = outdoorCells.map((cell) => ({ row: cell.row, col: cell.col, value: cell.greenRatio }));
   return {
-    layerId: "green-ratio",
-    formulaId: "green_ratio_v2",
-    formulaVersion: "platform_v2",
+    kind: "scalar-grid", layerId: "green-ratio", formulaId: "green_ratio_v2", formulaVersion: "platform_v2",
     status: cells.length ? "complete" : "incomplete",
+    provenance: { source: "platform_v2", method: "base_unit_green_attributes_by_allowed_cell", precision: { zh: "基于平台 BaseUnit 属性与场地网格的确定性分析。", en: "Deterministic analysis from platform BaseUnit attributes and the site grid." }, deterministic: true },
     min: cells.length ? Math.min(...cells.map((cell) => cell.value)) : null,
     max: cells.length ? Math.max(...cells.map((cell) => cell.value)) : null,
-    unit: "ratio",
-    legend: { zh: "\u7eff\u5316\u7387 0\u20131", en: "Green ratio 0\u20131" },
-    cells,
+    unit: "ratio", legend: { zh: "绿化率 0–1", en: "Green ratio 0–1" }, cells,
     warnings: cells.length ? [] : ["NO_OUTDOOR_ANALYSIS_CELLS"]
   };
 }
 
-function layerFromCells(options: { layerId: "sunlight" | "wind" | "visibility"; formulaId: "sunlight_v2" | "wind_v2" | "visual_permeability_v2"; status: IndicatorStatus; estimated: boolean; unit: string; cells: Array<GridCellRef & { value: number }>; legend: { zh: string; en: string }; warnings: string[] }): EvaluationLayerResult {
-  return { ...options, formulaVersion: "platform_v2", min: options.cells.length ? Math.min(...options.cells.map((cell) => cell.value)) : null, max: options.cells.length ? Math.max(...options.cells.map((cell) => cell.value)) : null };
+function sunlightLayer(options: { status: IndicatorStatus; cells: Array<GridCellRef & { value: number }>; warnings: string[] }): ScalarGridResult {
+  return {
+    kind: "scalar-grid", layerId: "sunlight", formulaId: "sunlight_v2", formulaVersion: "platform_v2", status: options.status, estimated: true,
+    provenance: { source: "platform_v2", method: "deterministic_solar_position_and_envelope_occlusion", precision: { zh: "简化包络级日照估算，不是法规级日照分析。", en: "Simplified envelope-level sunlight estimate; not regulation-grade." }, deterministic: true },
+    min: options.cells.length ? Math.min(...options.cells.map((cell) => cell.value)) : null,
+    max: options.cells.length ? Math.max(...options.cells.map((cell) => cell.value)) : null,
+    unit: "h", legend: { zh: "简化日照时数", en: "Simplified sunlight hours" }, cells: options.cells, warnings: options.warnings
+  };
 }
 
+function windLayer(options: { status: IndicatorStatus; cells: VectorGridResult["cells"]; warnings: string[] }): VectorGridResult {
+  return {
+    kind: "vector-grid", layerId: "wind", formulaId: "wind_v2", formulaVersion: "platform_v2", status: options.status, estimated: true,
+    provenance: { source: "platform_v2", method: "weighted_prevailing_direction_blockage_vectors", precision: { zh: "基于主导风向与简化遮挡的启发式向量场，不是 CFD。", en: "Heuristic vector field from prevailing winds and simplified blockage; not CFD." }, deterministic: true },
+    min: options.cells.length ? Math.min(...options.cells.map((cell) => cell.magnitude)) : null,
+    max: options.cells.length ? Math.max(...options.cells.map((cell) => cell.magnitude)) : null,
+    unit: "relative", legend: { zh: "相对风强与流向", en: "Relative wind magnitude and flow direction" }, cells: options.cells, warnings: options.warnings
+  };
+}
 export function evaluateEnvironment(context: EvaluationContext, parameters: ScoringParameterResolver): EnvironmentalEvaluationResult {
   const outdoorCells = resolveOutdoorAnalysisCells(context);
   const sunlight = evaluateSunlight(context, parameters, outdoorCells);
@@ -333,9 +355,8 @@ export function evaluateEnvironment(context: EvaluationContext, parameters: Scor
     indicators: { sunlight_v2: sunlight.indicator, wind_v2: wind.indicator, visual_permeability_v2: visibility.indicator },
     layers: [
       greenLayer(outdoorCells),
-      layerFromCells({ layerId: "sunlight", formulaId: "sunlight_v2", status: sunlight.indicator.status, estimated: true, unit: "h", cells: sunlight.cells, legend: { zh: "简化日照时数", en: "Simplified sunlight hours" }, warnings: sunlight.indicator.warnings }),
-      layerFromCells({ layerId: "wind", formulaId: "wind_v2", status: wind.indicator.status, estimated: true, unit: "ratio", cells: wind.cells, legend: { zh: "简化通风潜力", en: "Simplified wind potential" }, warnings: wind.indicator.warnings }),
-      layerFromCells({ layerId: "visibility", formulaId: "visual_permeability_v2", status: visibility.indicator.status, estimated: visibility.indicator.estimated, unit: "ratio", cells: visibility.cells, legend: { zh: "视觉通透性", en: "Visual permeability" }, warnings: visibility.indicator.warnings })
+      sunlightLayer({ status: sunlight.indicator.status, cells: sunlight.cells, warnings: sunlight.indicator.warnings }),
+      windLayer({ status: wind.indicator.status, cells: wind.cells, warnings: wind.indicator.warnings })
     ],
     outdoorCells
   };

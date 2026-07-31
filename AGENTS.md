@@ -31,6 +31,10 @@ These rules apply to this repository. Follow them before making code changes.
 - Do not delete routes, mock data, model data, project docs, Studio controls, or 2D/3D view modes to silence a tool.
 - Do not move reference drafts back into the formal type-check/build surface.
 
+## Agent Coordination
+
+- 未经用户明确允许，禁止开启 subagent、委派子任务或并行代理工作。
+
 ## Change Discipline
 
 - 对新增功能、明显行为变化或跨层重构，先在 openspec/changes/<change-id>/ 创建 proposal、spec、design 和 tasks；确认任务范围后再实现，完成验证后 archive。

@@ -39,7 +39,7 @@ function incomplete(formulaId: EnvironmentalIndicatorOutput["formulaId"], unit: 
 
 function landscapeAttributesByCell(context: EvaluationContext): Map<string, LandscapeAttributes> {
   const accumulated = new Map<string, { weight: number; green: number; visual: number; wind: number }>();
-  for (const instance of context.instances.filter((item) => item.baseUnit.category === "landscape")) {
+  for (const instance of context.instances) {
     if (!instance.evaluation || instance.cells.length === 0) continue;
     const weight = Math.max(instance.evaluation.siteAreaM2 / instance.cells.length, 1);
     for (const cell of instance.cells) {
@@ -93,13 +93,13 @@ export function resolveLayerAnalysisCells(context: EvaluationContext): OutdoorAn
     .filter((cell) => !buildingKeys.has(key(cell)))
     .map((cell) => {
       const attributes = landscapeAttributes.get(key(cell)) ?? { greenRatio: 0, visualPermeability: 1, windBlockageFactor: 0 };
-      return { ...cell, source: landscapeKeys.has(key(cell)) ? "landscape" as const : "unoccupied_site" as const, ...attributes };
+      return { ...cell, source: landscapeKeys.has(key(cell)) ? "landscape" as const : buildingKeys.has(key(cell)) ? "courtyard" as const : "unoccupied_site" as const, ...attributes };
     })
     .sort((a, b) => a.row - b.row || a.col - b.col);
 }
 function buildingHeightMap(context: EvaluationContext): Map<string, number> {
   const result = new Map<string, number>();
-  for (const instance of context.instances.filter((item) => item.baseUnit.category === "building")) {
+  for (const instance of context.instances) {
     const height = Math.max(0, instance.baseUnit.heightM ?? 0);
     for (const cell of instance.cells) result.set(key(cell), Math.max(result.get(key(cell)) ?? 0, height));
   }
@@ -108,7 +108,7 @@ function buildingHeightMap(context: EvaluationContext): Map<string, number> {
 
 function landscapePermeabilityMap(context: EvaluationContext): Map<string, number> {
   const result = new Map<string, number>();
-  for (const instance of context.instances.filter((item) => item.baseUnit.category === "landscape")) {
+  for (const instance of context.instances) {
     const permeability = clamp01(instance.evaluation?.visualPermeability ?? 1);
     for (const cell of instance.cells) result.set(key(cell), Math.max(result.get(key(cell)) ?? 0, permeability));
   }

@@ -223,6 +223,7 @@ export type DesignLayout = {
   placedUnits: PlacedSpaceUnit[];
   evaluationResult?: EvaluationResult;
   environmentLayers?: EvaluationLayerResult[];
+  analysisState?: import("./design").SpatialAnalysisState;
   scoreResult?: ScoreResult;
   simulationResult?: SimulationResult;
   createdAt: string;

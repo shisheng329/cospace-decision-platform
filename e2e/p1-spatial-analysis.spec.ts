@@ -49,14 +49,14 @@ test("P1 creates, directs, confirms, modifies, and deletes a 2D VisibilityProbe"
   await page.mouse.up();
   await expect(page.getByLabel("朝向 (°)")).not.toHaveValue("0");
 
-  await page.getByRole("button", { name: "确认视点并分析" }).click();
+  await page.getByRole("button", { name: "保存修改" }).click();
   await expect(page.getByTestId("visibility-fan")).toBeVisible();
   await expect(page.getByRole("button", { name: /进入视点/ })).toHaveCount(0);
   await expect(page.getByTestId("analysis-layer-panel").getByText(/视线分析基于当前布局包络/)).toBeVisible();
 
   await page.getByRole("button", { name: "修改视点" }).click();
   await page.getByLabel("视点高度 (m)").fill("1.2");
-  await page.getByRole("button", { name: "确认视点并分析" }).click();
+  await page.getByRole("button", { name: "保存修改" }).click();
   await expect(page.getByText(/视点 1.20m/)).toBeVisible();
 
   await page.reload();

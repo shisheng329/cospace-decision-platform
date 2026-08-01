@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { ParticipantRole, Project } from "@/domain/types";
 import { useLocale } from "@/components/layout/LocaleProvider";
-import { DESIGN_STORAGE_KEY, LocalStorageDesignRepository } from "@/repositories";
+import { DESIGN_STORAGE_KEY, LocalStorageAnalysisRepository, LocalStorageDesignRepository } from "@/repositories";
 import { useProjectWithUserSpaceUnits } from "@/features/space-units/useProjectWithUserSpaceUnits";
 import { useStudioStore } from "./studio-store";
 import { StudioLayout } from "./StudioLayout";
@@ -27,6 +27,8 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
   const evaluationResult = useStudioStore((state) => state.evaluationResult);
   const environmentLayers = useStudioStore((state) => state.environmentLayers);
   const evaluationStatus = useStudioStore((state) => state.evaluationStatus);
+  const visibilityProbes = useStudioStore((state) => state.visibilityProbes);
+  const activeProbeId = useStudioStore((state) => state.activeProbeId);
   const [saveOpen, setSaveOpen] = useState(false);
   const [nickname, setNickname] = useState("");
   const [role, setRole] = useState<"" | ParticipantRole>("");
@@ -111,6 +113,7 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
       placedUnits,
       evaluationResult,
       environmentLayers,
+      analysisState: { visibilityProbes, activeProbeId, spatialAnalysisParameters: new LocalStorageAnalysisRepository().load(activeProject.id).spatialAnalysisParameters },
       createdAt: now,
       updatedAt: now,
       schemaVersion: "0.2.0",
@@ -122,7 +125,8 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
       projectId: activeProject.id,
       designId,
       baseVersionId: version.id,
-      placedUnits
+      placedUnits,
+      analysisState: { visibilityProbes, activeProbeId, spatialAnalysisParameters: new LocalStorageAnalysisRepository().load(activeProject.id).spatialAnalysisParameters }
     });
     setVersionContext(designId, revision.id);
 

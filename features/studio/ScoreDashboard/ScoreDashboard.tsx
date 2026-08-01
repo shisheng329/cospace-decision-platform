@@ -62,7 +62,7 @@ export function ScoreDashboard({ project }: { project: Project }) {
   const overall = complete ? evaluationResult?.overallScore : null;
   const availableLayerCount = getAvailableEvaluationLayers(environmentLayers).length;
   const statusText = complete
-    ? (locale === "zh" ? "platform_v2 五维十二指标评估" : "platform_v2 evaluation: 5 dimensions, 12 indicators")
+    ? (locale === "zh" ? "五维十二指标综合评估" : "Five-dimension, twelve-indicator evaluation")
     : (locale === "zh"
         ? `已完成 ${evaluationResult?.completion.completedIndicators ?? 0}/12 项；缺失指标不会折算为 0 分。`
         : `${evaluationResult?.completion.completedIndicators ?? 0}/12 indicators complete; missing results are not shown as zero.`);

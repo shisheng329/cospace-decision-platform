@@ -49,13 +49,6 @@ export function LayerPanel({ project }: { project: Project }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-white" data-testid="analysis-layer-panel">
-      <div className="shrink-0 border-b border-slate-200 px-3 py-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-bold text-slate-800">{locale === "zh" ? "空间分析" : "Spatial analysis"}</span>
-        </div>
-        <p className="mt-1 text-[10px] leading-4 text-slate-500">{locale === "zh" ? "主分析图层单选；辅助显示可独立开关。" : "One primary analysis layer; auxiliary displays remain independent."}</p>
-      </div>
-
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
         <fieldset className="space-y-1.5">
           <legend className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{locale === "zh" ? "主图层" : "Primary layer"}</legend>
@@ -77,13 +70,7 @@ export function LayerPanel({ project }: { project: Project }) {
             );
           })}
         </fieldset>
-
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[10px] leading-4 text-amber-800" data-testid="score-only-notice">
-          <strong>{locale === "zh" ? "公共空间 / 交通流线" : "Public space / circulation"}</strong>
-          <span className="mt-0.5 block">{locale === "zh" ? "仅提供总体评分，暂不提供空间分布分析。" : "Overall scores only; spatial distribution analysis is not available."}</span>
-        </div>
-
-        {activeLayer ? (
+{activeLayer ? (
           <section className="space-y-2 border-t border-slate-200 pt-3" aria-label={locale === "zh" ? "图层详情" : "Layer details"}>
             <label className="block text-[10px] font-bold text-slate-600">
               <span className="flex justify-between"><span>{locale === "zh" ? "覆盖层透明度" : "Overlay opacity"}</span><span>{Math.round(opacity * 100)}%</span></span>
@@ -99,7 +86,6 @@ export function LayerPanel({ project }: { project: Project }) {
                 <div className="h-2 rounded-full bg-gradient-to-r from-sky-100 via-amber-300 to-rose-500" />
                 <div className="mt-1 flex justify-between text-[9px] text-slate-500"><span>{formatValue(result.min, result.unit)}</span><span>{formatValue(result.max, result.unit)}</span></div>
                 <p className="mt-1 text-[10px] font-semibold text-slate-700">{t(result.legend)}</p>
-                <p className="mt-1 text-[9px] text-slate-500"><strong>{result.provenance.source}</strong> · {t(result.provenance.precision)}</p>
               </div>
             ) : null}
           </section>

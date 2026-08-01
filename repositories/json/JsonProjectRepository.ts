@@ -6,6 +6,7 @@ import scoringRules from "@/data/templates/dtwin-student-community/scoring-rules
 import scoringTargets from "@/data/templates/dtwin-student-community/scoring-targets.json";
 import simulationRules from "@/data/templates/dtwin-student-community/simulation-rules.json";
 import site from "@/data/templates/dtwin-student-community/site.json";
+import spaceUnitCodeRegistry from "@/data/templates/dtwin-student-community/space-unit-codes.json";
 import spaceUnits from "@/data/templates/dtwin-student-community/space-units.json";
 import type { Project } from "@/domain/types";
 
@@ -26,6 +27,7 @@ export class JsonProjectRepository {
       boundary: undefined,
       baseUnits,
       spaceUnits,
+      spaceUnitCodeRegistry,
       scoringRuleSet: scoringRules,
       scoringTargets,
       simulationRuleSet: simulationRules,

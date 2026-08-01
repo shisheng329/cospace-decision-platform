@@ -194,6 +194,7 @@ export type PlacedSpaceUnit = {
   col: number;
   rotationDeg: number;
   locked?: boolean;
+  instanceNumber?: number;
 };
 
 export type BaseUnitPlacement = {
@@ -230,6 +231,13 @@ export type DesignLayout = {
   projectVersion: string;
   ruleSetVersion: string;
   simulationVersion: string;
+  nextInstanceNumberBySpaceUnitId?: Record<string, number>;
+};
+
+export type ProjectSpaceUnitCodeRegistry = {
+  projectId: string;
+  codeBySpaceUnitId: Record<string, string>;
+  reservedCodes: string[];
 };
 
 export type FormulaTemplate = {
@@ -519,6 +527,7 @@ export type Project = {
   boundary?: BoundaryConfig;
   baseUnits: BaseUnit[];
   spaceUnits: SpaceUnit[];
+  spaceUnitCodeRegistry: ProjectSpaceUnitCodeRegistry;
   scoringRuleSet: ScoringRuleSet;
   scoringTargets: ScoringTargetSet;
   simulationRuleSet: SimulationRuleSet;

@@ -134,13 +134,12 @@ export function StudioLayout({
 
   const resetLayout = useCallback(() => {
     setLayout(defaultWorkspaceLayout);
-    setViewMode(defaultWorkspaceLayout.viewMode);
     resetViewportScale();
     if (typeof window !== "undefined") {
       window.localStorage.setItem(studioWorkspaceLayoutStorageKey(project.id), JSON.stringify(defaultWorkspaceLayout));
     }
     onRestoreDefault();
-  }, [onRestoreDefault, project.id, resetViewportScale, setViewMode]);
+  }, [onRestoreDefault, project.id, resetViewportScale]);
 
   const leftColumn = `${layout.leftWidth}px`;
   const rightColumn = layout.rightCollapsed ? "44px" : "340px";

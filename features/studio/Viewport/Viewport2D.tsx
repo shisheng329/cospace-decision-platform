@@ -179,8 +179,8 @@ export function Viewport2D({ project }: { project: Project }) {
   const probeHandle = probeOrigin && probeDirection ? { x: probeOrigin.x + probeDirection.x * handleLengthPx, y: probeOrigin.y + probeDirection.z * handleLengthPx } : undefined;
 
   return (
-    <div ref={scrollRef} className={`h-full overflow-auto overscroll-contain p-6 pt-16 ${panning || dragDraft || headingDragging ? "cursor-grabbing" : "cursor-default"}`} onWheel={(event) => { event.preventDefault(); event.stopPropagation(); setViewportScale(viewportScale - event.deltaY * 0.001); }} onMouseDown={onMouseDown} onMouseMove={onMouseMove} onMouseUp={stopDragOrPan} onMouseLeave={() => { setHoverCell(undefined); stopDragOrPan(); }} style={{ touchAction: "none" }}>
-      <div className="fixed right-5 top-24 z-40 flex gap-1 rounded-md border border-slate-200 bg-white/95 p-1 text-[10px] shadow-sm">{(["grid", "unitOutlines", "unitNames"] as const).map((key) => <button key={key} type="button" aria-pressed={analysisAuxiliary[key]} onClick={() => toggleAnalysisAuxiliary(project, key)} className={`rounded px-2 py-1 font-semibold ${analysisAuxiliary[key] ? "bg-blue-50 text-blue-700" : "text-slate-500"}`}>{{ grid: locale === "zh" ? "网格" : "Grid", unitOutlines: locale === "zh" ? "轮廓" : "Outlines", unitNames: locale === "zh" ? "名称" : "Names" }[key]}</button>)}</div>
+    <div ref={scrollRef} className={`relative h-full overflow-auto overscroll-contain p-6 pt-16 ${panning || dragDraft || headingDragging ? "cursor-grabbing" : "cursor-default"}`} onWheel={(event) => { event.preventDefault(); event.stopPropagation(); setViewportScale(viewportScale - event.deltaY * 0.001); }} onMouseDown={onMouseDown} onMouseMove={onMouseMove} onMouseUp={stopDragOrPan} onMouseLeave={() => { setHoverCell(undefined); stopDragOrPan(); }} style={{ touchAction: "none" }}>
+      <div data-testid="canvas-display-controls" className="absolute right-3 top-3 z-40 flex gap-1 rounded-md border border-slate-200 bg-white/95 p-1 text-[10px] shadow-sm">{(["grid", "unitOutlines", "unitNames"] as const).map((key) => <button key={key} type="button" aria-pressed={analysisAuxiliary[key]} onClick={() => toggleAnalysisAuxiliary(project, key)} className={`rounded px-2 py-1 font-semibold ${analysisAuxiliary[key] ? "bg-blue-50 text-blue-700" : "text-slate-500"}`}>{{ grid: locale === "zh" ? "网格" : "Grid", unitOutlines: locale === "zh" ? "单元轮廓" : "Outlines", unitNames: locale === "zh" ? "单元代号" : "Codes" }[key]}</button>)}</div>
       <div className="mx-auto w-max rounded-lg border border-slate-300 bg-white p-5 shadow-panel" style={{ transform: `scale(${viewportScale})`, transformOrigin: "top center" }}>
         <div className="mb-3 flex items-center justify-between gap-4 text-xs text-slate-500"><span>2D Grid / {project.site.widthM}m x {project.site.heightM}m</span><span className={`rounded-full px-2 py-1 font-bold ${statusPillClass}`}>{statusLabel}</span></div>
         <div ref={gridRef} data-testid="studio-2d-grid" className="relative grid overflow-hidden border border-slate-300 bg-slate-50" onMouseMove={(event) => updateHoverFromPointer(event.clientX, event.clientY)} style={{ gridTemplateColumns: `repeat(${project.grid.cols}, ${cellPx}px)`, gridTemplateRows: `repeat(${project.grid.rows}, ${cellPx}px)` }}>
@@ -203,15 +203,10 @@ export function Viewport2D({ project }: { project: Project }) {
           {analysisAuxiliary.unitNames ? placedUnits.map((placed) => {
             const unit = getUnitByPlacement(project, placed);
             if (!unit) return null;
-            const cells = getPlacedCells(unit, placed);
-            const minRow = Math.min(...cells.map((cell) => cell.row));
-            const maxRow = Math.max(...cells.map((cell) => cell.row));
-            const minCol = Math.min(...cells.map((cell) => cell.col));
-            const maxCol = Math.max(...cells.map((cell) => cell.col));
-            const width = (maxCol - minCol + 1) * cellPx;
-            const height = (maxRow - minRow + 1) * cellPx;
-            if (width < cellPx || height < 18) return null;
-            return <div key={`label-${placed.id}`} data-testid="space-unit-name" className="pointer-events-none absolute z-[11] flex items-center justify-center px-1 text-center text-[8px] font-bold leading-3" style={{ left: minCol * cellPx, top: minRow * cellPx, width, height }}><span className={`max-w-full truncate rounded px-1 py-0.5 ${analysisActive ? "bg-white/90 text-slate-950 shadow" : "bg-slate-900/35 text-white"}`}>{placed.locked ? <Lock className="mr-0.5 inline" size={10} aria-hidden="true" /> : null}{t(unit.name)}</span></div>;
+            const anchor = getPlacementLabelCell(unit, placed);
+            const code = getPlacementDisplayCode(project, placed);
+            const details = `${t(unit.name)} · ${unit.category} · ${unit.footprint.w}×${unit.footprint.h} · ${unit.simulationGeometry.heightM}m · ${code}`;
+            return <div key={`label-${placed.id}`} data-testid="space-unit-code" aria-label={details} className="pointer-events-none absolute z-[11] flex items-center justify-center text-[9px] font-extrabold" style={{ left: anchor.col * cellPx, top: anchor.row * cellPx, width: cellPx, height: cellPx }}><span title={details} className={`rounded px-1 py-0.5 ${analysisActive ? "bg-white/95 text-slate-950 shadow" : "bg-slate-900/55 text-white"}`}>{placed.locked ? <Lock className="mr-0.5 inline" size={9} aria-hidden="true" /> : null}{code}</span></div>;
           }) : null}
           {candidatePreview.flatMap((preview) => {
             const unit = getUnitByPlacement(project, preview.placement);
@@ -234,3 +229,4 @@ export function Viewport2D({ project }: { project: Project }) {
     </div>
   );
 }
+import { getPlacementDisplayCode, getPlacementLabelCell } from "@/engines/placement-code-engine";

@@ -22,6 +22,7 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
   const setInitialLayout = useStudioStore((state) => state.setInitialLayout);
   const placedUnits = useStudioStore((state) => state.placedUnits);
   const activeLayoutId = useStudioStore((state) => state.activeLayoutId);
+  const nextInstanceNumberBySpaceUnitId = useStudioStore((state) => state.nextInstanceNumberBySpaceUnitId);
   const setVersionContext = useStudioStore((state) => state.setVersionContext);
   const evaluationResult = useStudioStore((state) => state.evaluationResult);
   const environmentLayers = useStudioStore((state) => state.environmentLayers);
@@ -29,7 +30,7 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
   const [saveOpen, setSaveOpen] = useState(false);
   const [nickname, setNickname] = useState("");
   const [role, setRole] = useState<"" | ParticipantRole>("");
-  const [title, setTitle] = useState("Untitled CoSpace layout");
+  const [title, setTitle] = useState("?????");
   const [saveMessage, setSaveMessage] = useState("");
 
   useEffect(() => {
@@ -39,9 +40,9 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
       const activeDesignId = revision?.designId;
       const design = activeDesignId ? repository.getDesign(activeDesignId) : undefined;
       const candidate = repository.getActiveCandidate(activeProject.id, activeDesignId);
-      setInitialLayout(activeProject, revision?.placedUnits ?? [], activeDesignId, revision?.id, candidate);
+      setInitialLayout(activeProject, revision?.placedUnits ?? [], activeDesignId, revision?.id, candidate, design?.nextInstanceNumberBySpaceUnitId);
       if (design) setTitle(design.title);
-      else setTitle("Untitled CoSpace layout");
+      else setTitle("?????");
       setSaveMessage("");
       return;
     }
@@ -59,7 +60,7 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
     const sourceUnits = revision?.placedUnits ?? design.placedUnits;
     const compatibleUnits = sourceUnits.filter((placed) => validUnitIds.has(placed.spaceUnitId));
     const candidate = repository.getActiveCandidate(activeProject.id, design.designId);
-    setInitialLayout(activeProject, compatibleUnits, design.designId, revision?.id, candidate);
+    setInitialLayout(activeProject, compatibleUnits, design.designId, revision?.id, candidate, design.nextInstanceNumberBySpaceUnitId);
     setTitle(design.title);
     if (compatibleUnits.length !== design.placedUnits.length) {
       setSaveMessage(locale === "zh" ? "\u65b9\u6848\u4e2d\u90e8\u5206\u65e7\u5355\u5143\u5df2\u5931\u6548\uff0c\u4ec5\u52a0\u8f7d\u4e86\u517c\u5bb9\u5355\u5143\u3002" : "Some saved units are unavailable; compatible units were loaded.");
@@ -69,17 +70,7 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
   }, [activeProject, initialLayoutId, locale, setInitialLayout]);
 
   function restoreDefaultLayout() {
-    const demo = activeProject.designLayouts[0];
-    if (!demo) {
-      setSaveMessage(locale === "zh" ? "\u5f53\u524d\u9879\u76ee\u6ca1\u6709\u53ef\u7528\u7684\u9ed8\u8ba4\u793a\u4f8b\u65b9\u6848\u3002" : "No default example is available for this project.");
-      return;
-    }
-    const confirmed = window.confirm(locale === "zh"
-      ? "\u6062\u590d\u9ed8\u8ba4\u5e03\u5c40\u5c06\u6e05\u7a7a\u5f53\u524d\u672a\u4fdd\u5b58\u5185\u5bb9\u3001\u590d\u4f4d\u5de5\u4f5c\u533a\u5e76\u8f7d\u5165\u793a\u4f8b\u65b9\u6848\u3002\u662f\u5426\u7ee7\u7eed\uff1f"
-      : "Restore defaults will clear unsaved work, reset the workspace, and load the example layout. Continue?");
-    if (!confirmed) return;
-    setInitialLayout(activeProject, demo.placedUnits, demo.designId);
-    setSaveMessage(locale === "zh" ? "\u5df2\u8f7d\u5165\u9ed8\u8ba4\u793a\u4f8b\u65b9\u6848\u3002" : "The default example layout has been loaded.");
+    setSaveMessage(locale === "zh" ? "?????????" : "Workspace layout restored.");
   }
 
   function saveDesign() {
@@ -99,9 +90,10 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
     const version = repository.saveDesign({
       designId,
       projectId: activeProject.id,
-      title: title.trim() || "Untitled CoSpace layout",
+      title: title.trim() || "?????",
       nickname: nickname.trim(),
       role: role || undefined,
+      nextInstanceNumberBySpaceUnitId,
       placedUnits,
       evaluationResult,
       environmentLayers,

@@ -47,7 +47,7 @@ describe("P1 spatial analysis UI", () => {
     return render(<LocaleProvider><div><LayerPanel project={project} /><Viewport2D project={project} /></div></LocaleProvider>);
   }
 
-  it("keeps the primary layer single-select and exposes score-only notices", () => {
+  it("keeps the primary layer single-select without duplicate score-only content", () => {
     render(<LocaleProvider><LayerPanel project={project} /></LocaleProvider>);
     fireEvent.click(screen.getByRole("radio", { name: /日照/ }));
     expect(useStudioStore.getState().activeAnalysisLayer).toBe("sunlight");
@@ -55,7 +55,7 @@ describe("P1 spatial analysis UI", () => {
     expect(useStudioStore.getState().activeAnalysisLayer).toBe("wind");
     expect(screen.getByRole("radio", { name: /日照/ })).not.toBeChecked();
     expect(screen.getByRole("radio", { name: /风环境/ })).toBeChecked();
-    expect(screen.getByTestId("score-only-notice")).toHaveTextContent("仅提供总体评分");
+    expect(screen.queryByTestId("score-only-notice")).not.toBeInTheDocument();
   });
 
   it("shows legend and opacity while keeping SpaceUnit outlines and names readable", () => {
@@ -64,7 +64,7 @@ describe("P1 spatial analysis UI", () => {
     expect(screen.getByTestId("analysis-legend")).toBeVisible();
     fireEvent.change(screen.getByLabelText("覆盖层透明度"), { target: { value: "0.7" } });
     expect(useStudioStore.getState().analysisOpacity).toBe(0.7);
-    expect(screen.getAllByTestId("space-unit-name").length).toBeGreaterThan(0);
+    expect(screen.getAllByTestId("space-unit-code").length).toBeGreaterThan(0);
     expect(screen.getAllByTestId("space-unit-fill")[0]).toHaveStyle({ opacity: "0.12" });
   });
 

@@ -3,7 +3,7 @@ import type { LocalizedText, SpaceUnit } from "@/domain/types";
 export const USER_SPACE_UNITS_STORAGE_KEY = "cospace.user-space-units.v1";
 export const USER_SPACE_UNITS_SCHEMA_VERSION = "1.0.0";
 
-type UserSpaceUnitRecord = {
+export type UserSpaceUnitRecord = {
   schemaVersion: string;
   projectId: string;
   unit: SpaceUnit;
@@ -103,8 +103,14 @@ function writeStorage(storage: UserSpaceUnitStorage) {
 }
 
 export class LocalStorageUserSpaceUnitRepository {
+  listRecords(projectId: string): UserSpaceUnitRecord[] {
+    return readStorage().records
+      .filter((record) => record.projectId === projectId)
+      .map((record) => ({ ...record, unit: { ...record.unit } }));
+  }
+
   listUnits(projectId: string): SpaceUnit[] {
-    return readStorage().records.filter((record) => record.projectId === projectId).map((record) => record.unit);
+    return this.listRecords(projectId).map((record) => record.unit);
   }
 
   saveUnit(projectId: string, unit: SpaceUnit): SpaceUnit {

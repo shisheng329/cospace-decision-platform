@@ -13,8 +13,23 @@ export type Design = {
   nickname: string;
   role?: ParticipantRole;
   currentVersionId: string;
+  origin: DesignOrigin;
+  ownerActorId?: string;
+  nextInstanceNumberBySpaceUnitId: Record<string, number>;
   createdAt: string;
   updatedAt: string;
+};
+
+export type DesignOrigin = "local" | "migration" | "example" | "system";
+
+export type DesignActor = {
+  id: string;
+  kind: "local-browser" | "authenticated";
+  manageProjectIds?: string[];
+};
+
+export type DesignPermissions = {
+  canDelete: boolean;
 };
 
 export type DesignVersionSource = "save" | "migration" | "restore" | "candidate";
@@ -30,7 +45,7 @@ export type DesignVersion = {
   evaluationResult?: EvaluationResult;
   environmentLayers?: EvaluationLayerResult[];
   createdAt: string;
-  schemaVersion: "1.0.0";
+  schemaVersion: "1.0.0" | "1.1.0";
   projectVersion: string;
   ruleSetVersion: string;
   simulationVersion: string;
@@ -76,11 +91,21 @@ export type DesignMigrationDiagnostics = {
   issues: string[];
 };
 
+export type PendingDesignCleanup = {
+  id: string;
+  kind: "design-delete";
+  projectId: string;
+  designId: string;
+  storageKeys: string[];
+  committedAt: string;
+};
+
 export type DesignStorageEnvelopeV1 = {
-  schemaVersion: "1.0.0";
+  schemaVersion: "1.1.0";
   designs: Design[];
   versions: DesignVersion[];
   workingRevisions: WorkingLayoutRevision[];
   candidates: CandidateLayout[];
+  pendingCleanup: PendingDesignCleanup[];
   migration: DesignMigrationDiagnostics;
 };

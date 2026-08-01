@@ -18,6 +18,11 @@ import { getRotatedFootprintCells } from "@/engines/geometry-engine";
 import { offsetPlacement, rotatePlacementAroundCenter } from "@/engines/grid-edit-engine";
 import { LegacySnapshotHistory, OperationHistory } from "@/engines/layout-history";
 import {
+  hydratePlacementInstanceNumbers,
+  mergePlacementCounters,
+  reservePlacementInstanceNumber
+} from "@/engines/placement-code-engine";
+import {
   applyLayoutTransaction,
   createLayoutTransaction,
   makeLayoutOperationId
@@ -48,6 +53,7 @@ type StudioState = {
   selectedPlacedId?: string;
   canvasInteractionMode: CanvasInteractionMode;
   placedUnits: PlacedSpaceUnit[];
+  nextInstanceNumberBySpaceUnitId: Record<string, number>;
   viewMode: ViewMode;
   rotationMode: boolean;
   viewportScale: number;
@@ -75,7 +81,7 @@ type StudioState = {
   canRedo: boolean;
   historyDepth: number;
   lastOperationStatus: LayoutOperationStatus;
-  setInitialLayout: (project: Project, initialPlacedUnits?: PlacedSpaceUnit[], activeLayoutId?: string, workingRevisionId?: string, candidate?: CandidateLayout) => void;
+  setInitialLayout: (project: Project, initialPlacedUnits?: PlacedSpaceUnit[], activeLayoutId?: string, workingRevisionId?: string, candidate?: CandidateLayout, nextInstanceNumberBySpaceUnitId?: Record<string, number>) => void;
   setVersionContext: (activeLayoutId: string, workingRevisionId: string) => void;
   selectSpaceUnit: (spaceUnitId?: string) => void;
   selectPlacedUnit: (placedId?: string) => void;
@@ -267,6 +273,7 @@ function commitTransaction(
   legacySnapshotHistory.record(before, result.placedUnits, transaction);
   useStudioStore.setState({
     placedUnits: result.placedUnits,
+    nextInstanceNumberBySpaceUnitId: mergePlacementCounters(useStudioStore.getState().nextInstanceNumberBySpaceUnitId, result.placedUnits),
     selectedPlacedId,
     selectedSpaceUnitId,
     contextMenu: { visible: false },
@@ -280,6 +287,7 @@ function commitTransaction(
 
 export const useStudioStore = create<StudioState>((set, get) => ({
   placedUnits: [],
+  nextInstanceNumberBySpaceUnitId: {},
   canvasInteractionMode: "select",
   viewMode: "2d",
   rotationMode: false,
@@ -298,10 +306,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   canRedo: false,
   historyDepth: 0,
   lastOperationStatus: "valid",
-  setInitialLayout: (project, initialPlacedUnits = [], activeLayoutId, workingRevisionId, candidate) => {
+  setInitialLayout: (project, initialPlacedUnits = [], activeLayoutId, workingRevisionId, candidate, initialCounter = {}) => {
     const preferences = new LocalStorageAnalysisRepository().load(project.id);
     const validUnitIds = new Set(project.spaceUnits.map((unit) => unit.id));
-    const placedUnits = initialPlacedUnits.filter((placed) => validUnitIds.has(placed.spaceUnitId));
+    const hydrated = hydratePlacementInstanceNumbers(
+      initialPlacedUnits.filter((placed) => validUnitIds.has(placed.spaceUnitId)),
+      { nextBySpaceUnitId: initialCounter }
+    );
+    const placedUnits = hydrated.placedUnits;
     const hydratedCandidate = candidate
       ? candidate.baseRevisionId === workingRevisionId
         ? revalidateCandidate(project, placedUnits, candidate)
@@ -310,6 +322,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     operationHistory.clear();
     legacySnapshotHistory.clear();
     set({
+      nextInstanceNumberBySpaceUnitId: hydrated.state.nextBySpaceUnitId,
       placedUnits,
       activeAnalysisLayer: preferences.activeLayer,
       analysisOpacity: preferences.opacity,
@@ -344,12 +357,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const selectedSpaceUnitId = get().selectedSpaceUnitId;
     const selectedUnit = project.spaceUnits.find((unit) => unit.id === selectedSpaceUnitId);
     if (!selectedUnit) return "invalid_by_rule";
+    const reserved = reservePlacementInstanceNumber(get().nextInstanceNumberBySpaceUnitId, selectedUnit.id);
     const placement: PlacedSpaceUnit = {
       id: makePlacedId("placed", selectedUnit.id),
       spaceUnitId: selectedUnit.id,
       row,
       col,
-      rotationDeg: 0
+      rotationDeg: 0,
+      instanceNumber: reserved.instanceNumber
     };
     return commitTransaction(project, createLayoutTransaction("Add SpaceUnit", [{
       id: makeLayoutOperationId("add"),
@@ -415,11 +430,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const source = get().clipboardPlacedUnit;
     const unit = findUnit(project, source);
     if (!source || !unit) return "not_found";
+    const reserved = reservePlacementInstanceNumber(get().nextInstanceNumberBySpaceUnitId, source.spaceUnitId);
     const id = makePlacedId("placed-copy", source.spaceUnitId);
     const unlockedSource = { ...source, locked: false };
     const candidates: PlacedSpaceUnit[] = cell
-      ? [{ ...unlockedSource, id, row: cell.row, col: cell.col }]
-      : Array.from({ length: 6 }, (_, index) => offsetPlacement(unlockedSource, id, index + 1));
+      ? [{ ...unlockedSource, id, row: cell.row, col: cell.col, instanceNumber: reserved.instanceNumber }]
+      : Array.from({ length: 6 }, (_, index) => ({ ...offsetPlacement(unlockedSource, id, index + 1), instanceNumber: reserved.instanceNumber }));
     const draft = candidates.find((candidate) => {
       const transaction = createLayoutTransaction("Validate paste", [{
         id: makeLayoutOperationId("add"),

@@ -752,7 +752,7 @@ export function ThreeModelCanvas({
   return (
     <div ref={hostRef} className={`relative overflow-hidden ${className}`}>
       {loading ? <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-white/75 text-xs font-semibold text-slate-500">Loading GLB...</div> : null}
-      {failed > 0 ? <div className="pointer-events-none absolute bottom-2 left-2 z-10 rounded bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-700">{failed} model fallback</div> : null}
+      {failed > 0 ? <div className="pointer-events-none absolute bottom-2 left-2 z-10 rounded bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-700">{failed} model unavailable</div> : null}
       {debugAvailable && !panelOpen ? (
         <button type="button" title="3D performance" onClick={() => setPanelOpen(true)} className="absolute right-2 top-2 z-20 rounded-md border border-slate-200 bg-white/90 px-2 py-1 text-[10px] font-bold text-slate-500 shadow-sm hover:bg-blue-50 hover:text-blue-700">3D stats</button>
       ) : null}

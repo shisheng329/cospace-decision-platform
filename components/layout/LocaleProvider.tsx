@@ -16,9 +16,6 @@ const storageKey = "cospace.locale";
 const uiText = {
   languageSwitch: { zh: "English", en: "中文" },
   guestMode: { zh: "访客模式", en: "Guest mode" },
-  mock: { zh: "mock", en: "mock" },
-  mockData: { zh: "Mock 数据", en: "Mock data" },
-  coDesignPhase: { zh: "方案共创阶段", en: "Co-design phase" },
   all: { zh: "全部", en: "All" },
   localProjects: { zh: "本地项目", en: "Local projects" },
   builtInTemplates: { zh: "内置模板", en: "Built-in templates" },

@@ -8,8 +8,8 @@ const evaluationMessages: Record<string, EvaluationMessage> = {
     en: "No outdoor cells are available for environmental evaluation."
   },
   VISIBILITY_FALLBACK_OUTDOOR_CELLS: {
-    zh: "未找到明确视点，已使用全部室外网格进行确定性简化评估。",
-    en: "No explicit viewpoints were found; all outdoor cells were used for a deterministic estimate."
+    zh: "未设置视点时，使用场地内的可用网格进行视线估算。",
+    en: "No explicit viewpoints were found; all outdoor cells were used for a visibility estimate."
   },
   SUNLIGHT_SIMPLIFIED_ESTIMATE: {
     zh: "日照为简化评估，不是 Ladybug 仿真结果。",

@@ -27,6 +27,15 @@ describe("Studio shortcuts", () => {
     cleanup();
   });
 
+  it("returns the canvas to select mode with Escape", () => {
+    useStudioStore.getState().setInitialLayout(project, []);
+    useStudioStore.getState().selectSpaceUnit(project.spaceUnits[0].id);
+    render(<LocaleProvider><StudioShortcutHarness project={project} /></LocaleProvider>);
+    expect(useStudioStore.getState().canvasInteractionMode).toBe("place_unit");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(useStudioStore.getState().canvasInteractionMode).toBe("select");
+  });
+
   it("executes rotate exactly once and ignores editable targets", () => {
     const unit = project.spaceUnits.find((candidate) => candidate.rotatable) ?? project.spaceUnits[0];
     const placement = { id: "shortcut-a", spaceUnitId: unit.id, row: 5, col: 5, rotationDeg: 0 };

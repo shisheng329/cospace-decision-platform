@@ -39,7 +39,7 @@ export function DesignDetailPage({ designId }: { designId: string }) {
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8">
-      <SectionTitle eyebrow="Design Detail" title={design.title} description={locale === "zh" ? "该页面读取 localStorage 中保存的 DesignLayout，用于 Prototype 0.1 的本地方案回看。" : "This page reads a DesignLayout from localStorage for Prototype 0.1 local review."} />
+      <SectionTitle eyebrow="Design Detail" title={design.title} description={locale === "zh" ? "查看当前浏览器中保存的方案记录。" : "Review the design record saved in this browser."} />
       <div className="grid gap-4 md:grid-cols-3">
         <Card className="p-4">
           <div className="text-xs font-bold uppercase tracking-widest text-slate-400">{locale === "zh" ? "提交者" : "Participant"}</div>
@@ -49,7 +49,7 @@ export function DesignDetailPage({ designId }: { designId: string }) {
         <Card className="p-4">
           <div className="text-xs font-bold uppercase tracking-widest text-slate-400">{locale === "zh" ? "综合评分" : "Overall score"}</div>
           <div className="mt-2 text-3xl font-extrabold text-blue-600">{design.evaluationResult?.overallScore === null || design.evaluationResult?.overallScore === undefined ? "--" : Number(design.evaluationResult.overallScore.toFixed(1))}</div>
-          <div className="mt-1 text-sm text-slate-500">{design.evaluationResult ? "platform_v2" : (locale === "zh" ? "旧版方案，尚未按当前配置评估" : "Legacy layout, not evaluated with the current configuration")}</div>
+          <div className="mt-1 text-sm text-slate-500">{design.evaluationResult ? "platform_v2" : (locale === "zh" ? "打开工作区后可按当前规则更新评分" : "Open in Studio to update scoring with the current rules")}</div>
         </Card>
         <Card className="p-4">
           <div className="text-xs font-bold uppercase tracking-widest text-slate-400">{ui("units")}</div>

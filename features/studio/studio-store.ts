@@ -32,6 +32,7 @@ import {
   acceptCandidateOperationAction,
   createDemoCandidateAction,
   rejectCandidateAction,
+  rejectCandidateOperationAction,
   restoreDesignVersionAction
 } from "./p0b-actions";
 
@@ -40,10 +41,12 @@ type ContextMenuState =
   | { visible: true; x: number; y: number; placedId?: string; cell?: { row: number; col: number } };
 
 type EvaluationStatus = "idle" | "calculating" | "partial" | "complete" | "failed";
+export type CanvasInteractionMode = "select" | "place_unit" | "visibility_probe_create" | "visibility_probe_edit" | "candidate_review";
 
 type StudioState = {
   selectedSpaceUnitId?: string;
   selectedPlacedId?: string;
+  canvasInteractionMode: CanvasInteractionMode;
   placedUnits: PlacedSpaceUnit[];
   viewMode: ViewMode;
   rotationMode: boolean;
@@ -66,6 +69,7 @@ type StudioState = {
   candidate?: CandidateLayout;
   candidatePreviewOpen: boolean;
   contextMenu: ContextMenuState;
+  hoveredCandidateOperationId?: string;
   clipboardPlacedUnit?: PlacedSpaceUnit;
   canUndo: boolean;
   canRedo: boolean;
@@ -75,6 +79,7 @@ type StudioState = {
   setVersionContext: (activeLayoutId: string, workingRevisionId: string) => void;
   selectSpaceUnit: (spaceUnitId?: string) => void;
   selectPlacedUnit: (placedId?: string) => void;
+  setCanvasInteractionMode: (mode: CanvasInteractionMode) => void;
   executeTransaction: (project: Project, transaction: LayoutTransaction, selectedPlacedId?: string) => LayoutOperationStatus;
   placeSpaceUnit: (project: Project, row: number, col: number) => LayoutOperationStatus;
   movePlacedSpaceUnit: (project: Project, placedId: string, row: number, col: number) => LayoutOperationStatus;
@@ -99,10 +104,12 @@ type StudioState = {
   editVisibilityProbe: () => void;
   deleteVisibilityProbe: (project: Project) => void;
   setContextMenu: (contextMenu: ContextMenuState) => void;
+  setHoveredCandidateOperationId: (operationId?: string) => void;
   recompute: (project: Project) => void;
   createDemoCandidate: (project: Project) => LayoutOperationStatus;
   acceptCandidateOperation: (project: Project, operationId: string) => LayoutOperationStatus;
   acceptAllCandidateOperations: (project: Project) => LayoutOperationStatus;
+  rejectCandidateOperation: (project: Project, operationId: string) => LayoutOperationStatus;
   rejectCandidate: () => void;
   exitCandidatePreview: () => void;
   restoreDesignVersion: (project: Project, version: DesignVersion) => LayoutOperationStatus;
@@ -139,7 +146,6 @@ function scheduleEvaluation(project: Project, placedUnits: PlacedSpaceUnit[]) {
   if (evaluationTimer) clearTimeout(evaluationTimer);
   useStudioStore.setState({
     evaluationResult: undefined,
-    environmentLayers: [],
     evaluationStatus: "calculating",
     evaluationRevision: runId,
     evaluationError: undefined
@@ -237,6 +243,7 @@ function applyHistoryStep(direction: "undo" | "redo", project: Project) {
     placedUnits,
     selectedPlacedId: undefined,
     selectedSpaceUnitId: undefined,
+      canvasInteractionMode: "select",
     contextMenu: { visible: false },
     lastOperationStatus: layoutsEqual(operationStep.placedUnits, legacyStep.placedUnits) ? "valid" : "invalid_transaction",
     ...historyState()
@@ -273,6 +280,7 @@ function commitTransaction(
 
 export const useStudioStore = create<StudioState>((set, get) => ({
   placedUnits: [],
+  canvasInteractionMode: "select",
   viewMode: "2d",
   rotationMode: false,
   viewportScale: 1,
@@ -312,6 +320,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       probeError: undefined,
       selectedPlacedId: undefined,
       selectedSpaceUnitId: undefined,
+      canvasInteractionMode: "select",
       clipboardPlacedUnit: undefined,
       evaluationResult: undefined,
       environmentLayers: [],
@@ -327,8 +336,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     scheduleEvaluation(project, placedUnits);
   },
   setVersionContext: (activeLayoutId, workingRevisionId) => set({ activeLayoutId, workingRevisionId }),
-  selectSpaceUnit: (spaceUnitId) => set({ selectedSpaceUnitId: spaceUnitId, selectedPlacedId: undefined, contextMenu: { visible: false } }),
-  selectPlacedUnit: (placedId) => set({ selectedPlacedId: placedId, selectedSpaceUnitId: undefined, contextMenu: { visible: false } }),
+  selectSpaceUnit: (spaceUnitId) => set({ selectedSpaceUnitId: spaceUnitId, selectedPlacedId: undefined, canvasInteractionMode: spaceUnitId ? "place_unit" : "select", visibilityProbeDraft: undefined, visibilityProbeMode: "idle", contextMenu: { visible: false } }),
+  selectPlacedUnit: (placedId) => set({ selectedPlacedId: placedId, selectedSpaceUnitId: undefined, canvasInteractionMode: "select", visibilityProbeDraft: undefined, visibilityProbeMode: "idle", contextMenu: { visible: false } }),
+  setCanvasInteractionMode: (mode) => set({ canvasInteractionMode: mode, selectedSpaceUnitId: mode === "place_unit" ? get().selectedSpaceUnitId : undefined, visibilityProbeDraft: mode === "visibility_probe_edit" ? get().visibilityProbeDraft : undefined, visibilityProbeMode: mode === "visibility_probe_create" ? "selecting" : mode === "visibility_probe_edit" ? "editing" : "idle", contextMenu: { visible: false } }),
   executeTransaction: (project, transaction, selectedPlacedId) => commitTransaction(project, transaction, selectedPlacedId),
   placeSpaceUnit: (project, row, col) => {
     const selectedSpaceUnitId = get().selectedSpaceUnitId;
@@ -431,7 +441,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
   undo: (project) => applyHistoryStep("undo", project),
   redo: (project) => applyHistoryStep("redo", project),
-  setViewMode: (viewMode) => set({ viewMode, rotationMode: viewMode === "2d" ? false : get().rotationMode }),
+  setViewMode: (viewMode) => set({ viewMode, rotationMode: viewMode === "2d" ? false : get().rotationMode, canvasInteractionMode: "select", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }),
   toggleRotationMode: () => set({ rotationMode: get().viewMode === "2d" ? false : !get().rotationMode }),
   setViewportScale: (scale) => set({ viewportScale: clampScale(scale) }),
   resetViewportScale: () => set({ viewportScale: 1, viewportResetToken: get().viewportResetToken + 1 }),
@@ -443,7 +453,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
     set({
       activeAnalysisLayer: layerId,
+      selectedSpaceUnitId: undefined,
       visibilityProbeMode: layerId === "visibility" && !state.visibilityProbe ? "selecting" : "idle",
+      canvasInteractionMode: layerId === "visibility" && !state.visibilityProbe ? "visibility_probe_create" : "select",
       visibilityProbeDraft: layerId === "visibility" ? state.visibilityProbeDraft : undefined,
       probeError: undefined
     });
@@ -464,7 +476,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       set({ probeError: result.warnings[0] ?? "PROBE_CELL_INVALID" });
       return;
     }
-    set({ visibilityProbeDraft: draft, visibilityProbeMode: "editing", probeError: undefined });
+    set({ visibilityProbeDraft: draft, visibilityProbeMode: "editing", canvasInteractionMode: "visibility_probe_edit", probeError: undefined });
   },
   updateVisibilityProbeDraft: (patch) => {
     const current = get().visibilityProbeDraft;
@@ -490,25 +502,28 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
   editVisibilityProbe: () => {
     const probe = get().visibilityProbe;
-    if (probe) set({ visibilityProbeDraft: { ...probe }, visibilityProbeMode: "editing", probeError: undefined });
+    if (probe) set({ visibilityProbeDraft: { ...probe }, visibilityProbeMode: "editing", canvasInteractionMode: "visibility_probe_edit", probeError: undefined });
   },
   deleteVisibilityProbe: (project) => {
     set({
       visibilityProbe: undefined,
       visibilityProbeDraft: undefined,
       visibilityProbeMode: get().activeAnalysisLayer === "visibility" ? "selecting" : "idle",
+      canvasInteractionMode: get().activeAnalysisLayer === "visibility" ? "visibility_probe_create" : "select",
       probeError: undefined,
       environmentLayers: get().environmentLayers.filter((layer) => layer.layerId !== "visibility")
     });
     persistAnalysisPreferences(project);
   },
   setContextMenu: (contextMenu) => set({ contextMenu }),
+  setHoveredCandidateOperationId: (operationId) => set({ hoveredCandidateOperationId: operationId }),
   recompute: (project) => scheduleEvaluation(project, get().placedUnits),
-  createDemoCandidate: (project) => createDemoCandidateAction(project, get, set),
+  createDemoCandidate: (project) => { const status = createDemoCandidateAction(project, get, set); if (status === "valid") set({ canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }); return status; },
   acceptCandidateOperation: (project, operationId) => acceptCandidateOperationAction(project, operationId, get, set),
   acceptAllCandidateOperations: (project) => acceptAllCandidateOperationsAction(project, get, set),
-  rejectCandidate: () => rejectCandidateAction(get, set),
-  exitCandidatePreview: () => set({ candidatePreviewOpen: false }),
+  rejectCandidateOperation: (project, operationId) => rejectCandidateOperationAction(project, operationId, get, set),
+  rejectCandidate: () => { rejectCandidateAction(get, set); set({ canvasInteractionMode: "select", hoveredCandidateOperationId: undefined }); },
+  exitCandidatePreview: () => set({ candidatePreviewOpen: false, canvasInteractionMode: "select", hoveredCandidateOperationId: undefined }),
   restoreDesignVersion: (project, version) => restoreDesignVersionAction(project, version, get, set)
 }));
 

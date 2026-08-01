@@ -77,6 +77,15 @@ export type GridCellRef = {
   col: number;
 };
 
+export type GridSurface = "road" | "ground" | "restricted" | "outside";
+
+export type GridSurfaceCell = GridCellRef & {
+  surface: GridSurface;
+  analysisEnabled?: boolean;
+  probeAllowed?: boolean;
+  visibilityTraversable?: boolean;
+};
+
 export type GridConfig = {
   id: string;
   mock?: boolean;
@@ -87,6 +96,7 @@ export type GridConfig = {
   allowOutOfBoundaryPlacement: boolean;
   allowedCells: GridCellRef[];
   blockedCells: GridCellRef[];
+  surfaceCells?: GridSurfaceCell[];
 };
 
 export type BoundaryConfig = {

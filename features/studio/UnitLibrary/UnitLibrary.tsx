@@ -35,7 +35,6 @@ export function UnitLibrary({ project }: { project: Project }) {
       <div className="border-b border-slate-200 px-3 py-2">
         <div className="flex items-center justify-between gap-2 text-[11px]">
           <span className="font-semibold text-slate-500">{locale === "zh" ? `可用单元 ${project.spaceUnits.length} 个` : `${project.spaceUnits.length} units available`}</span>
-          <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700">real assets</span>
         </div>
         <div className="mt-2 flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5">
           <Search size={15} className="text-slate-400" />

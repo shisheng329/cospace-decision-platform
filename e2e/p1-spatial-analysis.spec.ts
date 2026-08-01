@@ -51,8 +51,8 @@ test("P1 creates, directs, confirms, modifies, and deletes a 2D VisibilityProbe"
 
   await page.getByRole("button", { name: "确认视点并分析" }).click();
   await expect(page.getByTestId("visibility-fan")).toBeVisible();
-  await expect(page.getByRole("button", { name: "进入视点（P4 启用）" })).toBeDisabled();
-  await expect(page.getByTestId("analysis-layer-panel").getByText("简化包络级启发式分析，不是法规级或测绘级结果。", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /进入视点/ })).toHaveCount(0);
+  await expect(page.getByTestId("analysis-layer-panel").getByText(/视线分析基于当前布局包络/)).toBeVisible();
 
   await page.getByRole("button", { name: "修改视点" }).click();
   await page.getByLabel("视点高度 (m)").fill("1.2");
@@ -77,4 +77,15 @@ test("P1 creates, directs, confirms, modifies, and deletes a 2D VisibilityProbe"
   await expect(placement).toHaveAttribute("title", /90deg/);
   await page.getByRole("button", { name: "撤销布局操作" }).click();
   await expect(placement).toHaveAttribute("title", /0deg/);
+});
+test("P1.1 rejects one candidate operation without changing the formal layout", async ({ page }) => {
+  const formalCellCount = await page.locator("button[data-locked]").count();
+  await page.getByRole("button", { name: "生成候选方案" }).click();
+  const candidateOperation = page.locator("[data-candidate-operation]").first();
+  await expect(candidateOperation).toBeVisible();
+  await page.getByRole("button", { name: "拒绝", exact: true }).first().hover();
+  await expect(candidateOperation).toHaveClass(/ring-cyan-500/);
+  await page.getByRole("button", { name: "拒绝", exact: true }).first().click();
+  await expect(page.getByRole("button", { name: "接受", exact: true })).toHaveCount(1);
+  await expect(page.locator("button[data-locked]")).toHaveCount(formalCellCount);
 });

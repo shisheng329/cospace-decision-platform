@@ -85,6 +85,18 @@ export function resolveOutdoorAnalysisCells(context: EvaluationContext): Outdoor
     .sort((a, b) => a.row - b.row || a.col - b.col);
 }
 
+export function resolveLayerAnalysisCells(context: EvaluationContext): OutdoorAnalysisCell[] {
+  const buildingKeys = new Set(context.cells.building.map(key));
+  const landscapeKeys = new Set(context.cells.landscape.map(key));
+  const landscapeAttributes = landscapeAttributesByCell(context);
+  return context.cells.analysisSurface
+    .filter((cell) => !buildingKeys.has(key(cell)))
+    .map((cell) => {
+      const attributes = landscapeAttributes.get(key(cell)) ?? { greenRatio: 0, visualPermeability: 1, windBlockageFactor: 0 };
+      return { ...cell, source: landscapeKeys.has(key(cell)) ? "landscape" as const : "unoccupied_site" as const, ...attributes };
+    })
+    .sort((a, b) => a.row - b.row || a.col - b.col);
+}
 function buildingHeightMap(context: EvaluationContext): Map<string, number> {
   const result = new Map<string, number>();
   for (const instance of context.instances.filter((item) => item.baseUnit.category === "building")) {
@@ -348,15 +360,18 @@ function windLayer(options: { status: IndicatorStatus; cells: VectorGridResult["
 }
 export function evaluateEnvironment(context: EvaluationContext, parameters: ScoringParameterResolver): EnvironmentalEvaluationResult {
   const outdoorCells = resolveOutdoorAnalysisCells(context);
+  const layerCells = resolveLayerAnalysisCells(context);
   const sunlight = evaluateSunlight(context, parameters, outdoorCells);
   const wind = evaluateWind(context, parameters, outdoorCells);
   const visibility = evaluateVisibility(context, parameters, outdoorCells);
+  const layerSunlight = evaluateSunlight(context, parameters, layerCells);
+  const layerWind = evaluateWind(context, parameters, layerCells);
   return {
     indicators: { sunlight_v2: sunlight.indicator, wind_v2: wind.indicator, visual_permeability_v2: visibility.indicator },
     layers: [
-      greenLayer(outdoorCells),
-      sunlightLayer({ status: sunlight.indicator.status, cells: sunlight.cells, warnings: sunlight.indicator.warnings }),
-      windLayer({ status: wind.indicator.status, cells: wind.cells, warnings: wind.indicator.warnings })
+      greenLayer(layerCells),
+      sunlightLayer({ status: sunlight.indicator.status, cells: layerSunlight.cells, warnings: layerSunlight.indicator.warnings }),
+      windLayer({ status: wind.indicator.status, cells: layerWind.cells, warnings: layerWind.indicator.warnings })
     ],
     outdoorCells
   };

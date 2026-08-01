@@ -93,13 +93,13 @@ describe("P1 spatial analysis UI", () => {
     expect(useStudioStore.getState().visibilityProbe?.headingDeg).toBe(90);
     expect(screen.getByTestId("visibility-fan")).toBeVisible();
     expect(within(parameters).getByRole("button", { name: "修改视点" })).toBeVisible();
-    expect(within(parameters).getByRole("button", { name: "进入视点（P4 启用）" })).toBeDisabled();
+    expect(within(parameters).queryByRole("button", { name: /进入视点|Enter viewpoint/ })).toBeNull();
   });
 
   it("presents loading, empty, and error states", () => {
     useStudioStore.setState({ activeAnalysisLayer: "sunlight", environmentLayers: [], evaluationStatus: "calculating" });
     const { rerender } = render(<LocaleProvider><LayerPanel project={project} /></LocaleProvider>);
-    expect(screen.getByRole("status")).toHaveTextContent("正在重新计算");
+    expect(screen.getByRole("status")).toHaveTextContent("正在更新空间分析");
 
     useStudioStore.setState({ evaluationStatus: "complete" });
     rerender(<LocaleProvider><LayerPanel project={project} /></LocaleProvider>);

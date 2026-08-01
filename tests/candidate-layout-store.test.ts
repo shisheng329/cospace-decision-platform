@@ -51,6 +51,16 @@ describe("candidate layout store", () => {
     expect(candidate?.baseRevisionId).toBe(useStudioStore.getState().workingRevisionId);
   });
 
+  it("rejects one candidate operation without writing layout history and revalidates the remainder", () => {
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const first = useStudioStore.getState().candidate!.operations[0];
+    expect(useStudioStore.getState().rejectCandidateOperation(project, first.operation.id)).toBe("valid");
+    expect(useStudioStore.getState().placedUnits).toEqual([]);
+    expect(useStudioStore.getState().historyDepth).toBe(0);
+    expect(useStudioStore.getState().candidate?.operations[0].state).toBe("rejected");
+    expect(useStudioStore.getState().candidate?.operations[1]).toMatchObject({ state: "pending", validationStatus: "valid" });
+  });
+
   it("rejects and marks stale candidates without changing the working layout", () => {
     useStudioStore.getState().createDemoCandidate(project);
     useStudioStore.getState().rejectCandidate();

@@ -16,8 +16,8 @@ export function ScoringRulesPage({ project }: { project: Project }) {
           eyebrow={locale === "zh" ? "评分" : "Scoring"}
           title={locale === "zh" ? "评分规则" : "Scoring rules"}
           description={locale === "zh"
-            ? "platform_v2 的五维十二指标、权重、公式 ID 与参数引用均来自正式 Excel 配置；日照、通风和视觉通透性当前采用确定性简化评估。"
-            : "The platform_v2 dimensions, indicators, weights, formula IDs, and parameter references come from the authoritative workbook. Sunlight, wind, and visibility currently use deterministic simplified evaluation."}
+            ? "查看空间方案评估使用的维度、指标、权重、公式引用与参数。"
+            : "Review the dimensions, indicators, weights, formula references, and parameters used to evaluate spatial layouts."}
         />
         <div className="mb-4 flex flex-wrap gap-2 text-xs text-slate-500">
           <span className="rounded-full bg-blue-50 px-3 py-1 font-bold text-blue-700">{project.scoringRuleSet.formulaVersion}</span>

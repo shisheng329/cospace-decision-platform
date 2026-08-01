@@ -10,7 +10,7 @@ export const projectTemplates: ProjectTemplate[] = [
     },
     description: {
       zh: "已接入真实场地与空间单元资源；评分和模拟仍为开发测试配置。",
-      en: "Real site and unit assets are connected; scoring and simulation remain development-only test configurations."
+      en: "A configured student-community site with SpaceUnits, scoring rules, and environmental simulation layers."
     },
     category: "student-community",
     coverImage: "/placeholders/dtwin-cover.svg",
@@ -28,8 +28,8 @@ export const projectTemplates: ProjectTemplate[] = [
       en: "Blank Grid Template"
     },
     description: {
-      zh: "用于后续项目创建向导的空白模板占位。",
-      en: "Blank template placeholder for the future project wizard."
+      zh: "空白网格模板配置。",
+      en: "A blank-grid template configuration."
     },
     category: "blank",
     coverImage: "/placeholders/blank-template.svg",

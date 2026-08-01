@@ -5,6 +5,7 @@ import type { MouseEvent as ReactMouseEvent } from "react";
 import type { PlacementStatus, Project } from "@/domain/types";
 import { Lock } from "lucide-react";
 import { getPlacedCells, getRotatedFootprintCells, validatePlacement } from "@/engines/geometry-engine";
+import { resolveGridSurface } from "@/engines/grid-surface-engine";
 import { getCandidatePreview } from "@/engines/candidate-layout-engine";
 import { headingToWorldVector } from "@/engines/visibility-analysis-engine";
 import { useLocale } from "@/components/layout/LocaleProvider";
@@ -34,6 +35,8 @@ export function Viewport2D({ project }: { project: Project }) {
   const placedUnits = useStudioStore((state) => state.placedUnits);
   const selectedSpaceUnitId = useStudioStore((state) => state.selectedSpaceUnitId);
   const selectedPlacedId = useStudioStore((state) => state.selectedPlacedId);
+  const canvasInteractionMode = useStudioStore((state) => state.canvasInteractionMode);
+  const hoveredCandidateOperationId = useStudioStore((state) => state.hoveredCandidateOperationId);
   const viewportScale = useStudioStore((state) => state.viewportScale);
   const activeAnalysisLayer = useStudioStore((state) => state.activeAnalysisLayer);
   const analysisOpacity = useStudioStore((state) => state.analysisOpacity);
@@ -45,12 +48,14 @@ export function Viewport2D({ project }: { project: Project }) {
   const candidate = useStudioStore((state) => state.candidate);
   const candidatePreviewOpen = useStudioStore((state) => state.candidatePreviewOpen);
   const setViewportScale = useStudioStore((state) => state.setViewportScale);
+  const toggleAnalysisAuxiliary = useStudioStore((state) => state.toggleAnalysisAuxiliary);
   const placeSpaceUnit = useStudioStore((state) => state.placeSpaceUnit);
   const movePlacedSpaceUnit = useStudioStore((state) => state.movePlacedSpaceUnit);
   const selectPlacedUnit = useStudioStore((state) => state.selectPlacedUnit);
   const setContextMenu = useStudioStore((state) => state.setContextMenu);
   const selectProbeCell = useStudioStore((state) => state.selectVisibilityProbeCell);
   const updateProbeDraft = useStudioStore((state) => state.updateVisibilityProbeDraft);
+  const setHoveredCandidateOperationId = useStudioStore((state) => state.setHoveredCandidateOperationId);
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const panRef = useRef<{ x: number; y: number; left: number; top: number } | undefined>(undefined);
@@ -61,9 +66,11 @@ export function Viewport2D({ project }: { project: Project }) {
   const [panning, setPanning] = useState(false);
   const [headingDragging, setHeadingDragging] = useState(false);
   const selectedUnit = project.spaceUnits.find((unit) => unit.id === selectedSpaceUnitId);
-  const previewPlacement = selectedUnit && hoverCell && !dragDraft ? { id: "__preview", row: hoverCell.row, col: hoverCell.col, rotationDeg: 0 } : undefined;
+  const previewPlacement = canvasInteractionMode === "place_unit" && selectedUnit && hoverCell && !dragDraft ? { id: "__preview", row: hoverCell.row, col: hoverCell.col, rotationDeg: 0 } : undefined;
   const previewStatus = selectedUnit && previewPlacement ? validatePlacement(project, placedUnits, selectedUnit, previewPlacement) : undefined;
   const previewCells = selectedUnit ? getRotatedFootprintCells(selectedUnit, 0) : [];
+
+  const surfaceByCell = useMemo(() => new Map(resolveGridSurface(project).map((cell) => [`${cell.row}:${cell.col}`, cell])), [project]);
 
   const occupiedByCell = useMemo(() => {
     const map = new Map<string, string>();
@@ -92,11 +99,12 @@ export function Viewport2D({ project }: { project: Project }) {
   }
   function updateHoverFromPointer(clientX: number, clientY: number) { setHoverCell(getCellFromPointer(clientX, clientY)); }
   function onCellClick(row: number, col: number) {
-    if (activeAnalysisLayer === "visibility" && visibilityProbeMode === "selecting") {
+    if (canvasInteractionMode === "candidate_review") return;
+    if (canvasInteractionMode === "visibility_probe_create" && visibilityProbeMode === "selecting") {
       selectProbeCell(project, row, col);
       return;
     }
-    if (selectedSpaceUnitId) { placeSpaceUnit(project, row, col); return; }
+    if (canvasInteractionMode === "place_unit" && selectedSpaceUnitId) { placeSpaceUnit(project, row, col); return; }
     selectPlacedUnit(occupiedByCell.get(`${row}:${col}`));
   }
   function onMouseDown(event: ReactMouseEvent<HTMLDivElement>) {
@@ -111,7 +119,7 @@ export function Viewport2D({ project }: { project: Project }) {
     if (!placed) return;
     event.stopPropagation();
     selectPlacedUnit(placedId);
-    if (placed.locked) return;
+    if (placed.locked || canvasInteractionMode !== "select") return;
     dragRef.current = { placedId, startX: event.clientX, startY: event.clientY, offsetRow: cell.row - placed.row, offsetCol: cell.col - placed.col, dragging: false };
   }
   function updateHeading(clientX: number, clientY: number) {
@@ -172,13 +180,15 @@ export function Viewport2D({ project }: { project: Project }) {
 
   return (
     <div ref={scrollRef} className={`h-full overflow-auto overscroll-contain p-6 pt-16 ${panning || dragDraft || headingDragging ? "cursor-grabbing" : "cursor-default"}`} onWheel={(event) => { event.preventDefault(); event.stopPropagation(); setViewportScale(viewportScale - event.deltaY * 0.001); }} onMouseDown={onMouseDown} onMouseMove={onMouseMove} onMouseUp={stopDragOrPan} onMouseLeave={() => { setHoverCell(undefined); stopDragOrPan(); }} style={{ touchAction: "none" }}>
+      <div className="fixed right-5 top-24 z-40 flex gap-1 rounded-md border border-slate-200 bg-white/95 p-1 text-[10px] shadow-sm">{(["grid", "unitOutlines", "unitNames"] as const).map((key) => <button key={key} type="button" aria-pressed={analysisAuxiliary[key]} onClick={() => toggleAnalysisAuxiliary(project, key)} className={`rounded px-2 py-1 font-semibold ${analysisAuxiliary[key] ? "bg-blue-50 text-blue-700" : "text-slate-500"}`}>{{ grid: locale === "zh" ? "网格" : "Grid", unitOutlines: locale === "zh" ? "轮廓" : "Outlines", unitNames: locale === "zh" ? "名称" : "Names" }[key]}</button>)}</div>
       <div className="mx-auto w-max rounded-lg border border-slate-300 bg-white p-5 shadow-panel" style={{ transform: `scale(${viewportScale})`, transformOrigin: "top center" }}>
         <div className="mb-3 flex items-center justify-between gap-4 text-xs text-slate-500"><span>2D Grid / {project.site.widthM}m x {project.site.heightM}m</span><span className={`rounded-full px-2 py-1 font-bold ${statusPillClass}`}>{statusLabel}</span></div>
         <div ref={gridRef} data-testid="studio-2d-grid" className="relative grid overflow-hidden border border-slate-300 bg-slate-50" onMouseMove={(event) => updateHoverFromPointer(event.clientX, event.clientY)} style={{ gridTemplateColumns: `repeat(${project.grid.cols}, ${cellPx}px)`, gridTemplateRows: `repeat(${project.grid.rows}, ${cellPx}px)` }}>
           {Array.from({ length: project.grid.rows * project.grid.cols }).map((_, index) => {
             const row = Math.floor(index / project.grid.cols); const col = index % project.grid.cols;
             const blocked = project.grid.blockedCells.some((cell) => cell.row === row && cell.col === col);
-            return <button key={`${row}-${col}`} type="button" onClick={() => onCellClick(row, col)} onContextMenu={(event) => { event.preventDefault(); const placedId = occupiedByCell.get(`${row}:${col}`); if (placedId) selectPlacedUnit(placedId); setContextMenu({ visible: true, x: event.clientX, y: event.clientY, placedId, cell: { row, col } }); }} className={`relative z-0 text-[9px] ${analysisAuxiliary.grid ? "border border-slate-200" : "border border-transparent"} ${blocked ? "bg-slate-300 text-slate-500" : activeAnalysisLayer === "visibility" && visibilityProbeMode === "selecting" ? "bg-white hover:bg-violet-100" : "bg-white hover:bg-blue-50"}`} style={{ width: cellPx, height: cellPx }}>{project.grid.showCellLabels && analysisAuxiliary.grid ? `${row + 1}-${col + 1}` : ""}</button>;
+            const isRoad = surfaceByCell.get(`${row}:${col}`)?.surface === "road";
+            return <button key={`${row}-${col}`} type="button" onClick={() => onCellClick(row, col)} onContextMenu={(event) => { event.preventDefault(); const placedId = occupiedByCell.get(`${row}:${col}`); if (placedId) selectPlacedUnit(placedId); setContextMenu({ visible: true, x: event.clientX, y: event.clientY, placedId, cell: { row, col } }); }} className={`relative z-0 text-[9px] ${analysisAuxiliary.grid ? "border border-slate-200" : "border border-transparent"} ${isRoad ? "bg-slate-100 text-slate-400" : blocked ? "bg-slate-300 text-slate-500" : activeAnalysisLayer === "visibility" && visibilityProbeMode === "selecting" ? "bg-white hover:bg-violet-100" : "bg-white hover:bg-blue-50"}`} style={{ width: cellPx, height: cellPx }}>{project.grid.showCellLabels && analysisAuxiliary.grid ? `${row + 1}-${col + 1}` : ""}</button>;
           })}
 
           {placedUnits.flatMap((placed) => { const unit = getUnitByPlacement(project, placed); if (!unit) return []; const color = getUnitDisplayColor(unit); return getPlacedCells(unit, placed).map((cell) => <div key={`fill-${placed.id}-${cell.row}-${cell.col}`} data-testid="space-unit-fill" className="pointer-events-none absolute z-[4]" style={{ left: cell.col * cellPx, top: cell.row * cellPx, width: cellPx, height: cellPx, backgroundColor: color, opacity: analysisActive ? 0.12 : 1 }} />); })}
@@ -188,11 +198,30 @@ export function Viewport2D({ project }: { project: Project }) {
           {visibilityResult?.cells.map((cell) => <div key={`visibility-cell-${cell.row}-${cell.col}`} data-visibility-class={cell.classification} className="pointer-events-none absolute z-[5]" style={{ left: cell.col * cellPx, top: cell.row * cellPx, width: cellPx, height: cellPx, backgroundColor: cell.classification === "visible" ? `rgba(16,185,129,${analysisOpacity * 0.35})` : cell.classification === "partial" ? `rgba(245,158,11,${analysisOpacity * 0.45})` : `rgba(244,63,94,${analysisOpacity * 0.5})` }} />)}
           {visibilityResult && probeOrigin ? <svg data-testid="visibility-fan" className="pointer-events-none absolute inset-0 z-[7]" width={project.grid.cols * cellPx} height={project.grid.rows * cellPx} viewBox={`0 0 ${project.grid.cols * cellPx} ${project.grid.rows * cellPx}`}>{visibilityResult.rays.slice(0, -1).map((ray, index) => { const next = visibilityResult.rays[index + 1]; const points = `${probeOrigin.x},${probeOrigin.y} ${ray.end.x / project.grid.cellSizeM * cellPx},${ray.end.z / project.grid.cellSizeM * cellPx} ${next.end.x / project.grid.cellSizeM * cellPx},${next.end.z / project.grid.cellSizeM * cellPx}`; const tone = ray.classification === "visible" ? "#10b981" : ray.classification === "partial" ? "#f59e0b" : "#f43f5e"; return <polygon key={`fan-${ray.headingDeg}-${index}`} points={points} fill={tone} fillOpacity={analysisOpacity * 0.45} stroke={tone} strokeOpacity="0.55" strokeWidth="0.5" />; })}</svg> : null}
 
-          {placedUnits.flatMap((placed) => { const unit = getUnitByPlacement(project, placed); if (!unit) return []; const isDragging = dragDraft?.placedId === placed.id; const dominantBlocker = visibilityResult?.dominantBlockingPlacementId === placed.id; return getPlacedCells(unit, placed).map((cell, index) => <button key={`${placed.id}-${cell.row}-${cell.col}`} type="button" aria-label={`${t(unit.name)}${placed.locked ? (locale === "zh" ? "（已锁定）" : " (locked)") : ""}`} data-locked={placed.locked ? "true" : "false"} data-placement-root={index === 0 ? placed.id : undefined} onMouseDown={(event) => onPlacedMouseDown(event, placed.id, cell)} onClick={(event) => { event.stopPropagation(); if (suppressClickRef.current) { suppressClickRef.current = false; return; } selectPlacedUnit(placed.id); }} onContextMenu={(event) => { event.preventDefault(); selectPlacedUnit(placed.id); setContextMenu({ visible: true, x: event.clientX, y: event.clientY, placedId: placed.id }); }} className={`absolute z-10 flex items-center justify-center text-center text-[8px] font-bold leading-3 shadow-sm ${analysisAuxiliary.unitOutlines ? "border-2" : "border border-transparent"} ${dominantBlocker ? "border-rose-600 ring-2 ring-rose-300" : selectedPlacedId === placed.id ? "border-slate-950 ring-1 ring-slate-900/20" : analysisActive ? "border-slate-700/80" : "border-white/70"} ${isDragging ? "opacity-35" : ""}`} style={{ left: cell.col * cellPx, top: cell.row * cellPx, width: cellPx, height: cellPx, backgroundColor: "transparent", color: analysisActive ? "#0f172a" : "white" }} title={`${t(unit.name)} / ${placed.rotationDeg}deg${placed.locked ? " / locked" : ""}`}>{index === 0 && analysisAuxiliary.unitNames ? <span data-testid="space-unit-name" className={`flex items-center gap-0.5 rounded px-1 py-0.5 ${analysisActive ? "bg-white/90 text-slate-950 shadow" : "bg-slate-900/35 text-white"}`}>{placed.locked ? <Lock size={10} aria-hidden="true" /> : null}<span className="line-clamp-2">{t(unit.name)}</span></span> : null}</button>); })}
+          {placedUnits.flatMap((placed) => { const unit = getUnitByPlacement(project, placed); if (!unit) return []; const isDragging = dragDraft?.placedId === placed.id; const dominantBlocker = visibilityResult?.dominantBlockingPlacementId === placed.id; return getPlacedCells(unit, placed).map((cell, index) => <button key={`${placed.id}-${cell.row}-${cell.col}`} type="button" aria-label={`${t(unit.name)}${placed.locked ? (locale === "zh" ? "（已锁定）" : " (locked)") : ""}`} data-locked={placed.locked ? "true" : "false"} data-placement-root={index === 0 ? placed.id : undefined} onMouseDown={(event) => onPlacedMouseDown(event, placed.id, cell)} onClick={(event) => { event.stopPropagation(); if (suppressClickRef.current) { suppressClickRef.current = false; return; } selectPlacedUnit(placed.id); }} onContextMenu={(event) => { event.preventDefault(); selectPlacedUnit(placed.id); setContextMenu({ visible: true, x: event.clientX, y: event.clientY, placedId: placed.id }); }} className={`absolute z-10 flex items-center justify-center text-center text-[8px] font-bold leading-3 shadow-sm ${analysisAuxiliary.unitOutlines ? "border-2" : "border border-transparent"} ${dominantBlocker ? "border-rose-600 ring-2 ring-rose-300" : selectedPlacedId === placed.id ? "border-slate-950 ring-1 ring-slate-900/20" : analysisActive ? "border-slate-700/80" : "border-white/70"} ${isDragging ? "opacity-35" : ""}`} style={{ left: cell.col * cellPx, top: cell.row * cellPx, width: cellPx, height: cellPx, backgroundColor: "transparent", color: analysisActive ? "#0f172a" : "white" }} title={`${t(unit.name)} / ${placed.rotationDeg}deg${placed.locked ? " / locked" : ""}`}></button>); })}
 
-          {candidatePreview.flatMap((preview) => { const unit = getUnitByPlacement(project, preview.placement); if (!unit) return []; const tone = !preview.valid ? "border-amber-500 bg-amber-400/25" : preview.phase === "before" ? "border-rose-500 bg-rose-400/20" : "border-cyan-500 bg-cyan-400/30"; return getPlacedCells(unit, preview.placement).map((cell) => <div key={`candidate-${preview.operationId}-${preview.phase}-${cell.row}-${cell.col}`} data-candidate-operation={preview.operationId} data-candidate-phase={preview.phase} className={`pointer-events-none absolute z-20 border-2 border-dashed ${tone}`} style={{ left: cell.col * cellPx, top: cell.row * cellPx, width: cellPx, height: cellPx }} title={`Candidate ${preview.kind} ${preview.phase}`} />); })}
+          {analysisAuxiliary.unitNames ? placedUnits.map((placed) => {
+            const unit = getUnitByPlacement(project, placed);
+            if (!unit) return null;
+            const cells = getPlacedCells(unit, placed);
+            const minRow = Math.min(...cells.map((cell) => cell.row));
+            const maxRow = Math.max(...cells.map((cell) => cell.row));
+            const minCol = Math.min(...cells.map((cell) => cell.col));
+            const maxCol = Math.max(...cells.map((cell) => cell.col));
+            const width = (maxCol - minCol + 1) * cellPx;
+            const height = (maxRow - minRow + 1) * cellPx;
+            if (width < cellPx || height < 18) return null;
+            return <div key={`label-${placed.id}`} data-testid="space-unit-name" className="pointer-events-none absolute z-[11] flex items-center justify-center px-1 text-center text-[8px] font-bold leading-3" style={{ left: minCol * cellPx, top: minRow * cellPx, width, height }}><span className={`max-w-full truncate rounded px-1 py-0.5 ${analysisActive ? "bg-white/90 text-slate-950 shadow" : "bg-slate-900/35 text-white"}`}>{placed.locked ? <Lock className="mr-0.5 inline" size={10} aria-hidden="true" /> : null}{t(unit.name)}</span></div>;
+          }) : null}
+          {candidatePreview.flatMap((preview) => {
+            const unit = getUnitByPlacement(project, preview.placement);
+            if (!unit) return [];
+            const tone = !preview.valid ? "border-amber-500 bg-amber-400/25" : preview.phase === "before" ? "border-rose-500 bg-rose-400/20" : "border-cyan-500 bg-cyan-400/30";
+            const highlighted = hoveredCandidateOperationId === preview.operationId;
+            return getPlacedCells(unit, preview.placement).map((cell) => <div key={`candidate-${preview.operationId}-${preview.phase}-${cell.row}-${cell.col}`} data-candidate-operation={preview.operationId} data-candidate-phase={preview.phase} onMouseEnter={() => setHoveredCandidateOperationId(preview.operationId)} onMouseLeave={() => setHoveredCandidateOperationId(undefined)} className={`absolute z-20 border-2 border-dashed ${tone} ${highlighted ? "ring-2 ring-cyan-500 ring-offset-1" : ""}`} style={{ left: cell.col * cellPx, top: cell.row * cellPx, width: cellPx, height: cellPx }} title={`Candidate ${preview.kind} ${preview.phase}`} />);
+          })}
           {dragDraft && dragUnit ? dragCells.map((cell, index) => <div key={`drag-${cell.row}-${cell.col}`} className={`pointer-events-none absolute z-30 flex items-center justify-center border-2 text-center text-[8px] font-bold leading-3 ${dragDraft.status === "valid" ? "border-blue-500 bg-blue-500/70 text-white" : "border-rose-500 bg-rose-500/30 text-rose-800"}`} style={{ left: (dragDraft.col + cell.col) * cellPx, top: (dragDraft.row + cell.row) * cellPx, width: cellPx, height: cellPx }}>{index === 0 ? <span className="line-clamp-2 px-0.5">{t(dragUnit.name)}</span> : null}</div>) : null}
-          {selectedUnit && hoverCell && !dragDraft ? previewCells.map((cell) => <div key={`preview-${cell.row}-${cell.col}`} className={`pointer-events-none absolute z-20 border-2 ${previewStatus === "valid" ? "border-blue-500 bg-blue-500/20" : "border-rose-500 bg-rose-500/25"}`} style={{ left: (hoverCell.col + cell.col) * cellPx, top: (hoverCell.row + cell.row) * cellPx, width: cellPx, height: cellPx }} />) : null}
+          {canvasInteractionMode === "place_unit" && selectedUnit && hoverCell && !dragDraft ? previewCells.map((cell) => <div key={`preview-${cell.row}-${cell.col}`} className={`pointer-events-none absolute z-20 border-2 ${previewStatus === "valid" ? "border-blue-500 bg-blue-500/20" : "border-rose-500 bg-rose-500/25"}`} style={{ left: (hoverCell.col + cell.col) * cellPx, top: (hoverCell.row + cell.row) * cellPx, width: cellPx, height: cellPx }} />) : null}
 
           {activeAnalysisLayer === "visibility" && probeOrigin && probeHandle ? <>
             <div data-testid="visibility-probe-marker" className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-violet-700 shadow" style={{ left: probeOrigin.x, top: probeOrigin.y, width: 14, height: 14 }} />

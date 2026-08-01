@@ -10,17 +10,13 @@ import type {
 } from "@/domain/types";
 import { buildEvaluationContext } from "@/engines/evaluation-context";
 import { gridCellCenterToWorld } from "@/engines/grid-coordinate-engine";
+import { resolveProbeSurfaceCells, resolveVisibilityTraversalCells } from "@/engines/grid-surface-engine";
 
 const key = (cell: GridCellRef) => `${cell.row}:${cell.col}`;
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 export function resolveVisibilityAllowedCells(project: Project): GridCellRef[] {
-  if (project.grid.allowedCells.length > 0) return project.grid.allowedCells.map((cell) => ({ ...cell }));
-  const blocked = new Set(project.grid.blockedCells.map(key));
-  return Array.from({ length: project.grid.rows * project.grid.cols }, (_, index) => ({
-    row: Math.floor(index / project.grid.cols),
-    col: index % project.grid.cols
-  })).filter((cell) => !blocked.has(key(cell)));
+  return resolveProbeSurfaceCells(project);
 }
 
 export const VISIBILITY_HEADING_CONVENTION = "clockwise_from_north" as const;
@@ -58,13 +54,11 @@ export function validateVisibilityProbe(
 ): string[] {
   const errors: string[] = [];
   const probeKey = key(probe);
-  const allowed = new Set(resolveVisibilityAllowedCells(project).map(key));
-  const blocked = new Set(project.grid.blockedCells.map(key));
+  const allowed = new Set(resolveProbeSurfaceCells(project).map(key));
   const context = buildEvaluationContext(project, { placedUnits });
   const occupied = new Set(context.cells.occupied.map(key));
 
   if (!Number.isInteger(probe.row) || !Number.isInteger(probe.col) || !allowed.has(probeKey)) errors.push("PROBE_CELL_NOT_ALLOWED");
-  if (blocked.has(probeKey)) errors.push("PROBE_CELL_BLOCKED");
   if (occupied.has(probeKey)) errors.push("PROBE_CELL_OCCUPIED");
   if (!Number.isFinite(probe.eyeHeightM) || probe.eyeHeightM < 0.5 || probe.eyeHeightM > 3) errors.push("PROBE_EYE_HEIGHT_OUT_OF_RANGE");
   if (!Number.isFinite(probe.headingDeg)) errors.push("PROBE_HEADING_INVALID");
@@ -211,7 +205,7 @@ export function analyzeVisibilityProbe(
   const rayCount = Math.max(9, Math.ceil(probe.horizontalFovDeg / 5) + 1);
   const startHeading = probe.headingDeg - probe.horizontalFovDeg / 2;
   const obstacles = obstacleMap(project, placedUnits);
-  const allowed = new Set(resolveVisibilityAllowedCells(project).map(key));
+  const allowed = new Set(resolveVisibilityTraversalCells(project).map(key));
   const sampled = Array.from({ length: rayCount }, (_, index) => {
     const fraction = rayCount === 1 ? 0.5 : index / (rayCount - 1);
     return classifyRay({

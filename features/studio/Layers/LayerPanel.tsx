@@ -14,7 +14,7 @@ const fallbackNames: Record<PrimaryAnalysisLayer, { zh: string; en: string }> = 
   visibility: { zh: "视线分析", en: "Visibility probe" }
 };
 const primaryDescriptions: Record<PrimaryAnalysisLayer, { zh: string; en: string }> = {
-  "green-ratio": { zh: "BaseUnit 绿化属性的确定性标量网格。", en: "Deterministic scalar grid from BaseUnit greenery attributes." },
+  "green-ratio": { zh: "基于 BaseUnit 绿化属性生成的空间网格。", en: "Spatial grid derived from BaseUnit greenery attributes." },
   sunlight: { zh: "代表日简化包络日照时数。", en: "Envelope-level sunlight hours for the configured representative day." },
   wind: { zh: "主导风向、相对强度与简化遮挡向量。", en: "Prevailing direction, relative magnitude, and simplified blockage vectors." },
   visibility: { zh: "仅分析用户主动设置的 2D 视点；不同于场地级 S44 评分。", en: "Analyzes only a user-defined 2D probe; distinct from the site-level S44 score." }
@@ -52,7 +52,6 @@ export function LayerPanel({ project }: { project: Project }) {
       <div className="shrink-0 border-b border-slate-200 px-3 py-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-bold text-slate-800">{locale === "zh" ? "空间分析" : "Spatial analysis"}</span>
-          <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[9px] font-bold text-blue-700">P1 / deterministic</span>
         </div>
         <p className="mt-1 text-[10px] leading-4 text-slate-500">{locale === "zh" ? "主分析图层单选；辅助显示可独立开关。" : "One primary analysis layer; auxiliary displays remain independent."}</p>
       </div>
@@ -84,16 +83,6 @@ export function LayerPanel({ project }: { project: Project }) {
           <span className="mt-0.5 block">{locale === "zh" ? "仅提供总体评分，暂不提供空间分布分析。" : "Overall scores only; spatial distribution analysis is not available."}</span>
         </div>
 
-        <fieldset className="space-y-1.5 border-t border-slate-200 pt-3">
-          <legend className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{locale === "zh" ? "辅助显示" : "Auxiliary displays"}</legend>
-          {(["grid", "unitOutlines", "unitNames"] as const).map((key) => (
-            <label key={key} className="flex cursor-pointer items-center gap-2 text-xs text-slate-600">
-              <input type="checkbox" checked={auxiliary[key]} onChange={() => toggleAuxiliary(project, key)} />
-              {{ grid: locale === "zh" ? "网格" : "Grid", unitOutlines: locale === "zh" ? "单元轮廓" : "Unit outlines", unitNames: locale === "zh" ? "单元名称" : "Unit names" }[key]}
-            </label>
-          ))}
-        </fieldset>
-
         {activeLayer ? (
           <section className="space-y-2 border-t border-slate-200 pt-3" aria-label={locale === "zh" ? "图层详情" : "Layer details"}>
             <label className="block text-[10px] font-bold text-slate-600">
@@ -101,7 +90,7 @@ export function LayerPanel({ project }: { project: Project }) {
               <input aria-label={locale === "zh" ? "覆盖层透明度" : "Overlay opacity"} className="mt-1 w-full" type="range" min="0.1" max="0.9" step="0.05" value={opacity} onChange={(event) => setOpacity(project, Number(event.target.value))} />
             </label>
 
-            {evaluationStatus === "calculating" ? <div role="status" className="rounded-md bg-blue-50 px-2 py-2 text-[10px] text-blue-700">{locale === "zh" ? "正在重新计算确定性分析…" : "Recomputing deterministic analysis…"}</div> : null}
+            {evaluationStatus === "calculating" ? <div role="status" className="rounded-md bg-blue-50 px-2 py-2 text-[10px] text-blue-700">{locale === "zh" ? "正在更新空间分析…" : "Updating spatial analysis…"}</div> : null}
             {evaluationStatus === "failed" ? <div role="alert" className="rounded-md bg-rose-50 px-2 py-2 text-[10px] text-rose-700">{locale === "zh" ? "分析失败：" : "Analysis failed: "}{evaluationError}</div> : null}
             {evaluationStatus !== "calculating" && evaluationStatus !== "failed" && !available && activeLayer !== "visibility" ? <div className="rounded-md bg-slate-50 px-2 py-2 text-[10px] text-slate-500">{locale === "zh" ? "当前布局没有可显示的空间结果。" : "No spatial result is available for this layout."}</div> : null}
 
@@ -142,8 +131,7 @@ export function LayerPanel({ project }: { project: Project }) {
               </div>
             ) : null}
             {probeError ? <p role="alert" className="rounded bg-rose-100 px-2 py-1 text-[10px] text-rose-700">{probeError}</p> : null}
-            <button type="button" disabled className="w-full cursor-not-allowed rounded-md border border-slate-200 bg-slate-100 px-2 py-1.5 text-[10px] font-bold text-slate-400">{locale === "zh" ? "进入视点（P4 启用）" : "Enter viewpoint (enabled in P4)"}</button>
-            <p className="text-[9px] leading-4 text-violet-700">{locale === "zh" ? "简化包络级启发式分析，不是法规级或测绘级结果。" : "Simplified envelope-level heuristic analysis; not regulation- or survey-grade."}</p>
+            <p className="text-[9px] leading-4 text-violet-700">{locale === "zh" ? "视线分析基于当前布局包络与选定视点参数。" : "Visibility analysis uses the current layout envelope and the selected viewpoint parameters."}</p>
           </section>
         ) : null}
       </div>

@@ -95,7 +95,7 @@ export function createDemoCandidateAction(project: Project, read: ReadState, wri
     projectId: project.id,
     designId: read().activeLayoutId,
     baseRevisionId: baseRevision.id,
-    title: "Local optimization demo",
+    title: "Layout adjustment proposal",
     operations
   }));
   new LocalStorageDesignRepository().saveCandidate(candidate);
@@ -136,6 +136,30 @@ export function acceptCandidateOperationAction(
   return "valid";
 }
 
+export function rejectCandidateOperationAction(
+  project: Project,
+  operationId: string,
+  read: ReadState,
+  write: WriteState
+): LayoutOperationStatus {
+  const candidate = read().candidate;
+  if (!candidate) return "not_found";
+  if (candidate.status === "stale" || candidate.baseRevisionId !== read().workingRevisionId) return markStale(candidate, write);
+  const rejected: CandidateLayout = {
+    ...candidate,
+    operations: candidate.operations.map((item) => item.operation.id === operationId && (item.state === "pending" || item.state === "invalid")
+      ? { ...item, state: "rejected", validationStatus: undefined }
+      : item),
+    status: "partially_accepted",
+    updatedAt: new Date().toISOString()
+  };
+  const next = revalidateCandidate(project, read().placedUnits, rejected);
+  const hasPending = next.operations.some((item) => item.state === "pending" || item.state === "invalid");
+  const finalCandidate = { ...next, status: hasPending ? "partially_accepted" as const : "rejected" as const };
+  new LocalStorageDesignRepository().saveCandidate(finalCandidate);
+  write({ candidate: finalCandidate, candidatePreviewOpen: hasPending, lastOperationStatus: "valid" });
+  return "valid";
+}
 export function acceptAllCandidateOperationsAction(project: Project, read: ReadState, write: WriteState): LayoutOperationStatus {
   const candidate = read().candidate;
   if (!candidate) return "not_found";

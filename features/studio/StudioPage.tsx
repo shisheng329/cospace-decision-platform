@@ -62,7 +62,7 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
     setInitialLayout(activeProject, compatibleUnits, design.designId, revision?.id, candidate);
     setTitle(design.title);
     if (compatibleUnits.length !== design.placedUnits.length) {
-      setSaveMessage(locale === "zh" ? "\u65b9\u6848\u4e2d\u90e8\u5206\u65e7\u5355\u5143\u5df2\u5931\u6548\uff0c\u4ec5\u52a0\u8f7d\u4e86\u517c\u5bb9\u5355\u5143\u3002" : "Some legacy units are unavailable; only compatible units were loaded.");
+      setSaveMessage(locale === "zh" ? "\u65b9\u6848\u4e2d\u90e8\u5206\u65e7\u5355\u5143\u5df2\u5931\u6548\uff0c\u4ec5\u52a0\u8f7d\u4e86\u517c\u5bb9\u5355\u5143\u3002" : "Some saved units are unavailable; compatible units were loaded.");
     } else {
       setSaveMessage("");
     }

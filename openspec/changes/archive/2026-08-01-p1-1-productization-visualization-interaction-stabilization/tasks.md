@@ -28,6 +28,6 @@
 
 ## Governance
 
-- [ ] Archive this OpenSpec change with only required documentation synchronization.
-- [ ] Re-run strict OpenSpec validation, typecheck, and diff checks.
-- [ ] Create the dedicated archive commit and stop for manual acceptance.
+- [x] Archive this OpenSpec change with only required documentation synchronization.
+- [x] Re-run strict OpenSpec validation, typecheck, and diff checks.
+- [x] Create the dedicated archive commit and stop for manual acceptance.

@@ -42,7 +42,3 @@ export function resolveProbeSurfaceCells(project: Project): GridCellRef[] {
 export function resolveVisibilityTraversalCells(project: Project): GridCellRef[] {
   return resolveGridSurface(project).filter((cell) => cell.surface !== "outside" && cell.visibilityTraversable).map(({ row, col }) => ({ row, col }));
 }
-
-export function gridSurfaceAt(project: Project, cell: GridCellRef): ResolvedGridSurfaceCell | undefined {
-  return resolveGridSurface(project).find((candidate) => candidate.row === cell.row && candidate.col === cell.col);
-}

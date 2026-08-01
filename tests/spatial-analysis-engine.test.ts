@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PlacedSpaceUnit, Project, VisibilityProbe } from "@/domain/types";
 import { buildEvaluationContext } from "@/engines/evaluation-context";
-import { evaluateEnvironment } from "@/engines/environment-engine";
+import { evaluateEnvironment, resolveLayerAnalysisCells } from "@/engines/environment-engine";
 import { ScoringParameterResolver } from "@/engines/scoring-engine/platform-v2";
 import {
   analyzeVisibilityProbe,
@@ -33,7 +33,7 @@ function firstLegalProbeCell(project: Project, placedUnits: PlacedSpaceUnit[]) {
 }
 
 describe("P1 spatial analysis contracts", () => {
-  it("returns scalar grids over allowed outdoor cells and a vector wind grid", async () => {
+  it("returns scalar grids over the semantic analysis domain and a vector wind grid", async () => {
     const placedUnits: PlacedSpaceUnit[] = [
       { id: "building", spaceUnitId: "arch-study-knowledge", row: 1, col: 1, rotationDeg: 0 },
       { id: "landscape", spaceUnitId: "land-social-event", row: 7, col: 10, rotationDeg: 0 }
@@ -47,9 +47,9 @@ describe("P1 spatial analysis contracts", () => {
     expect(green?.kind).toBe("scalar-grid");
     expect(sunlight?.kind).toBe("scalar-grid");
     expect(wind?.kind).toBe("vector-grid");
-    expect(green?.cells).toHaveLength(result.outdoorCells.length);
-    expect(sunlight?.cells).toHaveLength(result.outdoorCells.length);
-    expect(wind?.cells).toHaveLength(result.outdoorCells.length);
+    expect(green?.cells).toHaveLength(resolveLayerAnalysisCells(context).length);
+    expect(sunlight?.cells).toHaveLength(resolveLayerAnalysisCells(context).length);
+    expect(wind?.cells).toHaveLength(resolveLayerAnalysisCells(context).length);
     expect(result.layers.every((layer) => layer.provenance.deterministic)).toBe(true);
     expect(result.layers.every((layer) => layer.provenance.source === "platform_v2")).toBe(true);
   });

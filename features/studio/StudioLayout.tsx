@@ -33,14 +33,14 @@ const defaultWorkspaceLayout: WorkspaceLayoutState = {
   viewMode: "2d"
 };
 
-function layoutStorageKey(projectId: string) {
+export function studioWorkspaceLayoutStorageKey(projectId: string) {
   return `cospace.studio.layout.${projectId}`;
 }
 
-function readStoredLayout(projectId: string): WorkspaceLayoutState {
+export function readStoredWorkspaceLayout(projectId: string): WorkspaceLayoutState {
   if (typeof window === "undefined") return defaultWorkspaceLayout;
   try {
-    const raw = window.localStorage.getItem(layoutStorageKey(projectId));
+    const raw = window.localStorage.getItem(studioWorkspaceLayoutStorageKey(projectId));
     if (!raw) return defaultWorkspaceLayout;
     const parsed = JSON.parse(raw) as Partial<WorkspaceLayoutState>;
     return {
@@ -97,7 +97,7 @@ export function StudioLayout({
 
 
   useEffect(() => {
-    const stored = readStoredLayout(project.id);
+    const stored = readStoredWorkspaceLayout(project.id);
     setLayout(stored);
     setViewMode(stored.viewMode);
     setHydrated(true);
@@ -106,7 +106,7 @@ export function StudioLayout({
   useEffect(() => {
     if (!hydrated || typeof window === "undefined") return;
     const nextLayout = { ...layout, viewMode };
-    window.localStorage.setItem(layoutStorageKey(project.id), JSON.stringify(nextLayout));
+    window.localStorage.setItem(studioWorkspaceLayoutStorageKey(project.id), JSON.stringify(nextLayout));
   }, [hydrated, layout, project.id, viewMode]);
 
   useEffect(() => {
@@ -137,7 +137,7 @@ export function StudioLayout({
     setViewMode(defaultWorkspaceLayout.viewMode);
     resetViewportScale();
     if (typeof window !== "undefined") {
-      window.localStorage.setItem(layoutStorageKey(project.id), JSON.stringify(defaultWorkspaceLayout));
+      window.localStorage.setItem(studioWorkspaceLayoutStorageKey(project.id), JSON.stringify(defaultWorkspaceLayout));
     }
     onRestoreDefault();
   }, [onRestoreDefault, project.id, resetViewportScale, setViewMode]);

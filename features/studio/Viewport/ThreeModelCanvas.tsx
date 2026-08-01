@@ -21,6 +21,7 @@ export type ThreeModelInstance = {
 };
 
 export type CaptureAxonometricPreview = () => Promise<string>;
+export type ThreeCameraProjection = "perspective" | "orthographic";
 
 export type ThreeModelCanvasProps = {
   models: ThreeModelInstance[];
@@ -28,8 +29,10 @@ export type ThreeModelCanvasProps = {
   className?: string;
   showPerformancePanel?: boolean;
   cameraAzimuthDeg?: number;
+  cameraProjection?: ThreeCameraProjection;
   resetViewKey?: number;
   onCaptureReady?: (capture: CaptureAxonometricPreview | undefined) => void;
+  onWebglUnavailable?: () => void;
 };
 
 type LoadedModelAsset = {
@@ -70,12 +73,18 @@ type PerformanceSnapshot = {
 type ThreeRuntime = {
   host: HTMLDivElement;
   scene: THREE.Scene;
-  camera: THREE.PerspectiveCamera;
+  camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
+  perspectiveCamera: THREE.PerspectiveCamera;
+  orthographicCamera: THREE.OrthographicCamera;
+  cameraProjection: ThreeCameraProjection;
+  grid: { rows: number; cols: number; cellSizeM?: number };
+  cameraAzimuthDeg: number;
   renderer: THREE.WebGLRenderer;
   controls: OrbitControls;
   resizeObserver: ResizeObserver;
   ground: THREE.Mesh;
   gridHelper: THREE.LineSegments;
+  keyLight: THREE.DirectionalLight;
   modelRecords: Map<string, ModelRecord>;
   loadedUrls: Set<string>;
   frameTimes: number[];
@@ -89,9 +98,17 @@ type ThreeRuntime = {
   updatePerformance: (snapshot: PerformanceSnapshot) => void;
 };
 
-const quality = {
-  shadows: false
-};
+export const studioThreeConfig = {
+  shadows: true,
+  toneMappingExposure: 1.02,
+  background: 0xf1f5f9,
+  ground: 0xcbd5e1,
+  road: 0x94a3b8,
+  hemisphereIntensity: 1.35,
+  keyIntensity: 2.45,
+  fillIntensity: 0.42
+} as const;
+const quality = { shadows: studioThreeConfig.shadows };
 
 const modelCache = new Map<string, Promise<LoadedModelAsset>>();
 const fallbackMaterialCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -125,11 +142,10 @@ function collectTextures(material: THREE.Material, textures: Set<THREE.Texture>)
   });
 }
 
-function prepareMaterial(material: THREE.Material) {
+export function prepareThreeMaterial(material: THREE.Material) {
   const record = material as THREE.Material & { map?: THREE.Texture; emissiveMap?: THREE.Texture; color?: THREE.Color };
   if (record.map) record.map.colorSpace = THREE.SRGBColorSpace;
   if (record.emissiveMap) record.emissiveMap.colorSpace = THREE.SRGBColorSpace;
-  material.side = THREE.DoubleSide;
   material.needsUpdate = true;
 }
 
@@ -147,7 +163,7 @@ function collectAssetStats(scene: THREE.Object3D): Omit<LoadedModelAsset, "scene
       hasMissingMaterial = true;
     }
     materialList.forEach((material) => {
-      prepareMaterial(material);
+      prepareThreeMaterial(material);
       materials.add(material);
       collectTextures(material, textures);
     });
@@ -232,7 +248,7 @@ function createRealObject(asset: LoadedModelAsset, instance: ThreeModelInstance)
     if (!child.material) {
       child.material = getFallbackMaterial(instance.fallbackColor);
     }
-    getMaterialList(child.material).forEach(prepareMaterial);
+    getMaterialList(child.material).forEach(prepareThreeMaterial);
   });
 
   object.scale.setScalar(1);
@@ -369,29 +385,78 @@ function createRectangularGrid(grid: { rows: number; cols: number; cellSizeM?: n
   ]);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: 0x94a3b8 }));
+  return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: studioThreeConfig.road }));
 }
 
-function updateCameraForGrid(runtime: ThreeRuntime, grid: { rows: number; cols: number; cellSizeM?: number }, cameraAzimuthDeg = 45) {
-  const { width, depth } = getGridWorldSize(grid);
-  const centerX = width / 2;
-  const centerZ = depth / 2;
-  const maxDimension = Math.max(width, depth);
-  const azimuthRad = THREE.MathUtils.degToRad(cameraAzimuthDeg);
-  const horizontalDistance = maxDimension * 0.72;
-  const verticalDistance = maxDimension * 1.02;
+export type StudioCameraFit = {
+  projection: ThreeCameraProjection;
+  target: { x: number; y: number; z: number };
+  position: { x: number; y: number; z: number };
+  near: number;
+  far: number;
+  perspectiveFovDeg?: number;
+  orthographicHalfHeight?: number;
+};
 
-  runtime.camera.near = 0.1;
-  runtime.camera.far = Math.max(1000, maxDimension * 8);
-  runtime.camera.position.set(
-    centerX + Math.cos(azimuthRad) * horizontalDistance,
-    verticalDistance,
-    centerZ + Math.sin(azimuthRad) * horizontalDistance
-  );
-  runtime.camera.updateProjectionMatrix();
-  runtime.controls.target.set(centerX, 0, centerZ);
-  runtime.controls.minDistance = Math.max(2, maxDimension * 0.08);
-  runtime.controls.maxDistance = Math.max(80, maxDimension * 4);
+export function getStudioCameraFit(
+  grid: { rows: number; cols: number; cellSizeM?: number },
+  projection: ThreeCameraProjection,
+  aspect: number,
+  cameraAzimuthDeg = 45
+): StudioCameraFit {
+  const { width, depth } = getGridWorldSize(grid);
+  const maxDimension = Math.max(width, depth);
+  const target = { x: width / 2, y: 0, z: depth / 2 };
+  const azimuthRad = THREE.MathUtils.degToRad(cameraAzimuthDeg);
+  const elevationRad = THREE.MathUtils.degToRad(35.264);
+  const horizontalDistance = projection === "orthographic" ? maxDimension * 1.45 : maxDimension * 0.84;
+  const verticalDistance = projection === "orthographic" ? maxDimension * 1.04 : maxDimension * 1.08;
+  const position = {
+    x: target.x + Math.cos(azimuthRad) * horizontalDistance,
+    y: verticalDistance,
+    z: target.z + Math.sin(azimuthRad) * horizontalDistance
+  };
+  const halfHeight = Math.max(2, maxDimension * (aspect >= 1 ? 0.78 : 1.05));
+  return {
+    projection,
+    target,
+    position,
+    near: 0.1,
+    far: Math.max(1000, maxDimension * 10),
+    perspectiveFovDeg: projection === "perspective" ? 42 : undefined,
+    orthographicHalfHeight: projection === "orthographic" ? halfHeight : undefined
+  };
+}
+
+function updateCameraForGrid(runtime: ThreeRuntime, grid: { rows: number; cols: number; cellSizeM?: number }, cameraAzimuthDeg = 45, projection = runtime.cameraProjection) {
+  const aspect = Math.max(0.25, runtime.host.clientWidth / Math.max(1, runtime.host.clientHeight));
+  const fit = getStudioCameraFit(grid, projection, aspect, cameraAzimuthDeg);
+  const camera = projection === "orthographic" ? runtime.orthographicCamera : runtime.perspectiveCamera;
+  runtime.camera = camera;
+  runtime.cameraProjection = projection;
+  runtime.grid = grid;
+  runtime.cameraAzimuthDeg = cameraAzimuthDeg;
+  camera.near = fit.near;
+  camera.far = fit.far;
+  if (camera instanceof THREE.PerspectiveCamera) {
+    camera.fov = fit.perspectiveFovDeg ?? 42;
+    camera.aspect = aspect;
+  } else {
+    const halfHeight = fit.orthographicHalfHeight ?? 2;
+    camera.top = halfHeight;
+    camera.bottom = -halfHeight;
+    camera.right = halfHeight * aspect;
+    camera.left = -halfHeight * aspect;
+    camera.zoom = 1;
+    runtime.controls.minZoom = 0.55;
+    runtime.controls.maxZoom = 3;
+  }
+  camera.position.set(fit.position.x, fit.position.y, fit.position.z);
+  camera.updateProjectionMatrix();
+  runtime.controls.object = camera;
+  runtime.controls.target.set(fit.target.x, fit.target.y, fit.target.z);
+  runtime.controls.minDistance = Math.max(2, Math.max(grid.rows, grid.cols) * (grid.cellSizeM ?? 1) * 0.08);
+  runtime.controls.maxDistance = Math.max(80, Math.max(grid.rows, grid.cols) * (grid.cellSizeM ?? 1) * 4);
   runtime.controls.update();
 }
 
@@ -409,55 +474,92 @@ function updateGridObjects(runtime: ThreeRuntime, grid: { rows: number; cols: nu
   runtime.scene.add(runtime.gridHelper);
 }
 
-function createRuntime(host: HTMLDivElement, grid: { rows: number; cols: number; cellSizeM?: number }, updatePerformance: (snapshot: PerformanceSnapshot) => void, cameraAzimuthDeg = 45): ThreeRuntime {
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color("#f8fafc");
+function updateLightingForGrid(runtime: ThreeRuntime, grid: { rows: number; cols: number; cellSizeM?: number }) {
+  const { width, depth } = getGridWorldSize(grid);
+  const maxDimension = Math.max(width, depth);
+  runtime.keyLight.position.set(width * 0.82, Math.max(28, maxDimension * 1.35), depth * 0.32);
+  runtime.keyLight.target.position.set(width / 2, 0, depth / 2);
+  runtime.keyLight.shadow.camera.left = -maxDimension;
+  runtime.keyLight.shadow.camera.right = maxDimension;
+  runtime.keyLight.shadow.camera.top = maxDimension;
+  runtime.keyLight.shadow.camera.bottom = -maxDimension;
+  runtime.keyLight.shadow.camera.near = 0.1;
+  runtime.keyLight.shadow.camera.far = Math.max(120, maxDimension * 4);
+  runtime.keyLight.shadow.camera.updateProjectionMatrix();
+}
 
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 1000);
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+function createRuntime(
+  host: HTMLDivElement,
+  grid: { rows: number; cols: number; cellSizeM?: number },
+  updatePerformance: (snapshot: PerformanceSnapshot) => void,
+  cameraAzimuthDeg = 45,
+  cameraProjection: ThreeCameraProjection = "perspective"
+): ThreeRuntime {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(studioThreeConfig.background);
+
+  const perspectiveCamera = new THREE.PerspectiveCamera(42, 1, 0.1, 1000);
+  const orthographicCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 1000);
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
   rendererCreateCount += 1;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.15;
+  renderer.toneMappingExposure = studioThreeConfig.toneMappingExposure;
   renderer.shadowMap.enabled = quality.shadows;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.domElement.style.display = "block";
   renderer.domElement.style.width = "100%";
   renderer.domElement.style.height = "100%";
   host.appendChild(renderer.domElement);
 
-  const controls = new OrbitControls(camera, renderer.domElement);
+  const controls = new OrbitControls(perspectiveCamera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.055;
 
-  const hemiLight = new THREE.HemisphereLight(0xffffff, 0xb6c2d1, 2.35);
+  const hemiLight = new THREE.HemisphereLight(0xffffff, 0x94a3b8, studioThreeConfig.hemisphereIntensity);
+  hemiLight.name = "studio-hemisphere";
   scene.add(hemiLight);
-
-  const keyLight = new THREE.DirectionalLight(0xffffff, 2.8);
+  const keyLight = new THREE.DirectionalLight(0xfff7e6, studioThreeConfig.keyIntensity);
+  keyLight.name = "studio-key";
   keyLight.castShadow = quality.shadows;
+  keyLight.shadow.mapSize.set(1024, 1024);
   scene.add(keyLight);
+  scene.add(keyLight.target);
+  const fillLight = new THREE.DirectionalLight(0xdbeafe, studioThreeConfig.fillIntensity);
+  fillLight.name = "studio-fill";
+  fillLight.position.set(-18, 16, -12);
+  scene.add(fillLight);
 
   const { width: initialWidth, depth: initialDepth } = getGridWorldSize(grid);
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(initialWidth, initialDepth),
-    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 1 })
+    new THREE.MeshStandardMaterial({ color: studioThreeConfig.ground, roughness: 0.94, metalness: 0 })
   );
+  ground.name = "studio-ground";
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = quality.shadows;
   scene.add(ground);
 
   const gridHelper = createRectangularGrid(grid);
+  gridHelper.name = "studio-grid";
   scene.add(gridHelper);
 
   const runtime: ThreeRuntime = {
     host,
     scene,
-    camera,
+    camera: cameraProjection === "orthographic" ? orthographicCamera : perspectiveCamera,
+    perspectiveCamera,
+    orthographicCamera,
+    cameraProjection,
+    grid,
+    cameraAzimuthDeg,
     renderer,
     controls,
     resizeObserver: new ResizeObserver(() => undefined),
     ground,
     gridHelper,
+    keyLight,
     modelRecords: new Map(),
     loadedUrls: new Set(),
     frameTimes: [],
@@ -467,9 +569,9 @@ function createRuntime(host: HTMLDivElement, grid: { rows: number; cols: number;
     updatePerformance
   };
 
-  updateCameraForGrid(runtime, grid, cameraAzimuthDeg);
   updateGridObjects(runtime, grid);
-  keyLight.position.set(initialWidth / 2 + 8, 36, initialDepth / 2 + 5);
+  updateLightingForGrid(runtime, grid);
+  updateCameraForGrid(runtime, grid, cameraAzimuthDeg, cameraProjection);
 
   function resize() {
     const width = host.clientWidth;
@@ -484,8 +586,7 @@ function createRuntime(host: HTMLDivElement, grid: { rows: number; cols: number;
       return;
     }
     renderer.setSize(width, height, false);
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
+    updateCameraForGrid(runtime, runtime.grid, runtime.cameraAzimuthDeg, runtime.cameraProjection);
     requestRender(runtime, "resize");
   }
 
@@ -637,13 +738,16 @@ export function ThreeModelCanvas({
   className = "",
   showPerformancePanel = false,
   cameraAzimuthDeg = 45,
+  cameraProjection = "perspective",
   resetViewKey = 0,
-  onCaptureReady
+  onCaptureReady,
+  onWebglUnavailable
 }: ThreeModelCanvasProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const runtimeRef = useRef<ThreeRuntime | undefined>(undefined);
   const initialGridRef = useRef(grid);
   const initialCameraAzimuthRef = useRef(cameraAzimuthDeg);
+  const initialCameraProjectionRef = useRef(cameraProjection);
   const [loading, setLoading] = useState(models.length > 0);
   const [failed, setFailed] = useState(0);
   const [performance, setPerformance] = useState<PerformanceSnapshot>(emptyPerformance);
@@ -653,28 +757,35 @@ export function ThreeModelCanvas({
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const runtime = createRuntime(host, initialGridRef.current, setPerformance, initialCameraAzimuthRef.current);
+    let runtime: ThreeRuntime;
+    try {
+      runtime = createRuntime(host, initialGridRef.current, setPerformance, initialCameraAzimuthRef.current, initialCameraProjectionRef.current);
+    } catch {
+      onWebglUnavailable?.();
+      return;
+    }
     runtimeRef.current = runtime;
     return () => {
       disposeRuntime(runtime);
       runtimeRef.current = undefined;
     };
-  }, []);
+  }, [onWebglUnavailable]);
 
   useEffect(() => {
     const runtime = runtimeRef.current;
     if (!runtime || runtime.disposed) return;
     const currentGrid = { rows: grid.rows, cols: grid.cols, cellSizeM: grid.cellSizeM };
     updateGridObjects(runtime, currentGrid);
+    updateLightingForGrid(runtime, currentGrid);
     requestRender(runtime, "grid-update");
   }, [grid.cellSizeM, grid.cols, grid.rows]);
 
   useEffect(() => {
     const runtime = runtimeRef.current;
     if (!runtime || runtime.disposed) return;
-    updateCameraForGrid(runtime, { rows: grid.rows, cols: grid.cols, cellSizeM: grid.cellSizeM }, cameraAzimuthDeg);
+    updateCameraForGrid(runtime, { rows: grid.rows, cols: grid.cols, cellSizeM: grid.cellSizeM }, cameraAzimuthDeg, cameraProjection);
     requestRender(runtime, "camera-fit");
-  }, [cameraAzimuthDeg, grid.cellSizeM, grid.cols, grid.rows, resetViewKey]);
+  }, [cameraAzimuthDeg, cameraProjection, grid.cellSizeM, grid.cols, grid.rows, resetViewKey]);
 
   useEffect(() => {
     const runtime = runtimeRef.current;
@@ -750,9 +861,9 @@ export function ThreeModelCanvas({
   }, [models, onCaptureReady]);
 
   return (
-    <div ref={hostRef} className={`relative overflow-hidden ${className}`}>
-      {loading ? <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-white/75 text-xs font-semibold text-slate-500">Loading GLB...</div> : null}
-      {failed > 0 ? <div className="pointer-events-none absolute bottom-2 left-2 z-10 rounded bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-700">{failed} model unavailable</div> : null}
+    <div ref={hostRef} data-three-projection={cameraProjection} className={`relative overflow-hidden ${className}`}>
+      {loading ? <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-white/75 text-xs font-semibold text-slate-500">{"正在加载三维场景…"}</div> : null}
+      {failed > 0 ? <div className="pointer-events-none absolute bottom-2 left-2 z-10 rounded bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-700">{`${failed} 个场景对象暂无法显示`}</div> : null}
       {debugAvailable && !panelOpen ? (
         <button type="button" title="3D performance" onClick={() => setPanelOpen(true)} className="absolute right-2 top-2 z-20 rounded-md border border-slate-200 bg-white/90 px-2 py-1 text-[10px] font-bold text-slate-500 shadow-sm hover:bg-blue-50 hover:text-blue-700">3D stats</button>
       ) : null}

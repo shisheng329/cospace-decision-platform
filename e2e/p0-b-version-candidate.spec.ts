@@ -10,12 +10,12 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("P0-B candidate preview supports partial acceptance and refresh persistence", async ({ page }) => {
-  await page.getByRole("button", { name: "生成本地候选" }).click();
+  await page.getByRole("button", { name: "生成候选方案" }).click();
   await expect(page.getByText("候选预览")).toBeVisible();
   await expect(page.locator("[data-candidate-operation]").first()).toBeVisible();
   await expect(page.locator("button[data-placement-root]")).toHaveCount(0);
 
-  await page.getByRole("button", { name: "接受此项" }).first().click();
+  await page.getByRole("button", { name: "接受" }).first().click();
   await expect(page.locator("button[data-placement-root]")).toHaveCount(1);
   await expect(page.getByRole("button", { name: "全部接受" })).toBeEnabled();
 

@@ -21,10 +21,10 @@
 
 ## P1.1-C: 3D camera and rendering quality
 
-- [ ] Add stable perspective/orthographic camera switching and persisted view preferences.
-- [ ] Calibrate color, material, lighting, shadows, fit, and resource cleanup.
-- [ ] Add automated Three.js state/lifecycle coverage and manual visual evidence.
-- [ ] Run the P1.1-C and full quality gate; create the 3D commit.
+- [x] Add stable perspective/orthographic camera switching and persisted view preferences.
+- [x] Calibrate color, material, lighting, shadows, fit, and resource cleanup.
+- [x] Add automated Three.js state/lifecycle coverage and manual visual evidence.
+- [x] Run the P1.1-C and full quality gate; create the 3D commit.
 
 ## Governance
 

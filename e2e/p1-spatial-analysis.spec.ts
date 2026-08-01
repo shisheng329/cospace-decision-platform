@@ -89,3 +89,25 @@ test("P1.1 rejects one candidate operation without changing the formal layout", 
   await expect(page.getByRole("button", { name: "接受", exact: true })).toHaveCount(1);
   await expect(page.locator("button[data-locked]")).toHaveCount(formalCellCount);
 });
+test("P1.1 opens a true axonometric view from 2D and restores the selected view", async ({ page }) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => { if (message.type() === "error") consoleErrors.push(message.text()); });
+
+  await page.getByRole("button", { name: "轴测", exact: true }).click();
+  await expect(page.locator('[data-three-viewport="orthographic"]')).toBeVisible();
+  await expect(page.locator('[data-three-projection="orthographic"]')).toBeVisible();
+  await expect(page.getByRole("button", { name: "轴测", exact: true })).toHaveClass(/bg-blue-600/);
+
+  await page.getByRole("button", { name: "3D", exact: true }).click();
+  await expect(page.locator('[data-three-viewport="perspective"]')).toBeVisible();
+  await expect(page.locator('[data-three-projection="perspective"]')).toBeVisible();
+
+  await page.getByRole("button", { name: "轴测", exact: true }).click();
+  await expect(page.locator('[data-three-projection="orthographic"]')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('[data-three-projection="orthographic"]')).toBeVisible({ timeout: 10_000 });
+
+  await page.getByRole("button", { name: "2D", exact: true }).click();
+  await expect(page.getByTestId("studio-2d-grid")).toBeVisible();
+  expect(consoleErrors).toEqual([]);
+});

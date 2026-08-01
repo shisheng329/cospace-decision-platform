@@ -41,7 +41,7 @@ type ContextMenuState =
   | { visible: true; x: number; y: number; placedId?: string; cell?: { row: number; col: number } };
 
 type EvaluationStatus = "idle" | "calculating" | "partial" | "complete" | "failed";
-export type CanvasInteractionMode = "select" | "place_unit" | "visibility_probe_create" | "visibility_probe_edit" | "candidate_review";
+type CanvasInteractionMode = "select" | "place_unit" | "visibility_probe_create" | "visibility_probe_edit" | "candidate_review";
 
 type StudioState = {
   selectedSpaceUnitId?: string;

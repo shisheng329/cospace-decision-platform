@@ -1,41 +1,37 @@
 "use client";
 
+import { useCallback, useEffect, useState } from "react";
 import type { Project } from "@/domain/types";
 import { useStudioStore } from "../studio-store";
-import { AxonometricView } from "./AxonometricView";
+import { axonometricProjection } from "./AxonometricView";
 import { Viewport2D } from "./Viewport2D";
 import { Viewport3D } from "./Viewport3D";
 
 export function ViewportContainer({ project }: { project: Project }) {
   const viewMode = useStudioStore((state) => state.viewMode);
+  const setViewMode = useStudioStore((state) => state.setViewMode);
+  const [webglUnavailable, setWebglUnavailable] = useState(false);
 
-  let content;
-  if (viewMode === "3d") {
-    content = <Viewport3D project={project} />;
-  } else if (viewMode === "axonometric") {
-    content = <AxonometricView project={project} />;
-  } else if (viewMode === "split") {
-    content = (
-      <div className="grid h-full grid-cols-2">
-        <Viewport2D project={project} />
-        <Viewport3D project={project} />
-      </div>
-    );
-  } else {
-    content = <Viewport2D project={project} />;
-  }
+  useEffect(() => {
+    if (viewMode !== "2d") setWebglUnavailable(false);
+  }, [viewMode]);
+
+  const handleWebglUnavailable = useCallback(() => {
+    setWebglUnavailable(true);
+    setViewMode("2d");
+  }, [setViewMode]);
+
+  const threeProjection = viewMode === "axonometric" ? axonometricProjection : "perspective";
+  const content = viewMode === "3d" || viewMode === "axonometric"
+    ? <Viewport3D project={project} cameraProjection={threeProjection} onWebglUnavailable={handleWebglUnavailable} />
+    : viewMode === "split"
+      ? <div className="grid h-full grid-cols-2"><Viewport2D project={project} /><Viewport3D project={project} onWebglUnavailable={handleWebglUnavailable} /></div>
+      : <Viewport2D project={project} />;
 
   return (
-    <div
-      className="h-full overscroll-contain"
-      onWheel={(event) => {
-        if (viewMode !== "2d" && viewMode !== "split") {
-          event.preventDefault();
-          event.stopPropagation();
-        }
-      }}
-    >
+    <div className="relative h-full overscroll-contain" onWheel={(event) => { if (viewMode !== "2d" && viewMode !== "split") { event.preventDefault(); event.stopPropagation(); } }}>
       {content}
+      {webglUnavailable ? <div role="alert" className="absolute bottom-4 left-1/2 z-40 -translate-x-1/2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 shadow-sm">当前设备无法启动三维视图，已返回 2D 工作区。</div> : null}
     </div>
   );
 }

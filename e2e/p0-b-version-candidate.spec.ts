@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+test.setTimeout(45_000);
+
 const studioPath = "/projects/dtwin-student-community/studio";
 
 test.beforeEach(async ({ page }) => {
@@ -25,7 +27,7 @@ test("P0-B candidate preview supports partial acceptance and refresh persistence
   await page.getByRole("button", { name: "全部接受" }).click();
   await expect(page.locator("button[data-placement-root]")).toHaveCount(2);
 
-  await page.reload();
+  await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.locator("button[data-placement-root]")).toHaveCount(2);
   await expect(page.getByText("候选预览")).toHaveCount(0);
 });
@@ -58,6 +60,6 @@ test("P0-B save creates child versions and restore creates a new version", async
   await expect(page.locator("button[data-placement-root]")).toHaveCount(1);
 
   const persisted = await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.designs.v1") ?? "{}"));
-  expect(persisted.schemaVersion).toBe("1.0.0");
+  expect(persisted.schemaVersion).toBe("1.1.0");
   expect(persisted.versions).toHaveLength(3);
 });

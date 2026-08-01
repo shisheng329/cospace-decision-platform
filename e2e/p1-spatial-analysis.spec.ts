@@ -17,7 +17,7 @@ test("P1 switches sunlight and wind as one primary layer", async ({ page }) => {
   await page.getByRole("radio", { name: /日照/ }).click();
   await expect(page.locator('[data-analysis-cell="sunlight"]').first()).toBeVisible();
   await expect(page.getByTestId("analysis-legend")).toBeVisible();
-  await expect(page.getByTestId("space-unit-name").first()).toBeVisible();
+  await expect(page.getByTestId("space-unit-code").first()).toBeVisible();
 
   await page.getByRole("radio", { name: /风环境/ }).click();
   await expect(page.getByRole("radio", { name: /日照/ })).not.toBeChecked();

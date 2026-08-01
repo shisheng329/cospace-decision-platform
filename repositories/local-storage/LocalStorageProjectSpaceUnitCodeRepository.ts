@@ -5,6 +5,18 @@ import { allocateProjectSpaceUnitCodes } from "@/engines/placement-code-engine";
 export const PROJECT_SPACE_UNIT_CODES_STORAGE_KEY = "cospace.project-space-unit-codes.v1";
 const SCHEMA_VERSION = "1.0.0";
 
+export const PROJECT_SPACE_UNIT_CODE_REGISTRY_PERSIST_FAILED = "PROJECT_SPACE_UNIT_CODE_REGISTRY_PERSIST_FAILED" as const;
+
+export class ProjectSpaceUnitCodeRegistryError extends Error {
+  readonly code = PROJECT_SPACE_UNIT_CODE_REGISTRY_PERSIST_FAILED;
+  readonly recoverable = true;
+  constructor(readonly projectId: string, cause?: unknown) {
+    super(`${PROJECT_SPACE_UNIT_CODE_REGISTRY_PERSIST_FAILED}:${projectId}`);
+    this.name = "ProjectSpaceUnitCodeRegistryError";
+    if (cause) this.cause = cause;
+  }
+}
+
 const registrySchema = z.object({
   projectId: z.string().min(1),
   codeBySpaceUnitId: z.record(z.string(), z.string().regex(/^[A-Z]+$/)),
@@ -42,7 +54,8 @@ export class LocalStorageProjectSpaceUnitCodeRepository {
 
   resolve(
     initial: ProjectSpaceUnitCodeRegistry,
-    customUnits: Array<{ id: string; createdAt?: string }>
+    customUnits: Array<{ id: string; createdAt?: string }>,
+    referencedUnits: Array<{ id: string; createdAt?: string }> = []
   ): ProjectSpaceUnitCodeRegistry {
     const envelope = this.read();
     const stored = envelope.registries.find((item) => item.projectId === initial.projectId);
@@ -59,7 +72,7 @@ export class LocalStorageProjectSpaceUnitCodeRepository {
         ...Object.values(stored?.codeBySpaceUnitId ?? {})
       ])]
     };
-    const resolved = allocateProjectSpaceUnitCodes(mergedBase, customUnits);
+    const resolved = allocateProjectSpaceUnitCodes(mergedBase, [...customUnits, ...referencedUnits]);
     if (stored && sameRegistry(stored, resolved)) return resolved;
     const storage = resolveStorage(this.explicitStorage);
     if (!storage) return resolved;
@@ -71,7 +84,11 @@ export class LocalStorageProjectSpaceUnitCodeRepository {
       ]
     };
     const validated = envelopeSchema.parse(nextEnvelope);
-    storage.setItem(PROJECT_SPACE_UNIT_CODES_STORAGE_KEY, JSON.stringify(validated));
+    try {
+      storage.setItem(PROJECT_SPACE_UNIT_CODES_STORAGE_KEY, JSON.stringify(validated));
+    } catch (error) {
+      throw new ProjectSpaceUnitCodeRegistryError(initial.projectId, error);
+    }
     return resolved;
   }
 }

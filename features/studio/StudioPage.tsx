@@ -18,7 +18,7 @@ const roleOptions: Array<{ value: ParticipantRole; label: { zh: string; en: stri
 
 export function StudioPage({ project, initialLayoutId }: { project: Project; initialLayoutId?: string }) {
   const { locale, t, ui } = useLocale();
-  const { project: activeProject } = useProjectWithUserSpaceUnits(project);
+  const { project: activeProject, registryStatus, registryError, reloadUserSpaceUnits } = useProjectWithUserSpaceUnits(project);
   const setInitialLayout = useStudioStore((state) => state.setInitialLayout);
   const placedUnits = useStudioStore((state) => state.placedUnits);
   const activeLayoutId = useStudioStore((state) => state.activeLayoutId);
@@ -132,6 +132,14 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
 
     setSaveMessage(locale === "zh" ? "方案已保存到当前浏览器。" : "Layout saved in this browser.");
     setSaveOpen(false);
+  }
+
+  if (registryStatus === "loading") {
+    return <div role="status" data-testid="project-registry-loading" className="flex min-h-[60vh] items-center justify-center bg-slate-50 p-4"><div className="rounded-xl bg-white px-6 py-5 text-sm font-semibold text-slate-600 shadow-panel">正在加载项目数据?</div></div>;
+  }
+
+  if (registryStatus === "error") {
+    return <div role="alert" data-testid="project-registry-error" className="flex min-h-[60vh] items-center justify-center bg-slate-50 p-4"><div className="max-w-md rounded-xl bg-white p-6 text-center shadow-panel"><h1 className="text-xl font-bold text-slate-900">项目数据暂时无法加载</h1><p className="mt-2 text-sm text-slate-600">项目 {project.id} 的数据需要重新加载，请重试。</p><button type="button" className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white" onClick={reloadUserSpaceUnits}>重新加载</button>{registryError ? <span className="sr-only">{registryError.code}</span> : null}</div></div>;
   }
 
   if (designMissing) {

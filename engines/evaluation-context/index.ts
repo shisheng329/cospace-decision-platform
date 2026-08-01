@@ -32,6 +32,7 @@ export type EvaluationInstance = {
   entranceCell: GridCellRef;
   circulationPortCells: GridCellRef[];
   evaluation?: BaseUnitEvaluation;
+  spaceUnitMetrics: Record<string, number>;
 };
 
 export type DemandPoint = { instanceId: string; category: DemandCategory; mass: number; cell: GridCellRef };
@@ -167,7 +168,8 @@ function resolveSpaceUnitInstances(project: Project, placed: PlacedSpaceUnit, un
       cells,
       entranceCell,
       circulationPortCells: resolvePortCells(cells, baseUnit.evaluation, rotationDeg),
-      evaluation: baseUnit.evaluation
+      evaluation: baseUnit.evaluation,
+      spaceUnitMetrics: unit.metrics
     }];
   });
 }

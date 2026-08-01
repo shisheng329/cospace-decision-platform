@@ -10,6 +10,7 @@ import type {
   Project,
   SpaceUnit,
   VisibilityProbe,
+  VisibilityProbeStatus,
   ViewMode
 } from "@/domain/types";
 import { revalidateCandidate } from "@/engines/candidate-layout-engine";
@@ -28,7 +29,8 @@ import {
   makeLayoutOperationId
 } from "@/engines/layout-operation-engine";
 import { evaluateLayoutBundle } from "@/engines/scoring-engine/platform-v2";
-import { analyzeVisibilityProbe, createDefaultVisibilityProbe } from "@/engines/visibility-analysis-engine";
+import { analyzeVisibilityProbe, createDefaultVisibilityProbe, validateVisibilityProbe } from "@/engines/visibility-analysis-engine";
+import { resolveGridSurface } from "@/engines/grid-surface-engine";
 import { LocalStorageAnalysisRepository } from "@/repositories";
 import type { AnalysisAuxiliaryVisibility, PrimaryAnalysisLayer } from "@/repositories";
 import { isEvaluationLayerAvailable } from "./Layers/layer-availability";
@@ -65,6 +67,8 @@ type StudioState = {
   visibilityProbes: VisibilityProbe[];
   activeProbeId?: string;
   visibilityProbeDraft?: VisibilityProbe;
+  visibilityPreviewResult?: EvaluationLayerResult;
+  probeDraftValid?: boolean;
   visibilityProbeMode: "idle" | "selecting" | "editing";
   probeError?: string;
   evaluationResult?: EvaluationResult;
@@ -107,7 +111,8 @@ type StudioState = {
   setAnalysisOpacity: (project: Project, opacity: number) => void;
   toggleAnalysisAuxiliary: (project: Project, key: keyof AnalysisAuxiliaryVisibility) => void;
   selectVisibilityProbeCell: (project: Project, row: number, col: number) => void;
-  updateVisibilityProbeDraft: (patch: Partial<VisibilityProbe>) => void;
+  updateVisibilityProbeDraft: (project: Project, patch: Partial<VisibilityProbe>) => void;
+  moveVisibilityProbeDraft: (project: Project, row: number, col: number) => void;
   confirmVisibilityProbe: (project: Project) => void;
   editVisibilityProbe: () => void;
   createVisibilityProbe: () => void;
@@ -125,6 +130,16 @@ type StudioState = {
   exitCandidatePreview: () => void;
   restoreDesignVersion: (project: Project, version: DesignVersion) => LayoutOperationStatus;
 };
+
+function resolveProbeDraftStatus(project: Project, placedUnits: PlacedSpaceUnit[], probe: VisibilityProbe): { status: VisibilityProbeStatus; error?: string } {
+  const errors = validateVisibilityProbe(project, placedUnits, probe);
+  if (errors.length === 0) return { status: "valid" };
+  if (errors.includes("PROBE_CELL_OCCUPIED")) return { status: "invalid_occupied", error: "视点位置已被占用，请移动视点。" };
+  const surface = resolveGridSurface(project).find((cell) => cell.row === probe.row && cell.col === probe.col);
+  if (!surface || surface.surface === "outside") return { status: "invalid_outside", error: "视点必须位于场地内。" };
+  if (surface.surface === "restricted" || !surface.probeAllowed) return { status: "invalid_restricted", error: "此网格不允许设置视点。" };
+  return { status: "invalid_restricted", error: errors[0] };
+}
 
 const evaluationDebounceMs = 150;
 const operationHistory = new OperationHistory();
@@ -339,6 +354,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       visibilityProbes: preferences.visibilityProbes,
       activeProbeId: preferences.activeProbeId ?? preferences.visibilityProbes[0]?.id,
       visibilityProbeDraft: undefined,
+      visibilityPreviewResult: undefined,
+      probeDraftValid: undefined,
       visibilityProbeMode: preferences.activeLayer === "visibility" && preferences.visibilityProbes.length === 0 ? "selecting" : "idle",
       probeError: undefined,
       selectedPlacedId: undefined,
@@ -497,27 +514,55 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
   selectVisibilityProbeCell: (project, row, col) => {
     const state = get();
-    if (state.visibilityProbes.length >= 10 && !state.visibilityProbeDraft) { set({ probeError: "\u6700\u591a\u53ef\u4fdd\u5b58 10 \u4e2a\u89c6\u70b9\u3002" }); return; }
-    const draft = { ...createDefaultVisibilityProbe(project, { row, col }), id: `probe-${Date.now()}`, name: `\u89c6\u70b9${state.visibilityProbes.length + 1}` };
+    if (state.visibilityProbes.length >= 10 && !state.visibilityProbeDraft) { set({ probeError: "最多可保存 10 个视点。" }); return; }
+    const draft = { ...createDefaultVisibilityProbe(project, { row, col }), id: `probe-${Date.now()}`, name: `视点${state.visibilityProbes.length + 1}` };
     const result = analyzeVisibilityProbe(project, state.placedUnits, draft);
-    if (result.status === "invalid") { set({ probeError: result.warnings[0] ?? "PROBE_CELL_INVALID" }); return; }
-    set({ visibilityProbeDraft: draft, visibilityProbeMode: "editing", canvasInteractionMode: "visibility_probe_edit", probeError: undefined });
+    const draftState = resolveProbeDraftStatus(project, state.placedUnits, draft);
+    if (result.status === "invalid") { set({ probeError: draftState.error ?? result.warnings[0] ?? "PROBE_CELL_INVALID", probeDraftValid: false, visibilityPreviewResult: result }); return; }
+    set({ visibilityProbeDraft: draft, visibilityPreviewResult: result, probeDraftValid: true, visibilityProbeMode: "editing", canvasInteractionMode: "visibility_probe_edit", probeError: undefined });
   },
-  updateVisibilityProbeDraft: (patch) => { const current = get().visibilityProbeDraft; if (current) set({ visibilityProbeDraft: { ...current, ...patch }, probeError: undefined }); },
+  updateVisibilityProbeDraft: (project, patch) => {
+    const current = get().visibilityProbeDraft;
+    if (!current) return;
+    const next = { ...current, ...patch };
+    const result = analyzeVisibilityProbe(project, get().placedUnits, next);
+    const draftState = resolveProbeDraftStatus(project, get().placedUnits, next);
+    set({ visibilityProbeDraft: next, visibilityPreviewResult: result, probeDraftValid: draftState.status === "valid", probeError: draftState.status === "valid" ? undefined : draftState.error ?? result.warnings[0] ?? "PROBE_INVALID" });
+  },
+  moveVisibilityProbeDraft: (project, row, col) => {
+    const current = get().visibilityProbeDraft;
+    if (current) get().updateVisibilityProbeDraft(project, { row, col });
+  },
   confirmVisibilityProbe: (project) => {
     const draft = get().visibilityProbeDraft; if (!draft) return;
     const result = analyzeVisibilityProbe(project, get().placedUnits, draft);
-    if (result.status === "invalid") { set({ probeError: result.warnings[0] ?? "PROBE_INVALID" }); return; }
+    const draftState = resolveProbeDraftStatus(project, get().placedUnits, draft);
+    if (result.status === "invalid" || draftState.status !== "valid") { set({ probeDraftValid: false, probeError: draftState.error ?? result.warnings[0] ?? "PROBE_INVALID", visibilityPreviewResult: result }); return; }
     const existing = get().visibilityProbes.some((probe) => probe.id === draft.id);
     const probes = existing ? get().visibilityProbes.map((probe) => probe.id === draft.id ? result.probe : probe) : [...get().visibilityProbes, result.probe];
-    set({ visibilityProbe: result.probe, visibilityProbes: probes, activeProbeId: result.probe.id, visibilityProbeDraft: undefined, visibilityProbeMode: "idle", canvasInteractionMode: "select", probeError: undefined, environmentLayers: replaceVisibilityResult(project, get().placedUnits, result.probe) });
+    set({ visibilityProbe: result.probe, visibilityProbes: probes, activeProbeId: result.probe.id, visibilityProbeDraft: undefined, visibilityPreviewResult: undefined, probeDraftValid: undefined, visibilityProbeMode: "idle", canvasInteractionMode: "select", probeError: undefined, environmentLayers: replaceVisibilityResult(project, get().placedUnits, result.probe) });
     persistAnalysisPreferences(project);
   },
-  editVisibilityProbe: () => { const probe = get().visibilityProbe; if (probe) set({ visibilityProbeDraft: { ...probe }, visibilityProbeMode: "editing", canvasInteractionMode: "visibility_probe_edit", probeError: undefined }); },
-  createVisibilityProbe: () => set({ visibilityProbeDraft: undefined, visibilityProbeMode: "selecting", canvasInteractionMode: "visibility_probe_create", probeError: undefined }),
-  activateVisibilityProbe: (project, probeId) => { const probe = get().visibilityProbes.find((item) => item.id === probeId); if (!probe) return; const result = analyzeVisibilityProbe(project, get().placedUnits, probe); if (result.status === "invalid") { set({ visibilityProbe: { ...probe, status: "invalid_occupied" }, activeProbeId: probeId, probeError: "\u89c6\u70b9\u4f4d\u7f6e\u65e0\u6548\uff0c\u8bf7\u79fb\u52a8\u89c6\u70b9\u3002", visibilityProbeMode: "editing", visibilityProbeDraft: { ...probe }, canvasInteractionMode: "visibility_probe_edit" }); return; } set({ visibilityProbe: result.probe, activeProbeId: probeId, environmentLayers: replaceVisibilityResult(project, get().placedUnits, result.probe), probeError: undefined }); persistAnalysisPreferences(project); },
-  cancelVisibilityProbeEdit: () => set({ visibilityProbeDraft: undefined, visibilityProbeMode: "idle", canvasInteractionMode: "select", probeError: undefined }),
-  deleteVisibilityProbe: (project) => { const activeId = get().activeProbeId; const probes = get().visibilityProbes.filter((probe) => probe.id !== activeId); const next = probes[0]; set({ visibilityProbe: next, visibilityProbes: probes, activeProbeId: next?.id, visibilityProbeDraft: undefined, visibilityProbeMode: next ? "idle" : get().activeAnalysisLayer === "visibility" ? "selecting" : "idle", canvasInteractionMode: next ? "select" : get().activeAnalysisLayer === "visibility" ? "visibility_probe_create" : "select", probeError: undefined, environmentLayers: next ? replaceVisibilityResult(project, get().placedUnits, next) : get().environmentLayers.filter((layer) => layer.layerId !== "visibility") }); persistAnalysisPreferences(project); },  setContextMenu: (contextMenu) => set({ contextMenu }),
+  editVisibilityProbe: () => {
+    const probe = get().visibilityProbe;
+    if (!probe) return;
+    set({ visibilityProbeDraft: { ...probe }, visibilityPreviewResult: undefined, probeDraftValid: true, visibilityProbeMode: "editing", canvasInteractionMode: "visibility_probe_edit", probeError: undefined });
+  },
+  createVisibilityProbe: () => set({ visibilityProbeDraft: undefined, visibilityPreviewResult: undefined, probeDraftValid: undefined, visibilityProbeMode: "selecting", canvasInteractionMode: "visibility_probe_create", probeError: undefined }),
+  activateVisibilityProbe: (project, probeId) => {
+    const probe = get().visibilityProbes.find((item) => item.id === probeId); if (!probe) return;
+    const result = analyzeVisibilityProbe(project, get().placedUnits, probe);
+    const draftState = resolveProbeDraftStatus(project, get().placedUnits, probe);
+    if (result.status === "invalid" || draftState.status !== "valid") {
+      const invalidProbe = { ...probe, status: draftState.status };
+      set({ visibilityProbe: invalidProbe, activeProbeId: probeId, visibilityProbeDraft: { ...invalidProbe }, visibilityPreviewResult: result, probeDraftValid: false, probeError: draftState.error ?? "视点位置无效，请移动视点。", visibilityProbeMode: "editing", canvasInteractionMode: "visibility_probe_edit" });
+      return;
+    }
+    set({ visibilityProbe: result.probe, activeProbeId: probeId, visibilityPreviewResult: undefined, probeDraftValid: undefined, environmentLayers: replaceVisibilityResult(project, get().placedUnits, result.probe), probeError: undefined });
+    persistAnalysisPreferences(project);
+  },
+  cancelVisibilityProbeEdit: () => set({ visibilityProbeDraft: undefined, visibilityPreviewResult: undefined, probeDraftValid: undefined, visibilityProbeMode: "idle", canvasInteractionMode: "select", probeError: undefined }),
+  deleteVisibilityProbe: (project) => { const activeId = get().activeProbeId; const probes = get().visibilityProbes.filter((probe) => probe.id !== activeId); const next = probes[0]; set({ visibilityProbe: next, visibilityProbes: probes, activeProbeId: next?.id, visibilityProbeDraft: undefined, visibilityProbeMode: next ? "idle" : get().activeAnalysisLayer === "visibility" ? "selecting" : "idle", canvasInteractionMode: next ? "select" : get().activeAnalysisLayer === "visibility" ? "visibility_probe_create" : "select", probeError: undefined, visibilityPreviewResult: undefined, probeDraftValid: undefined, environmentLayers: next ? replaceVisibilityResult(project, get().placedUnits, next) : get().environmentLayers.filter((layer) => layer.layerId !== "visibility") }); persistAnalysisPreferences(project); },  setContextMenu: (contextMenu) => set({ contextMenu }),
   setHoveredCandidateOperationId: (operationId) => set({ hoveredCandidateOperationId: operationId }),
   recompute: (project) => scheduleEvaluation(project, get().placedUnits),
   createDemoCandidate: (project) => { const status = createDemoCandidateAction(project, get, set); if (status === "valid") set({ canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }); return status; },

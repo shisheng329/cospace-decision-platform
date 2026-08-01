@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PlacedSpaceUnit, Project, VisibilityProbe } from "@/domain/types";
 import { buildEvaluationContext } from "@/engines/evaluation-context";
-import { evaluateEnvironment, resolveLayerAnalysisCells } from "@/engines/environment-engine";
+import { evaluateEnvironment, resolveGreenAnalysisCells, resolveLayerAnalysisCells } from "@/engines/environment-engine";
 import { ScoringParameterResolver } from "@/engines/scoring-engine/platform-v2";
 import {
   analyzeVisibilityProbe,
@@ -47,7 +47,7 @@ describe("P1 spatial analysis contracts", () => {
     expect(green?.kind).toBe("scalar-grid");
     expect(sunlight?.kind).toBe("scalar-grid");
     expect(wind?.kind).toBe("vector-grid");
-    expect(green?.cells).toHaveLength(resolveLayerAnalysisCells(context).length);
+    expect(green?.cells).toHaveLength(resolveGreenAnalysisCells(context).length);
     expect(sunlight?.cells).toHaveLength(resolveLayerAnalysisCells(context).length);
     expect(wind?.cells).toHaveLength(resolveLayerAnalysisCells(context).length);
     expect(result.layers.every((layer) => layer.provenance.deterministic)).toBe(true);

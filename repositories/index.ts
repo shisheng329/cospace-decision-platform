@@ -8,4 +8,4 @@ export { LocalStorageUnitCompositionRepository } from "./local-storage/LocalStor
 export { LocalStorageUserSpaceUnitRepository, USER_SPACE_UNITS_SCHEMA_VERSION, USER_SPACE_UNITS_STORAGE_KEY } from "./local-storage/LocalStorageUserSpaceUnitRepository";
 export type { UserSpaceUnitRecord } from "./local-storage/LocalStorageUserSpaceUnitRepository";
 export { LocalStorageDesignActorRepository, DESIGN_ACTOR_STORAGE_KEY } from "./local-storage/LocalStorageDesignActorRepository";
-export { LocalStorageProjectSpaceUnitCodeRepository, PROJECT_SPACE_UNIT_CODES_STORAGE_KEY } from "./local-storage/LocalStorageProjectSpaceUnitCodeRepository";
+export { LocalStorageProjectSpaceUnitCodeRepository, PROJECT_SPACE_UNIT_CODES_STORAGE_KEY, ProjectSpaceUnitCodeRegistryError, PROJECT_SPACE_UNIT_CODE_REGISTRY_PERSIST_FAILED } from "./local-storage/LocalStorageProjectSpaceUnitCodeRepository";

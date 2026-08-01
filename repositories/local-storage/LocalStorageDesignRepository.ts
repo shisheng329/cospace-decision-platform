@@ -166,7 +166,7 @@ function clonePlacements(placedUnits: PlacedSpaceUnit[]) {
 
 
 function normalizeTitle(title: string) {
-  return title === "Untitled CoSpace layout" ? "?????" : title;
+  return title === "Untitled CoSpace layout" || /^\?{3,}$/.test(title) ? "\u672a\u547d\u540d\u65b9\u6848" : title;
 }
 
 function hydrateCandidate(

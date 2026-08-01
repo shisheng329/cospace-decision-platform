@@ -34,6 +34,8 @@ export function LayerPanel({ project }: { project: Project }) {
   const evaluationStatus = useStudioStore((state) => state.evaluationStatus);
   const evaluationError = useStudioStore((state) => state.evaluationError);
   const probe = useStudioStore((state) => state.visibilityProbe);
+  const probes = useStudioStore((state) => state.visibilityProbes);
+  const activeProbeId = useStudioStore((state) => state.activeProbeId);
   const probeDraft = useStudioStore((state) => state.visibilityProbeDraft);
   const probeMode = useStudioStore((state) => state.visibilityProbeMode);
   const probeError = useStudioStore((state) => state.probeError);
@@ -43,6 +45,9 @@ export function LayerPanel({ project }: { project: Project }) {
   const updateProbe = useStudioStore((state) => state.updateVisibilityProbeDraft);
   const confirmProbe = useStudioStore((state) => state.confirmVisibilityProbe);
   const editProbe = useStudioStore((state) => state.editVisibilityProbe);
+  const createProbe = useStudioStore((state) => state.createVisibilityProbe);
+  const activateProbe = useStudioStore((state) => state.activateVisibilityProbe);
+  const cancelProbe = useStudioStore((state) => state.cancelVisibilityProbeEdit);
   const deleteProbe = useStudioStore((state) => state.deleteVisibilityProbe);
   const result = environmentLayers.find((item) => item.layerId === activeLayer);
   const available = isEvaluationLayerAvailable(result);
@@ -93,6 +98,7 @@ export function LayerPanel({ project }: { project: Project }) {
 
         {activeLayer === "visibility" ? (
           <section className="space-y-2 rounded-lg border border-violet-200 bg-violet-50/60 p-2.5" aria-label={locale === "zh" ? "视点参数" : "Probe parameters"}>
+            {probes.length > 0 ? <div className="flex items-center gap-1"><select aria-label={locale === "zh" ? "\u5f53\u524d\u89c6\u70b9" : "Active viewpoint"} value={activeProbeId} onChange={(event) => activateProbe(project, event.target.value)} className="min-w-0 flex-1 rounded border border-violet-200 bg-white px-2 py-1 text-xs">{probes.map((item, index) => <option key={item.id} value={item.id}>{item.name ?? (locale === "zh" ? `\u89c6\u70b9${index + 1}` : `Viewpoint ${index + 1}`)}</option>)}</select><button type="button" className="rounded border border-violet-300 bg-white px-2 py-1 text-xs font-bold text-violet-700" onClick={createProbe}>{locale === "zh" ? "\u65b0\u5efa" : "New"}</button></div> : null}
             {probeMode === "selecting" ? <p className="text-[11px] font-semibold text-violet-800">{locale === "zh" ? "请在画布中点击合法空白网格选择观察位置。" : "Click a legal empty grid cell to place the viewpoint."}</p> : null}
             {probeDraft ? (
               <>
@@ -107,7 +113,7 @@ export function LayerPanel({ project }: { project: Project }) {
                     <input aria-label={label} className="mt-0.5 w-full rounded border border-violet-200 bg-white px-2 py-1 text-xs" type="number" min={min} max={max} step={step} value={Number(probeDraft[key].toFixed(2))} onChange={(event) => updateProbe({ [key]: Number(event.target.value) })} />
                   </label>
                 ))}
-                <button type="button" className="w-full rounded-md bg-violet-600 px-2 py-1.5 text-xs font-bold text-white" onClick={() => confirmProbe(project)}>{locale === "zh" ? "确认视点并分析" : "Confirm probe and analyze"}</button>
+                <div className="flex gap-2"><button type="button" className="flex-1 rounded-md bg-violet-600 px-2 py-1.5 text-xs font-bold text-white" onClick={() => confirmProbe(project)}>{locale === "zh" ? "保存修改" : "Save changes"}</button><button type="button" className="rounded-md border border-violet-300 bg-white px-2 py-1.5 text-xs font-bold text-violet-700" onClick={cancelProbe}>{locale === "zh" ? "取消" : "Cancel"}</button></div>
               </>
             ) : null}
             {probe && probeMode === "idle" ? (

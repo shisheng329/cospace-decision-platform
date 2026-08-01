@@ -88,7 +88,7 @@ describe("P1 spatial analysis UI", () => {
     expect(within(parameters).getByLabelText("视点高度 (m)")).toHaveValue(1.6);
     expect(screen.getByTestId("probe-heading-handle")).toBeVisible();
     fireEvent.change(within(parameters).getByLabelText("朝向 (°)"), { target: { value: "90" } });
-    fireEvent.click(within(parameters).getByRole("button", { name: "确认视点并分析" }));
+    fireEvent.click(within(parameters).getByRole("button", { name: "保存修改" }));
 
     expect(useStudioStore.getState().visibilityProbe?.headingDeg).toBe(90);
     expect(screen.getByTestId("visibility-fan")).toBeVisible();

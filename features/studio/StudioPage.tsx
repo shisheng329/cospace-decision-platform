@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { ParticipantRole, Project } from "@/domain/types";
 import { useLocale } from "@/components/layout/LocaleProvider";
-import { LocalStorageDesignRepository } from "@/repositories";
+import { DESIGN_STORAGE_KEY, LocalStorageDesignRepository } from "@/repositories";
 import { useProjectWithUserSpaceUnits } from "@/features/space-units/useProjectWithUserSpaceUnits";
 import { useStudioStore } from "./studio-store";
 import { StudioLayout } from "./StudioLayout";
@@ -30,10 +30,12 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
   const [saveOpen, setSaveOpen] = useState(false);
   const [nickname, setNickname] = useState("");
   const [role, setRole] = useState<"" | ParticipantRole>("");
-  const [title, setTitle] = useState("?????");
+  const [title, setTitle] = useState("\u672a\u547d\u540d\u65b9\u6848");
   const [saveMessage, setSaveMessage] = useState("");
+  const [designMissing, setDesignMissing] = useState(false);
 
   useEffect(() => {
+    setDesignMissing(false);
     if (!initialLayoutId) {
       const repository = new LocalStorageDesignRepository();
       const revision = repository.getLatestWorkingRevision(activeProject.id);
@@ -42,7 +44,7 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
       const candidate = repository.getActiveCandidate(activeProject.id, activeDesignId);
       setInitialLayout(activeProject, revision?.placedUnits ?? [], activeDesignId, revision?.id, candidate, design?.nextInstanceNumberBySpaceUnitId);
       if (design) setTitle(design.title);
-      else setTitle("?????");
+      else setTitle("\u672a\u547d\u540d\u65b9\u6848");
       setSaveMessage("");
       return;
     }
@@ -69,8 +71,20 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
     }
   }, [activeProject, initialLayoutId, locale, setInitialLayout]);
 
+  useEffect(() => {
+    if (!initialLayoutId) return;
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== DESIGN_STORAGE_KEY) return;
+      const design = new LocalStorageDesignRepository().getDesign(initialLayoutId);
+      if (!design || design.projectId !== activeProject.id) setDesignMissing(true);
+    };
+    window.addEventListener("storage", onStorage);
+
+  return () => window.removeEventListener("storage", onStorage);
+  }, [activeProject.id, initialLayoutId]);
+
   function restoreDefaultLayout() {
-    setSaveMessage(locale === "zh" ? "?????????" : "Workspace layout restored.");
+    setSaveMessage(locale === "zh" ? "\u5de5\u4f5c\u533a\u5e03\u5c40\u5df2\u6062\u590d\u3002" : "Workspace layout restored.");
   }
 
   function saveDesign() {
@@ -90,7 +104,7 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
     const version = repository.saveDesign({
       designId,
       projectId: activeProject.id,
-      title: title.trim() || "?????",
+      title: title.trim() || "\u672a\u547d\u540d\u65b9\u6848",
       nickname: nickname.trim(),
       role: role || undefined,
       nextInstanceNumberBySpaceUnitId,
@@ -114,6 +128,14 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
 
     setSaveMessage(locale === "zh" ? "方案已保存到当前浏览器。" : "Layout saved in this browser.");
     setSaveOpen(false);
+  }
+
+  if (designMissing) {
+    return <><StudioLayout project={activeProject} onSave={() => undefined} onRestoreDefault={() => undefined} /><div role="alert" data-testid="studio-design-not-found" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-50/95 p-4"><div className="rounded-xl bg-white p-6 text-center shadow-panel"><h1 className="text-xl font-bold">{locale === "zh" ? "方案不存在" : "Layout not found"}</h1><p className="mt-2 text-sm text-slate-600">{locale === "zh" ? "该方案已被删除或无法访问。" : "This layout has been deleted or is unavailable."}</p></div></div></>;
+  }
+
+  if (designMissing) {
+    return <div role="alert" data-testid="studio-design-not-found" className="flex min-h-[60vh] items-center justify-center bg-slate-50 p-4"><div className="rounded-xl bg-white p-6 text-center shadow-panel"><h1 className="text-xl font-bold">{locale === "zh" ? "方案不存在" : "Layout not found"}</h1><p className="mt-2 text-sm text-slate-600">{locale === "zh" ? "该方案已被删除或无法访问。" : "This layout has been deleted or is unavailable."}</p></div></div>;
   }
 
   return (

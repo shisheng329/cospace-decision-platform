@@ -23,7 +23,7 @@ describe("LocalStorageAnalysisRepository", () => {
       ...defaultAnalysisPreferences("project-a"),
       activeLayer: "visibility" as const,
       opacity: 0.65,
-      probe: {
+      visibilityProbes: [{
         id: "probe-a",
         row: 2,
         col: 3,
@@ -31,7 +31,8 @@ describe("LocalStorageAnalysisRepository", () => {
         headingDeg: 90,
         horizontalFovDeg: 90,
         maxDistanceM: 60
-      }
+      }],
+      activeProbeId: "probe-a"
     };
 
     expect(repository.save(preferences)).toBe(true);

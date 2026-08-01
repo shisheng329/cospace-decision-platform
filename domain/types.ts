@@ -450,7 +450,23 @@ export type VectorGridResult = {
   warnings: string[];
 };
 
-export type VisibilityProbe = { id: string; row: number; col: number; eyeHeightM: number; headingDeg: number; horizontalFovDeg: number; maxDistanceM: number };
+export type VisibilityProbeStatus = "valid" | "invalid_occupied" | "invalid_restricted" | "invalid_outside";
+export type VisibilityProbe = {
+  id: string;
+  name?: string;
+  row: number;
+  col: number;
+  eyeHeightM: number;
+  headingDeg: number;
+  horizontalFovDeg: number;
+  maxDistanceM: number;
+  status?: VisibilityProbeStatus;
+};
+export type SpatialAnalysisParameters = {
+  sunlight: { azimuthDeg: number; elevationDeg: number };
+  wind: { directionDeg: number; referenceSpeed: number };
+  visibility: { defaultEyeHeightM: number };
+};
 export type VisibilityRayClassification = "visible" | "partial" | "blocked";
 export type VisibilityRayResult = { headingDeg: number; classification: VisibilityRayClassification; visibleDistanceM: number; sampledDistanceM: number; end: { x: number; z: number }; blockingPlacementId?: string };
 export type VisibilityCoverageCell = GridCellRef & { classification: VisibilityRayClassification; visibilityRatio: number };

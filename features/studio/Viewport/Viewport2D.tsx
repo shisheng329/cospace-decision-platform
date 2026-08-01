@@ -7,6 +7,7 @@ import { Lock } from "lucide-react";
 import { getPlacedCells, getRotatedFootprintCells, validatePlacement } from "@/engines/geometry-engine";
 import { resolveGridSurface } from "@/engines/grid-surface-engine";
 import { getCandidatePreview } from "@/engines/candidate-layout-engine";
+import { getPlacementDisplayCode, getPlacementLabelCell } from "@/engines/placement-code-engine";
 import { headingToWorldVector } from "@/engines/visibility-analysis-engine";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { getUnitDisplayColor } from "../unit-presentation";
@@ -180,7 +181,7 @@ export function Viewport2D({ project }: { project: Project }) {
 
   return (
     <div ref={scrollRef} className={`relative h-full overflow-auto overscroll-contain p-6 pt-16 ${panning || dragDraft || headingDragging ? "cursor-grabbing" : "cursor-default"}`} onWheel={(event) => { event.preventDefault(); event.stopPropagation(); setViewportScale(viewportScale - event.deltaY * 0.001); }} onMouseDown={onMouseDown} onMouseMove={onMouseMove} onMouseUp={stopDragOrPan} onMouseLeave={() => { setHoverCell(undefined); stopDragOrPan(); }} style={{ touchAction: "none" }}>
-      <div data-testid="canvas-display-controls" className="absolute right-3 top-3 z-40 flex gap-1 rounded-md border border-slate-200 bg-white/95 p-1 text-[10px] shadow-sm">{(["grid", "unitOutlines", "unitNames"] as const).map((key) => <button key={key} type="button" aria-pressed={analysisAuxiliary[key]} onClick={() => toggleAnalysisAuxiliary(project, key)} className={`rounded px-2 py-1 font-semibold ${analysisAuxiliary[key] ? "bg-blue-50 text-blue-700" : "text-slate-500"}`}>{{ grid: locale === "zh" ? "网格" : "Grid", unitOutlines: locale === "zh" ? "单元轮廓" : "Outlines", unitNames: locale === "zh" ? "单元代号" : "Codes" }[key]}</button>)}</div>
+      <div data-testid="canvas-display-controls" className="absolute bottom-8 left-3 z-40 flex gap-1 rounded-md border border-slate-200 bg-white/95 p-1 text-[10px] shadow-sm">{(["grid", "unitOutlines", "unitNames"] as const).map((key) => <button key={key} type="button" aria-pressed={analysisAuxiliary[key]} onClick={() => toggleAnalysisAuxiliary(project, key)} className={`rounded px-2 py-1 font-semibold ${analysisAuxiliary[key] ? "bg-blue-50 text-blue-700" : "text-slate-500"}`}>{{ grid: locale === "zh" ? "网格" : "Grid", unitOutlines: locale === "zh" ? "单元轮廓" : "Outlines", unitNames: locale === "zh" ? "单元代号" : "Codes" }[key]}</button>)}</div>
       <div className="mx-auto w-max rounded-lg border border-slate-300 bg-white p-5 shadow-panel" style={{ transform: `scale(${viewportScale})`, transformOrigin: "top center" }}>
         <div className="mb-3 flex items-center justify-between gap-4 text-xs text-slate-500"><span>2D Grid / {project.site.widthM}m x {project.site.heightM}m</span><span className={`rounded-full px-2 py-1 font-bold ${statusPillClass}`}>{statusLabel}</span></div>
         <div ref={gridRef} data-testid="studio-2d-grid" className="relative grid overflow-hidden border border-slate-300 bg-slate-50" onMouseMove={(event) => updateHoverFromPointer(event.clientX, event.clientY)} style={{ gridTemplateColumns: `repeat(${project.grid.cols}, ${cellPx}px)`, gridTemplateRows: `repeat(${project.grid.rows}, ${cellPx}px)` }}>
@@ -229,4 +230,3 @@ export function Viewport2D({ project }: { project: Project }) {
     </div>
   );
 }
-import { getPlacementDisplayCode, getPlacementLabelCell } from "@/engines/placement-code-engine";

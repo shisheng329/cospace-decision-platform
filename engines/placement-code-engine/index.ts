@@ -102,8 +102,9 @@ export function mergePlacementCounters(
   return merged;
 }
 
-export function getPlacementDisplayCode(project: Project, placement: PlacedSpaceUnit): string {
-  const typeCode = project.spaceUnitCodeRegistry.codeBySpaceUnitId[placement.spaceUnitId] ?? "?";
+export function getPlacementDisplayCode(project: Project, placement: PlacedSpaceUnit): string | undefined {
+  const typeCode = project.spaceUnitCodeRegistry.codeBySpaceUnitId[placement.spaceUnitId];
+  if (!typeCode || !/^[A-Z]+$/.test(typeCode)) return undefined;
   return validInstanceNumber(placement.instanceNumber) ? `${typeCode}${placement.instanceNumber}` : typeCode;
 }
 

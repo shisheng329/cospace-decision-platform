@@ -65,7 +65,7 @@ describe("platform_v2 environmental evaluation", () => {
     expect(first.indicators.visual_permeability_v2.inputs.viewpointSource).toBe("fallback_outdoor_cells");
     expect(first.indicators.visual_permeability_v2.warnings).toContain("VISIBILITY_FALLBACK_OUTDOOR_CELLS");
     expect(first.indicators.visual_permeability_v2).toEqual(second.indicators.visual_permeability_v2);
-    expect(first.layers.find((layer) => layer.layerId === "visibility")?.estimated).toBe(true);
+    expect(first.layers).toHaveLength(3);
 
     const explicitCell = first.outdoorCells[0];
     if (!explicitCell) throw new Error("Expected at least one outdoor cell.");
@@ -81,14 +81,17 @@ describe("platform_v2 environmental evaluation", () => {
     expect(explicitResult.indicators.visual_permeability_v2.warnings).toEqual([]);
   });
 
-  it("produces four layers from the same deterministic evaluation", async () => {
+  it("produces scalar and vector layers from the same deterministic evaluation", async () => {
     const { context, parameters } = await environmentFixture();
     const first = evaluateEnvironment(context, parameters);
     const second = evaluateEnvironment(context, parameters);
-    expect(first.layers.map((layer) => layer.layerId)).toEqual(["green-ratio", "sunlight", "wind", "visibility"]);
+    expect(first.layers.map((layer) => layer.layerId)).toEqual(["green-ratio", "sunlight", "wind"]);
     expect(first.layers).toEqual(second.layers);
     expect(first.indicators).toEqual(second.indicators);
-    for (const layer of first.layers) for (const cell of layer.cells) expect(Number.isFinite(cell.value)).toBe(true);
+    for (const layer of first.layers) {
+      if (layer.kind === "vector-grid") expect(layer.cells.every((cell) => Number.isFinite(cell.magnitude))).toBe(true);
+      else expect(layer.cells.every((cell) => Number.isFinite(cell.value))).toBe(true);
+    }
   });
 
   it("marks sunlight and wind as simplified estimates", async () => {
@@ -104,7 +107,7 @@ describe("platform_v2 environmental evaluation", () => {
   it("returns one bundle so scoring and layers share a run", async () => {
     const { project, context } = await environmentFixture();
     const bundle = evaluateLayoutBundle(context, project.scoringRuleSet, project.scoringTargets, "environment-test");
-    expect(bundle.environmentLayers).toHaveLength(4);
+    expect(bundle.environmentLayers).toHaveLength(3);
     const environmentIndicators = bundle.evaluationResult.dimensions.flatMap((dimension) => dimension.indicators).filter((indicator) => ["sunlight", "wind", "visual-permeability"].includes(indicator.indicatorId));
     expect(environmentIndicators.map((indicator) => indicator.status)).toEqual(["estimated", "estimated", "complete"]);
     expect(environmentIndicators.every((indicator) => indicator.score !== null)).toBe(true);

@@ -1,6 +1,6 @@
-﻿"use client";
+"use client";
 
-import { Clock, Copy, Download, Pencil, Plus, Trash2 } from "lucide-react";
+import { Clock, Pencil, Plus } from "lucide-react";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { Button } from "@/components/ui/Button";
 import { Card, SectionTitle } from "@/components/ui/Card";
@@ -28,7 +28,7 @@ export function ProjectsPage({ projects }: { projects: Project[] }) {
         <SectionTitle
           eyebrow={locale === "zh" ? "我的项目" : "My Projects"}
           title={locale === "zh" ? "我的项目" : "Projects"}
-          description={locale === "zh" ? "Prototype 0.1 读取内置 mock 项目；浏览器本地方案由 localStorage 保存。" : "Prototype 0.1 reads built-in mock projects; local layouts are saved in browser localStorage."}
+          description={locale === "zh" ? "从项目模板进入空间方案工作区，并在浏览器中持续保存设计。" : "Open a project template, work on spatial layouts, and keep designs saved in your browser."}
         />
         <Button href="/projects/new"><Plus size={16} />{locale === "zh" ? "创建新项目" : "New project"}</Button>
       </div>
@@ -45,7 +45,6 @@ export function ProjectsPage({ projects }: { projects: Project[] }) {
                 <div className="mb-2 flex gap-2 text-xs">
                   <span className="rounded-full bg-emerald-50 px-2 py-1 font-bold text-emerald-700">{t(statusLabels[project.status])}</span>
                   <span className="rounded-full bg-blue-50 px-2 py-1 font-bold text-blue-700">{t(visibilityLabels[project.visibility])}</span>
-                  {project.mock ? <span className="rounded-full bg-amber-50 px-2 py-1 font-bold text-amber-700">{ui("mock")}</span> : null}
                 </div>
                 <h2 className="text-xl font-bold">{t(project.name)}</h2>
                 <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-500">{t(project.description)}</p>
@@ -59,9 +58,6 @@ export function ProjectsPage({ projects }: { projects: Project[] }) {
               <div className="flex flex-wrap gap-2">
                 <Button href={`/projects/${project.id}`}>{ui("openProject")}</Button>
                 <Button href={`/projects/${project.id}/studio`} variant="secondary"><Pencil size={16} />{ui("continueEditing")}</Button>
-                <Button variant="ghost"><Copy size={16} />{ui("duplicate")}</Button>
-                <Button variant="ghost"><Download size={16} />{ui("export")}</Button>
-                <Button variant="danger"><Trash2 size={16} />{ui("delete")}</Button>
               </div>
             </div>
           </Card>

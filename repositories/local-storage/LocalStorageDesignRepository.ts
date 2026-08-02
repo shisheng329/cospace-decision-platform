@@ -8,11 +8,20 @@ import type {
   DesignVersionSource,
   WorkingLayoutRevision
 } from "@/domain/design";
+import type { DesignActor } from "@/domain/design";
 import type { DesignLayout, EvaluationResult, PlacedSpaceUnit } from "@/domain/types";
+import {
+  hydratePlacementInstanceNumbers,
+  mergePlacementCounters,
+  type PlacementNumberHydrationState
+} from "@/engines/placement-code-engine";
+import { canDeleteDesign } from "@/domain/design-permissions";
+import { LocalStorageDesignActorRepository } from "./LocalStorageDesignActorRepository";
+
 
 export const LEGACY_DESIGN_STORAGE_KEY = "cospace.design-layouts.v0";
 export const DESIGN_STORAGE_KEY = "cospace.designs.v1";
-const DESIGN_SCHEMA_VERSION = "1.0.0";
+export const DESIGN_SCHEMA_VERSION = "1.1.0";
 
 const placementSchema = z.object({
   id: z.string().min(1),
@@ -20,7 +29,8 @@ const placementSchema = z.object({
   row: z.number().int(),
   col: z.number().int(),
   rotationDeg: z.number(),
-  locked: z.boolean().optional()
+  locked: z.boolean().optional(),
+  instanceNumber: z.number().int().positive().optional()
 });
 
 const legacyDesignSchema = z.object({
@@ -30,6 +40,7 @@ const legacyDesignSchema = z.object({
   nickname: z.string(),
   role: z.enum(["student", "designer", "manager", "public", "other"]).optional(),
   placedUnits: z.array(placementSchema),
+  nextInstanceNumberBySpaceUnitId: z.record(z.string(), z.number().int().positive()).optional(),
   evaluationResult: z.unknown().optional(),
   environmentLayers: z.unknown().optional(),
   scoreResult: z.unknown().optional(),
@@ -49,6 +60,9 @@ const designSchema = z.object({
   nickname: z.string(),
   role: z.enum(["student", "designer", "manager", "public", "other"]).optional(),
   currentVersionId: z.string().min(1),
+  origin: z.enum(["local", "migration", "example", "system"]).optional(),
+  ownerActorId: z.string().optional(),
+  nextInstanceNumberBySpaceUnitId: z.record(z.string(), z.number().int().positive()).optional(),
   createdAt: z.string(),
   updatedAt: z.string()
 });
@@ -64,7 +78,7 @@ const versionSchema = z.object({
   evaluationResult: z.unknown().optional(),
   environmentLayers: z.unknown().optional(),
   createdAt: z.string(),
-  schemaVersion: z.literal(DESIGN_SCHEMA_VERSION),
+  schemaVersion: z.enum(["1.0.0", "1.1.0"]),
   projectVersion: z.string(),
   ruleSetVersion: z.string(),
   simulationVersion: z.string()
@@ -108,12 +122,22 @@ const candidateSchema = z.object({
   updatedAt: z.string()
 });
 
+const cleanupSchema = z.object({
+  id: z.string().min(1),
+  kind: z.literal("design-delete"),
+  projectId: z.string().min(1),
+  designId: z.string().min(1),
+  storageKeys: z.array(z.string()),
+  committedAt: z.string()
+});
+
 const envelopeSchema = z.object({
-  schemaVersion: z.literal(DESIGN_SCHEMA_VERSION),
+  schemaVersion: z.enum(["1.0.0", "1.1.0"]),
   designs: z.array(designSchema),
   versions: z.array(versionSchema),
   workingRevisions: z.array(revisionSchema),
   candidates: z.array(candidateSchema),
+  pendingCleanup: z.array(cleanupSchema).optional(),
   migration: z.object({
     attempted: z.boolean(),
     migratedCount: z.number().int().nonnegative(),
@@ -122,6 +146,8 @@ const envelopeSchema = z.object({
   })
 });
 
+type ParsedEnvelope = z.infer<typeof envelopeSchema>;
+
 function emptyEnvelope(): DesignStorageEnvelopeV1 {
   return {
     schemaVersion: DESIGN_SCHEMA_VERSION,
@@ -129,6 +155,7 @@ function emptyEnvelope(): DesignStorageEnvelopeV1 {
     versions: [],
     workingRevisions: [],
     candidates: [],
+    pendingCleanup: [],
     migration: { attempted: false, migratedCount: 0, skippedCount: 0, issues: [] }
   };
 }
@@ -137,6 +164,99 @@ function clonePlacements(placedUnits: PlacedSpaceUnit[]) {
   return placedUnits.map((placement) => ({ ...placement }));
 }
 
+
+function normalizeTitle(title: string) {
+  return title === "Untitled CoSpace layout" || /^\?{3,}$/.test(title) ? "\u672a\u547d\u540d\u65b9\u6848" : title;
+}
+
+function hydrateCandidate(
+  candidate: CandidateLayout,
+  initial: PlacementNumberHydrationState
+): CandidateLayout {
+  let state: PlacementNumberHydrationState = {
+    nextBySpaceUnitId: { ...initial.nextBySpaceUnitId },
+    numberByPlacementId: { ...initial.numberByPlacementId }
+  };
+  const hydrate = (placement: PlacedSpaceUnit) => {
+    const result = hydratePlacementInstanceNumbers([placement], state);
+    state = result.state;
+    return result.placedUnits[0];
+  };
+  return {
+    ...candidate,
+    operations: candidate.operations.map((entry) => {
+      const operation = entry.operation;
+      if (operation.kind === "add" || operation.kind === "remove") {
+        return { ...entry, operation: { ...operation, placement: hydrate(operation.placement) } };
+      }
+      return {
+        ...entry,
+        operation: {
+          ...operation,
+          before: hydrate(operation.before),
+          after: hydrate(operation.after)
+        }
+      };
+    })
+  };
+}
+
+function upgradeEnvelope(parsed: ParsedEnvelope, actorId?: string): DesignStorageEnvelopeV1 {
+  const versions = parsed.versions.map((version) => ({
+    ...version,
+    placedUnits: clonePlacements(version.placedUnits)
+  })) as DesignVersion[];
+  const workingRevisions = parsed.workingRevisions.map((revision) => ({
+    ...revision,
+    placedUnits: clonePlacements(revision.placedUnits)
+  })) as WorkingLayoutRevision[];
+  const candidates = parsed.candidates.map((candidate) => ({
+    ...candidate,
+    operations: candidate.operations.map((entry) => ({ ...entry, operation: { ...entry.operation } }))
+  })) as CandidateLayout[];
+  const designs = parsed.designs.map((rawDesign): Design => {
+    let state: PlacementNumberHydrationState = {
+      nextBySpaceUnitId: { ...(rawDesign.nextInstanceNumberBySpaceUnitId ?? {}) },
+      numberByPlacementId: {}
+    };
+    versions
+      .filter((version) => version.designId === rawDesign.id)
+      .sort((left, right) => left.versionNumber - right.versionNumber || left.id.localeCompare(right.id))
+      .forEach((version) => {
+        const result = hydratePlacementInstanceNumbers(version.placedUnits, state);
+        version.placedUnits = result.placedUnits;
+        version.schemaVersion = DESIGN_SCHEMA_VERSION;
+        state = result.state;
+      });
+    workingRevisions
+      .filter((revision) => revision.designId === rawDesign.id)
+      .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id))
+      .forEach((revision) => {
+        const result = hydratePlacementInstanceNumbers(revision.placedUnits, state);
+        revision.placedUnits = result.placedUnits;
+        state = result.state;
+      });
+    candidates.forEach((candidate, index) => {
+      if (candidate.designId === rawDesign.id) candidates[index] = hydrateCandidate(candidate, state);
+    });
+    return {
+      ...rawDesign,
+      ownerActorId: rawDesign.ownerActorId ?? actorId,
+      title: normalizeTitle(rawDesign.title),
+      origin: rawDesign.origin ?? "local",
+      nextInstanceNumberBySpaceUnitId: state.nextBySpaceUnitId
+    };
+  });
+  return {
+    schemaVersion: DESIGN_SCHEMA_VERSION,
+    designs,
+    versions,
+    workingRevisions,
+    candidates,
+    pendingCleanup: parsed.pendingCleanup ?? [],
+    migration: { ...parsed.migration, issues: [...parsed.migration.issues] }
+  };
+}
 function isPlatformV2Evaluation(value: unknown): value is EvaluationResult {
   return Boolean(value
     && typeof value === "object"
@@ -154,40 +274,73 @@ export class LocalStorageDesignRepository {
   private cachedEnvelope?: DesignStorageEnvelopeV1;
 
   constructor(private readonly explicitStorage?: Storage) {}
+  invalidateCache() {
+    this.cachedEnvelope = undefined;
+  }
+
+
+  private retryPendingCleanup(envelope: DesignStorageEnvelopeV1, storage: Storage) {
+    if (envelope.pendingCleanup.length === 0) return envelope;
+    const completed = new Set<string>();
+    envelope.pendingCleanup.forEach((cleanup) => {
+      try {
+        cleanup.storageKeys.forEach((key) => storage.removeItem(key));
+        completed.add(cleanup.id);
+      } catch {
+        // Keep the marker so the next repository initialization retries cleanup.
+      }
+    });
+    if (completed.size === 0) return envelope;
+    const next = { ...envelope, pendingCleanup: envelope.pendingCleanup.filter((item) => !completed.has(item.id)) };
+    storage.setItem(DESIGN_STORAGE_KEY, JSON.stringify(next));
+    this.cachedEnvelope = next;
+    return next;
+  }
 
   private readEnvelope(): DesignStorageEnvelopeV1 {
     const storage = resolveStorage(this.explicitStorage);
-    if (!storage) return emptyEnvelope();
+    if (!storage) return this.cachedEnvelope ?? emptyEnvelope();
     const rawV1 = storage.getItem(DESIGN_STORAGE_KEY);
-    let invalidV1 = false;
     if (rawV1) {
       try {
         const parsed = envelopeSchema.safeParse(JSON.parse(rawV1));
-        if (parsed.success) return parsed.data as DesignStorageEnvelopeV1;
-        invalidV1 = true;
+        if (parsed.success) {
+          const actorId = new LocalStorageDesignActorRepository(storage).getCurrentActor().id;
+          const upgraded = upgradeEnvelope(parsed.data, actorId);
+          if (rawV1 !== JSON.stringify(upgraded)) {
+            try {
+              storage.setItem(DESIGN_STORAGE_KEY, JSON.stringify(upgraded));
+              this.cachedEnvelope = upgraded;
+            } catch {
+              return upgraded;
+            }
+          } else {
+            this.cachedEnvelope = upgraded;
+          }
+          return this.retryPendingCleanup(upgraded, storage);
+        }
       } catch {
         // Preserve invalid v1 data and attempt recovery from the untouched v0 key.
-        invalidV1 = true;
       }
+      return this.cachedEnvelope ?? this.migrateLegacy(storage);
     }
     if (this.cachedEnvelope) return this.cachedEnvelope;
     const migrated = this.migrateLegacy(storage);
-    this.cachedEnvelope = migrated;
     try {
-      if (!invalidV1) {
-        storage.setItem(DESIGN_STORAGE_KEY, JSON.stringify(migrated));
-      }
+      storage.setItem(DESIGN_STORAGE_KEY, JSON.stringify(migrated));
+      this.cachedEnvelope = migrated;
     } catch {
-      // Keep v0 untouched; the same repository instance can still expose migrated data.
+      // v0 remains untouched and the cache is deliberately not advanced.
     }
     return migrated;
   }
 
   private writeEnvelope(envelope: DesignStorageEnvelopeV1) {
-    const validated = envelopeSchema.parse(envelope) as DesignStorageEnvelopeV1;
-    this.cachedEnvelope = validated;
     const storage = resolveStorage(this.explicitStorage);
+    const actorId = new LocalStorageDesignActorRepository(storage).getCurrentActor().id;
+    const validated = upgradeEnvelope(envelopeSchema.parse(envelope), actorId);
     if (storage) storage.setItem(DESIGN_STORAGE_KEY, JSON.stringify(validated));
+    this.cachedEnvelope = validated;
   }
 
   private migrateLegacy(storage: Storage): DesignStorageEnvelopeV1 {
@@ -226,13 +379,19 @@ export class LocalStorageDesignRepository {
       const legacy = parsed.data as DesignLayout;
       seen.add(legacy.designId);
       const versionId = `version-${legacy.designId}-1`;
+      const hydrated = hydratePlacementInstanceNumbers(legacy.placedUnits, {
+        nextBySpaceUnitId: legacy.nextInstanceNumberBySpaceUnitId ?? {}
+      });
       envelope.designs.push({
         id: legacy.designId,
         projectId: legacy.projectId,
-        title: legacy.title,
+        ownerActorId: new LocalStorageDesignActorRepository(storage).getCurrentActor().id,
+        title: normalizeTitle(legacy.title),
         nickname: legacy.nickname,
         role: legacy.role,
         currentVersionId: versionId,
+        origin: "migration",
+        nextInstanceNumberBySpaceUnitId: hydrated.state.nextBySpaceUnitId,
         createdAt: legacy.createdAt,
         updatedAt: legacy.updatedAt
       });
@@ -241,7 +400,7 @@ export class LocalStorageDesignRepository {
         designId: legacy.designId,
         versionNumber: 1,
         source: "migration",
-        placedUnits: clonePlacements(legacy.placedUnits),
+        placedUnits: hydrated.placedUnits,
         evaluationResult: isPlatformV2Evaluation(legacy.evaluationResult) ? legacy.evaluationResult : undefined,
         environmentLayers: isPlatformV2Evaluation(legacy.evaluationResult) ? legacy.environmentLayers : undefined,
         createdAt: legacy.updatedAt,
@@ -262,7 +421,10 @@ export class LocalStorageDesignRepository {
   listDesignRecords(projectId?: string): Design[] {
     const records = this.readEnvelope().designs;
     return (projectId ? records.filter((design) => design.projectId === projectId) : records)
-      .map((design) => ({ ...design }));
+      .map((design) => ({
+        ...design,
+        nextInstanceNumberBySpaceUnitId: { ...design.nextInstanceNumberBySpaceUnitId }
+      }));
   }
 
   getDesignRecord(designId: string) {
@@ -301,9 +463,11 @@ export class LocalStorageDesignRepository {
       title: design.title,
       nickname: design.nickname,
       role: design.role,
+      nextInstanceNumberBySpaceUnitId: { ...design.nextInstanceNumberBySpaceUnitId },
       placedUnits: clonePlacements(version.placedUnits),
       evaluationResult: version.evaluationResult,
       environmentLayers: version.environmentLayers,
+      analysisState: version.analysisState,
       createdAt: design.createdAt,
       updatedAt: design.updatedAt,
       schemaVersion: version.schemaVersion,
@@ -329,6 +493,13 @@ export class LocalStorageDesignRepository {
     const versions = envelope.versions.filter((version) => version.designId === design.designId);
     const versionNumber = versions.reduce((max, version) => Math.max(max, version.versionNumber), 0) + 1;
     const versionId = `version-${design.designId}-${versionNumber}-${Date.now()}`;
+    const currentCounter = {
+      ...(existing?.nextInstanceNumberBySpaceUnitId ?? {}),
+      ...(design.nextInstanceNumberBySpaceUnitId ?? {})
+    };
+    const hydrated = hydratePlacementInstanceNumbers(design.placedUnits, { nextBySpaceUnitId: currentCounter });
+    const nextCounter = mergePlacementCounters(currentCounter, hydrated.placedUnits);
+
     const version: DesignVersion = {
       id: versionId,
       designId: design.designId,
@@ -336,9 +507,10 @@ export class LocalStorageDesignRepository {
       parentVersionId: existing?.currentVersionId,
       source,
       restoredFromVersionId,
-      placedUnits: clonePlacements(design.placedUnits),
+      placedUnits: hydrated.placedUnits,
       evaluationResult: design.evaluationResult,
       environmentLayers: design.environmentLayers,
+      analysisState: design.analysisState,
       createdAt: design.updatedAt,
       schemaVersion: DESIGN_SCHEMA_VERSION,
       projectVersion: design.projectVersion,
@@ -348,10 +520,13 @@ export class LocalStorageDesignRepository {
     const record: Design = {
       id: design.designId,
       projectId: design.projectId,
-      title: design.title,
+      title: normalizeTitle(design.title),
       nickname: design.nickname,
       role: design.role,
       currentVersionId: versionId,
+      origin: existing?.origin ?? "local",
+      ownerActorId: existing?.ownerActorId,
+      nextInstanceNumberBySpaceUnitId: nextCounter,
       createdAt: existing?.createdAt ?? design.createdAt,
       updatedAt: design.updatedAt
     };
@@ -376,6 +551,7 @@ export class LocalStorageDesignRepository {
       nickname: design.nickname,
       role: design.role,
       placedUnits: source.placedUnits,
+      nextInstanceNumberBySpaceUnitId: design.nextInstanceNumberBySpaceUnitId,
       evaluationResult: source.evaluationResult,
       environmentLayers: source.environmentLayers,
       createdAt: design.createdAt,
@@ -387,15 +563,39 @@ export class LocalStorageDesignRepository {
     }, "restore", source.id);
   }
 
-  deleteDesign(designId: string) {
+  deleteDesign(designId: string, actor?: DesignActor) {
     const envelope = this.readEnvelope();
-    this.writeEnvelope({
+    const design = envelope.designs.find((item) => item.id === designId);
+    if (!design) return { ok: false as const, reason: "not_found" as const };
+    const currentActor = actor ?? new LocalStorageDesignActorRepository(resolveStorage(this.explicitStorage)).getCurrentActor();
+    if (!canDeleteDesign(design, currentActor)) {
+      return { ok: false as const, reason: "forbidden" as const };
+    }
+    const cleanup = {
+      id: `cleanup-${designId}-${Date.now()}`,
+      kind: "design-delete" as const,
+      projectId: design.projectId,
+      designId,
+      storageKeys: [`cospace.design-analysis.${designId}.v1`, `cospace.design-workspace.${designId}.v1`],
+      committedAt: new Date().toISOString()
+    };
+    const committed: DesignStorageEnvelopeV1 = {
       ...envelope,
       designs: envelope.designs.filter((design) => design.id !== designId),
       versions: envelope.versions.filter((version) => version.designId !== designId),
       workingRevisions: envelope.workingRevisions.filter((revision) => revision.designId !== designId),
-      candidates: envelope.candidates.filter((candidate) => candidate.designId !== designId)
-    });
+      candidates: envelope.candidates.filter((candidate) => candidate.designId !== designId),
+      pendingCleanup: [...envelope.pendingCleanup, cleanup]
+    };
+    this.writeEnvelope(committed);
+    try {
+      const storage = resolveStorage(this.explicitStorage);
+      cleanup.storageKeys.forEach((key) => storage?.removeItem(key));
+      this.writeEnvelope({ ...committed, pendingCleanup: committed.pendingCleanup.filter((item) => item.id !== cleanup.id) });
+      return { ok: true as const, cleanupPending: false };
+    } catch {
+      return { ok: true as const, cleanupPending: true };
+    }
   }
 
   saveWorkingRevision(input: Omit<WorkingLayoutRevision, "id" | "revisionNumber" | "createdAt"> & { createdAt?: string }) {

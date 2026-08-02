@@ -77,6 +77,15 @@ export type GridCellRef = {
   col: number;
 };
 
+export type GridSurface = "road" | "ground" | "restricted" | "outside";
+
+export type GridSurfaceCell = GridCellRef & {
+  surface: GridSurface;
+  analysisEnabled?: boolean;
+  probeAllowed?: boolean;
+  visibilityTraversable?: boolean;
+};
+
 export type GridConfig = {
   id: string;
   mock?: boolean;
@@ -87,6 +96,7 @@ export type GridConfig = {
   allowOutOfBoundaryPlacement: boolean;
   allowedCells: GridCellRef[];
   blockedCells: GridCellRef[];
+  surfaceCells?: GridSurfaceCell[];
 };
 
 export type BoundaryConfig = {
@@ -184,6 +194,7 @@ export type PlacedSpaceUnit = {
   col: number;
   rotationDeg: number;
   locked?: boolean;
+  instanceNumber?: number;
 };
 
 export type BaseUnitPlacement = {
@@ -212,6 +223,7 @@ export type DesignLayout = {
   placedUnits: PlacedSpaceUnit[];
   evaluationResult?: EvaluationResult;
   environmentLayers?: EvaluationLayerResult[];
+  analysisState?: import("./design").SpatialAnalysisState;
   scoreResult?: ScoreResult;
   simulationResult?: SimulationResult;
   createdAt: string;
@@ -220,6 +232,13 @@ export type DesignLayout = {
   projectVersion: string;
   ruleSetVersion: string;
   simulationVersion: string;
+  nextInstanceNumberBySpaceUnitId?: Record<string, number>;
+};
+
+export type ProjectSpaceUnitCodeRegistry = {
+  projectId: string;
+  codeBySpaceUnitId: Record<string, string>;
+  reservedCodes: string[];
 };
 
 export type FormulaTemplate = {
@@ -396,12 +415,17 @@ export type EvaluationLayerCell = GridCellRef & {
   value: number;
 };
 
-export type EvaluationLayerResult = {
-  layerId: Extract<SimulationLayerType, "green-ratio" | "sunlight" | "wind" | "visibility">;
-  formulaId: FormulaId;
+export type SimulationProvenanceSource = "platform_v2" | "heuristic" | "mock" | "external";
+export type SimulationProvenance = { source: SimulationProvenanceSource; method: string; precision: LocalizedText; deterministic: boolean };
+
+export type ScalarGridResult = {
+  kind: "scalar-grid";
+  layerId: Extract<SimulationLayerType, "green-ratio" | "sunlight">;
+  formulaId: Extract<FormulaId, "green_ratio_v2" | "sunlight_v2">;
   formulaVersion: FormulaVersion;
   status: IndicatorStatus;
   estimated?: boolean;
+  provenance: SimulationProvenance;
   min: number | null;
   max: number | null;
   unit: string;
@@ -409,6 +433,65 @@ export type EvaluationLayerResult = {
   cells: EvaluationLayerCell[];
   warnings: string[];
 };
+
+export type VectorGridCell = GridCellRef & { magnitude: number; directionDeg: number; vectorX: number; vectorZ: number };
+export type VectorGridResult = {
+  kind: "vector-grid";
+  layerId: "wind";
+  formulaId: "wind_v2";
+  formulaVersion: FormulaVersion;
+  status: IndicatorStatus;
+  estimated: true;
+  provenance: SimulationProvenance;
+  min: number | null;
+  max: number | null;
+  unit: string;
+  legend: LocalizedText;
+  cells: VectorGridCell[];
+  warnings: string[];
+};
+
+export type VisibilityProbeStatus = "valid" | "invalid_occupied" | "invalid_restricted" | "invalid_outside";
+export type VisibilityProbe = {
+  id: string;
+  name?: string;
+  row: number;
+  col: number;
+  eyeHeightM: number;
+  headingDeg: number;
+  horizontalFovDeg: number;
+  maxDistanceM: number;
+  status?: VisibilityProbeStatus;
+};
+export type SpatialAnalysisParameters = {
+  sunlight: { azimuthDeg: number; elevationDeg: number };
+  wind: { directionDeg: number; referenceSpeed: number };
+  visibility: { defaultEyeHeightM: number };
+};
+export type VisibilityRayClassification = "visible" | "partial" | "blocked";
+export type VisibilityRayResult = { headingDeg: number; classification: VisibilityRayClassification; visibleDistanceM: number; sampledDistanceM: number; end: { x: number; z: number }; blockingPlacementId?: string };
+export type VisibilityCoverageCell = GridCellRef & { classification: VisibilityRayClassification; visibilityRatio: number };
+export type VisibilityAnalysisResult = {
+  kind: "visibility-analysis";
+  layerId: "visibility";
+  analysisId: "visibility_probe_v1";
+  formulaVersion: "platform_v2";
+  status: IndicatorStatus;
+  estimated: true;
+  provenance: SimulationProvenance;
+  min: number | null;
+  max: number | null;
+  unit: "ratio";
+  legend: LocalizedText;
+  probe: VisibilityProbe;
+  rays: VisibilityRayResult[];
+  cells: VisibilityCoverageCell[];
+  dominantBlockingPlacementId?: string;
+  warnings: string[];
+};
+export type SpatialAnalysisResult = ScalarGridResult | VectorGridResult | VisibilityAnalysisResult;
+/** @deprecated Use SpatialAnalysisResult. Kept for persisted P0 design compatibility. */
+export type EvaluationLayerResult = SpatialAnalysisResult;
 
 export type SimulationResult = {
   mock?: boolean;
@@ -461,6 +544,7 @@ export type Project = {
   boundary?: BoundaryConfig;
   baseUnits: BaseUnit[];
   spaceUnits: SpaceUnit[];
+  spaceUnitCodeRegistry: ProjectSpaceUnitCodeRegistry;
   scoringRuleSet: ScoringRuleSet;
   scoringTargets: ScoringTargetSet;
   simulationRuleSet: SimulationRuleSet;

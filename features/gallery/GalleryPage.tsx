@@ -23,7 +23,7 @@ export function GalleryPage({ project }: { project: Project }) {
         <SectionTitle
           eyebrow={locale === "zh" ? "方案库" : "Gallery"}
           title={ui("gallery")}
-          description={locale === "zh" ? "读取当前浏览器保存的方案；旧版 Mock 分数不会作为 platform_v2 结果展示。" : "Reads layouts saved in this browser. Legacy mock scores are not shown as platform_v2 results."}
+          description={locale === "zh" ? "查看当前浏览器保存的方案与评分概览。" : "Review layouts saved in this browser and their scoring summary."}
         />
         {designs.length === 0 ? (
           <Card className="p-8 text-center">
@@ -41,7 +41,7 @@ export function GalleryPage({ project }: { project: Project }) {
                   <p className="mt-2 text-sm text-slate-500">
                     {design.placedUnits.length} {locale === "zh" ? "个已放置单元" : "placed units"} / {locale === "zh" ? "评分" : "score"} {score === null || score === undefined ? "--" : Number(score.toFixed(1))}
                   </p>
-                  {!design.evaluationResult ? <p className="mt-1 text-xs text-amber-700">{locale === "zh" ? "旧版方案，进入 Studio 后将按当前配置重新评估。" : "Legacy layout; reopen it in Studio to evaluate with the current configuration."}</p> : null}
+                  {!design.evaluationResult ? <p className="mt-1 text-xs text-amber-700">{locale === "zh" ? "重新打开方案即可按当前规则更新评分。" : "Reopen this layout in Studio to update its scoring with the current rules."}</p> : null}
                   <div className="mt-4 flex flex-wrap gap-2">
                     <Button href={`/design/${design.designId}`} variant="secondary">{ui("viewDetails")}</Button>
                     <Button href={`/projects/${project.id}/studio?layoutId=${encodeURIComponent(design.designId)}`}>{locale === "zh" ? "\u5728 Studio \u6253\u5f00" : "Open in Studio"}</Button>

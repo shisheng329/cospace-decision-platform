@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { ProjectNav } from "@/components/layout/ProjectNav";
@@ -15,7 +15,7 @@ export function SimulationSettingsPage({ project }: { project: Project }) {
         <SectionTitle
           eyebrow={locale === "zh" ? "模拟" : "Simulation"}
           title={locale === "zh" ? "模拟规则" : "Simulation rules"}
-          description={locale === "zh" ? "Prototype 0.1 使用 mock 图层规则，不做高精度 CFD。" : "Prototype 0.1 uses mock layer rules and does not run high-fidelity CFD."}
+          description={locale === "zh" ? "查看项目可用的环境模拟图层与规则。" : "Review the environmental simulation layers and rules available to this project."}
         />
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {project.simulationRuleSet.layers.map((layer) => (

@@ -4,7 +4,7 @@ import { AppShell } from "@/components/layout/AppShell";
 
 export const metadata: Metadata = {
   title: "CoSpace Decision Platform",
-  description: "Prototype 0.1 for configurable participatory spatial decision projects."
+  description: "A configurable workspace for participatory spatial decision projects."
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

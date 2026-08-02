@@ -3,8 +3,16 @@ import type {
   EvaluationLayerResult,
   EvaluationResult,
   ParticipantRole,
-  PlacedSpaceUnit
+  PlacedSpaceUnit,
+  SpatialAnalysisParameters,
+  VisibilityProbe
 } from "./types";
+
+export type SpatialAnalysisState = {
+  visibilityProbes: VisibilityProbe[];
+  activeProbeId?: string;
+  spatialAnalysisParameters: SpatialAnalysisParameters;
+};
 
 export type Design = {
   id: string;
@@ -13,8 +21,24 @@ export type Design = {
   nickname: string;
   role?: ParticipantRole;
   currentVersionId: string;
+  currentWorkingRevisionId?: string;
+  origin: DesignOrigin;
+  ownerActorId?: string;
+  nextInstanceNumberBySpaceUnitId: Record<string, number>;
   createdAt: string;
   updatedAt: string;
+};
+
+export type DesignOrigin = "local" | "migration" | "example" | "system";
+
+export type DesignActor = {
+  id: string;
+  kind: "local-browser" | "authenticated";
+  manageProjectIds?: string[];
+};
+
+export type DesignPermissions = {
+  canDelete: boolean;
 };
 
 export type DesignVersionSource = "save" | "migration" | "restore" | "candidate";
@@ -29,8 +53,9 @@ export type DesignVersion = {
   placedUnits: PlacedSpaceUnit[];
   evaluationResult?: EvaluationResult;
   environmentLayers?: EvaluationLayerResult[];
+  analysisState?: SpatialAnalysisState;
   createdAt: string;
-  schemaVersion: "1.0.0";
+  schemaVersion: "1.0.0" | "1.1.0";
   projectVersion: string;
   ruleSetVersion: string;
   simulationVersion: string;
@@ -43,6 +68,7 @@ export type WorkingLayoutRevision = {
   baseVersionId?: string;
   revisionNumber: number;
   placedUnits: PlacedSpaceUnit[];
+  analysisState?: SpatialAnalysisState;
   createdAt: string;
 };
 
@@ -76,11 +102,21 @@ export type DesignMigrationDiagnostics = {
   issues: string[];
 };
 
+export type PendingDesignCleanup = {
+  id: string;
+  kind: "design-delete";
+  projectId: string;
+  designId: string;
+  storageKeys: string[];
+  committedAt: string;
+};
+
 export type DesignStorageEnvelopeV1 = {
-  schemaVersion: "1.0.0";
+  schemaVersion: "1.1.0";
   designs: Design[];
   versions: DesignVersion[];
   workingRevisions: WorkingLayoutRevision[];
   candidates: CandidateLayout[];
+  pendingCleanup: PendingDesignCleanup[];
   migration: DesignMigrationDiagnostics;
 };

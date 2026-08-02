@@ -9,7 +9,7 @@
 - 浏览器不解析 Excel，只读取 `data/templates/dtwin-student-community/` 下的确定性 JSON。
 - `scripts/dtwin/import-platform-v2.mjs` 在内存中规范化 OOXML 命名空间；不会修改源 Excel。Manifest 不含导入时间，同一源文件重复导入必须产生相同结果。
 
-当前导入审计量：5 个维度、12 项指标、67 个参数、11 个 Base Unit、11 个 Space Unit、23 个 composition 实例、66 个禁放格和 4 个运行时环境图层。
+当前导入审计量：5 个维度、12 项指标、67 个参数、11 个 Base Unit、11 个 Space Unit、23 个 composition 实例、66 个禁放格。P1 运行时生成 3 个场地图层；用户主动创建的 VisibilityProbe 作为独立分析结果按需生成。
 
 ## 2. 计算架构
 
@@ -18,9 +18,9 @@
 `evaluateLayoutBundle(context, ruleSet, targets, revision)` 共享一次路径与环境计算，并同时返回：
 
 - `evaluationResult`：五维十二指标、原始值、状态、输入、warning 和综合分。
-- `environmentLayers`：绿化、日照、通风、视觉通透性四个单元格图层。
+- `environmentLayers`：绿化与日照两个标量网格、通风向量网格，以及用户确认视点后按需追加的 2D 可视性分析。
 
-Studio 对布局变化采用约 150ms 防抖和递增 run id；过期任务不能覆盖新布局结果。
+Studio 对布局变化采用约 150ms 防抖和递增 run id；过期任务不能覆盖新布局结果。`public-space` 与 `circulation` 只提供总体评分，不生成空间矩阵。所有空间结果携带 provenance、精度说明和确定性声明。
 
 ## 3. 面积与实例口径
 
@@ -54,7 +54,7 @@ Studio 对布局变化采用约 150ms 防抖和递增 run id；过期任务不�
 - S41 绿化率，权重 0.504，`green_ratio_v2`：绿化面积 / 占地面积，使用 Excel 的分段线性阈值和分值。参数：`gr_low`、`gr_mid`、`gr_high`、`gr_score_low`、`gr_score_mid`、`gr_score_high`。
 - S42 日照条件，权重 0.286，`sunlight_v2`：按配置日期、时段和步长计算确定性太阳位置，在网格采样点对建筑高度图进行遮挡射线判断，按目标日照小时评分。参数：`sl_eval_month_day`、`sl_start_time`、`sl_end_time`、`sl_step_minutes`、`sl_target_hours`、`sl_sample_spacing_m`、`sl_sample_height_m`、`sl_occlusion_mode`、`sl_longitude`、`sl_latitude`、`sl_timezone`。状态为 `estimated`，不是 Ladybug 仿真。
 - S43 通风条件，权重 0.139，`wind_v2`：按配置风向和权重计算上风向遮挡与贯通走廊潜力，再加权汇总。参数：`wd_directions`、`wd_direction_weights`、`wd_blockage_weight`、`wd_corridor_weight`、`wd_analysis_height_m`、`wd_method`。状态为 `estimated`，不是 CFD 结果。
-- S44 视觉通透性，权重 0.072，`visual_permeability_v2`：从公共、路径和景观网格发射固定数量的确定性水平射线；建筑终止射线，景观按通透率衰减。参数：`vp_ray_count`、`vp_max_distance_m`、`vp_observer_height_m`、`vp_viewpoint_source`、`vp_landscape_field`。
+- S44 视觉通透性，权重 0.072，`visual_permeability_v2`：从公共、路径和景观网格发射固定数量的确定性水平射线；建筑终止射线，景观按通透率衰减。参数：`vp_ray_count`、`vp_max_distance_m`、`vp_observer_height_m`、`vp_viewpoint_source`、`vp_landscape_field`。这是 Platform v2 的场地级评分，不是用户创建的 VisibilityProbe。`visibility_probe_v1` 使用用户指定的位置、眼高、朝向、视场角和最大距离执行确定性 2D 简化包络射线采样；坐标为 X 向东、Z 向南，heading 从正北顺时针增加。该结果不是法规级、测绘级或 GLB 三角面级分析。
 
 环境维度 Excel 权重和为 1.001，聚合时按实际权重和自动归一化，不改写源权重。
 
@@ -94,10 +94,10 @@ Studio 对布局变化采用约 150ms 防抖和递增 run id；过期任务不�
 
 ## 8. 未来替换接口
 
-高精度环境分析应替换 `engines/environment-engine/` 中对应计算器，但保持 `EvaluationContext` 输入和 `IndicatorResult` / `EvaluationLayerResult` 输出：
+高精度环境分析应替换 `engines/environment-engine/` 中对应计算器，但保持 `EvaluationContext` 输入和 `IndicatorResult` / `SpatialAnalysisResult` 判别联合输出：
 
 - Ladybug 替换 `sunlight_v2` 的简化太阳遮挡模型。
 - CFD 或经过校准的代理模型替换 `wind_v2`。
-- 更完整的视域/空间句法模型替换 `visual_permeability_v2`。
+- 更完整的场地级视域/空间句法模型替换 `visual_permeability_v2`。`P4` 复用 `VisibilityProbe`、`VisibilityRayResult`、heading 和网格/世界坐标约定。
 
 替换后必须保留公式版本、参数来源、状态、warning 和图层可追溯性；不得静默把简化结果标记为高精度仿真。

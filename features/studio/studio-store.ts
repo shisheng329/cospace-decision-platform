@@ -8,8 +8,9 @@ import type {
   EvaluationResult,
   PlacedSpaceUnit,
   Project,
-  SimulationLayerType,
   SpaceUnit,
+  VisibilityProbe,
+  VisibilityProbeStatus,
   ViewMode
 } from "@/domain/types";
 import { revalidateCandidate } from "@/engines/candidate-layout-engine";
@@ -18,17 +19,27 @@ import { getRotatedFootprintCells } from "@/engines/geometry-engine";
 import { offsetPlacement, rotatePlacementAroundCenter } from "@/engines/grid-edit-engine";
 import { LegacySnapshotHistory, OperationHistory } from "@/engines/layout-history";
 import {
+  hydratePlacementInstanceNumbers,
+  mergePlacementCounters,
+  reservePlacementInstanceNumber
+} from "@/engines/placement-code-engine";
+import {
   applyLayoutTransaction,
   createLayoutTransaction,
   makeLayoutOperationId
 } from "@/engines/layout-operation-engine";
 import { evaluateLayoutBundle } from "@/engines/scoring-engine/platform-v2";
+import { analyzeVisibilityProbe, createDefaultVisibilityProbe, validateVisibilityProbe } from "@/engines/visibility-analysis-engine";
+import { resolveGridSurface } from "@/engines/grid-surface-engine";
+import { LocalStorageAnalysisRepository } from "@/repositories";
+import type { AnalysisAuxiliaryVisibility, PrimaryAnalysisLayer } from "@/repositories";
 import { isEvaluationLayerAvailable } from "./Layers/layer-availability";
 import {
   acceptAllCandidateOperationsAction,
   acceptCandidateOperationAction,
   createDemoCandidateAction,
   rejectCandidateAction,
+  rejectCandidateOperationAction,
   restoreDesignVersionAction
 } from "./p0b-actions";
 
@@ -37,16 +48,29 @@ type ContextMenuState =
   | { visible: true; x: number; y: number; placedId?: string; cell?: { row: number; col: number } };
 
 type EvaluationStatus = "idle" | "calculating" | "partial" | "complete" | "failed";
+type CanvasInteractionMode = "select" | "place_unit" | "visibility_probe_create" | "visibility_probe_edit" | "candidate_review";
 
 type StudioState = {
   selectedSpaceUnitId?: string;
   selectedPlacedId?: string;
+  canvasInteractionMode: CanvasInteractionMode;
   placedUnits: PlacedSpaceUnit[];
+  nextInstanceNumberBySpaceUnitId: Record<string, number>;
   viewMode: ViewMode;
   rotationMode: boolean;
   viewportScale: number;
   viewportResetToken: number;
-  activeLayers: Record<string, boolean>;
+  activeAnalysisLayer?: PrimaryAnalysisLayer;
+  analysisOpacity: number;
+  analysisAuxiliary: AnalysisAuxiliaryVisibility;
+  visibilityProbe?: VisibilityProbe;
+  visibilityProbes: VisibilityProbe[];
+  activeProbeId?: string;
+  visibilityProbeDraft?: VisibilityProbe;
+  visibilityPreviewResult?: EvaluationLayerResult;
+  probeDraftValid?: boolean;
+  visibilityProbeMode: "idle" | "selecting" | "editing";
+  probeError?: string;
   evaluationResult?: EvaluationResult;
   environmentLayers: EvaluationLayerResult[];
   evaluationStatus: EvaluationStatus;
@@ -57,15 +81,17 @@ type StudioState = {
   candidate?: CandidateLayout;
   candidatePreviewOpen: boolean;
   contextMenu: ContextMenuState;
+  hoveredCandidateOperationId?: string;
   clipboardPlacedUnit?: PlacedSpaceUnit;
   canUndo: boolean;
   canRedo: boolean;
   historyDepth: number;
   lastOperationStatus: LayoutOperationStatus;
-  setInitialLayout: (project: Project, initialPlacedUnits?: PlacedSpaceUnit[], activeLayoutId?: string, workingRevisionId?: string, candidate?: CandidateLayout) => void;
+  setInitialLayout: (project: Project, initialPlacedUnits?: PlacedSpaceUnit[], activeLayoutId?: string, workingRevisionId?: string, candidate?: CandidateLayout, nextInstanceNumberBySpaceUnitId?: Record<string, number>) => void;
   setVersionContext: (activeLayoutId: string, workingRevisionId: string) => void;
   selectSpaceUnit: (spaceUnitId?: string) => void;
   selectPlacedUnit: (placedId?: string) => void;
+  setCanvasInteractionMode: (mode: CanvasInteractionMode) => void;
   executeTransaction: (project: Project, transaction: LayoutTransaction, selectedPlacedId?: string) => LayoutOperationStatus;
   placeSpaceUnit: (project: Project, row: number, col: number) => LayoutOperationStatus;
   movePlacedSpaceUnit: (project: Project, placedId: string, row: number, col: number) => LayoutOperationStatus;
@@ -81,16 +107,39 @@ type StudioState = {
   toggleRotationMode: () => void;
   setViewportScale: (scale: number) => void;
   resetViewportScale: () => void;
-  toggleLayer: (layerId: SimulationLayerType) => void;
+  setActiveAnalysisLayer: (project: Project, layerId?: PrimaryAnalysisLayer) => void;
+  setAnalysisOpacity: (project: Project, opacity: number) => void;
+  toggleAnalysisAuxiliary: (project: Project, key: keyof AnalysisAuxiliaryVisibility) => void;
+  selectVisibilityProbeCell: (project: Project, row: number, col: number) => void;
+  updateVisibilityProbeDraft: (project: Project, patch: Partial<VisibilityProbe>) => void;
+  moveVisibilityProbeDraft: (project: Project, row: number, col: number) => void;
+  confirmVisibilityProbe: (project: Project) => void;
+  editVisibilityProbe: () => void;
+  createVisibilityProbe: () => void;
+  activateVisibilityProbe: (project: Project, probeId: string) => void;
+  cancelVisibilityProbeEdit: () => void;
+  deleteVisibilityProbe: (project: Project) => void;
   setContextMenu: (contextMenu: ContextMenuState) => void;
+  setHoveredCandidateOperationId: (operationId?: string) => void;
   recompute: (project: Project) => void;
   createDemoCandidate: (project: Project) => LayoutOperationStatus;
   acceptCandidateOperation: (project: Project, operationId: string) => LayoutOperationStatus;
   acceptAllCandidateOperations: (project: Project) => LayoutOperationStatus;
+  rejectCandidateOperation: (project: Project, operationId: string) => LayoutOperationStatus;
   rejectCandidate: () => void;
   exitCandidatePreview: () => void;
   restoreDesignVersion: (project: Project, version: DesignVersion) => LayoutOperationStatus;
 };
+
+function resolveProbeDraftStatus(project: Project, placedUnits: PlacedSpaceUnit[], probe: VisibilityProbe): { status: VisibilityProbeStatus; error?: string } {
+  const errors = validateVisibilityProbe(project, placedUnits, probe);
+  if (errors.length === 0) return { status: "valid" };
+  if (errors.includes("PROBE_CELL_OCCUPIED")) return { status: "invalid_occupied", error: "视点位置已被占用，请移动视点。" };
+  const surface = resolveGridSurface(project).find((cell) => cell.row === probe.row && cell.col === probe.col);
+  if (!surface || surface.surface === "outside") return { status: "invalid_outside", error: "视点必须位于场地内。" };
+  if (surface.surface === "restricted" || !surface.probeAllowed) return { status: "invalid_restricted", error: "此网格不允许设置视点。" };
+  return { status: "invalid_restricted", error: errors[0] };
+}
 
 const evaluationDebounceMs = 150;
 const operationHistory = new OperationHistory();
@@ -98,16 +147,16 @@ const legacySnapshotHistory = new LegacySnapshotHistory();
 let evaluationTimer: ReturnType<typeof setTimeout> | undefined;
 let latestEvaluationRunId = 0;
 
-function cancelEvaluationForEmptyLayout() {
+function cancelEvaluationForEmptyLayout(project: Project) {
   latestEvaluationRunId += 1;
   if (evaluationTimer) {
     clearTimeout(evaluationTimer);
     evaluationTimer = undefined;
   }
+  const probe = useStudioStore.getState().visibilityProbe;
   useStudioStore.setState({
     evaluationResult: undefined,
-    environmentLayers: [],
-    activeLayers: {},
+    environmentLayers: probe ? [analyzeVisibilityProbe(project, [], probe)] : [],
     evaluationStatus: "idle",
     evaluationRevision: latestEvaluationRunId,
     evaluationError: undefined
@@ -116,14 +165,13 @@ function cancelEvaluationForEmptyLayout() {
 
 function scheduleEvaluation(project: Project, placedUnits: PlacedSpaceUnit[]) {
   if (placedUnits.length === 0) {
-    cancelEvaluationForEmptyLayout();
+    cancelEvaluationForEmptyLayout(project);
     return;
   }
   const runId = ++latestEvaluationRunId;
   if (evaluationTimer) clearTimeout(evaluationTimer);
   useStudioStore.setState({
     evaluationResult: undefined,
-    environmentLayers: [],
     evaluationStatus: "calculating",
     evaluationRevision: runId,
     evaluationError: undefined
@@ -134,9 +182,13 @@ function scheduleEvaluation(project: Project, placedUnits: PlacedSpaceUnit[]) {
       const context = buildEvaluationContext(project, { placedUnits });
       const bundle = evaluateLayoutBundle(context, project.scoringRuleSet, project.scoringTargets, runId);
       if (runId !== latestEvaluationRunId) return;
+      const currentProbe = useStudioStore.getState().visibilityProbe;
       useStudioStore.setState({
         evaluationResult: bundle.evaluationResult,
-        environmentLayers: bundle.environmentLayers,
+        environmentLayers: [
+          ...bundle.environmentLayers,
+          ...(currentProbe ? [analyzeVisibilityProbe(project, placedUnits, currentProbe)] : [])
+        ],
         evaluationStatus: bundle.evaluationResult.completion.completedIndicators === 12 && bundle.evaluationResult.overallScore !== null ? "complete" : "partial",
         evaluationError: undefined
       });
@@ -150,6 +202,25 @@ function scheduleEvaluation(project: Project, placedUnits: PlacedSpaceUnit[]) {
       });
     }
   }, evaluationDebounceMs);
+}
+
+function persistAnalysisPreferences(project: Project) {
+  const state = useStudioStore.getState();
+  new LocalStorageAnalysisRepository().save({
+    schemaVersion: "1.1.0",
+    projectId: project.id,
+    activeLayer: state.activeAnalysisLayer,
+    opacity: state.analysisOpacity,
+    auxiliary: state.analysisAuxiliary,
+    visibilityProbes: state.visibilityProbes,
+    activeProbeId: state.activeProbeId,
+    spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } }
+  });
+}
+
+function replaceVisibilityResult(project: Project, placedUnits: PlacedSpaceUnit[], probe?: VisibilityProbe) {
+  const base = useStudioStore.getState().environmentLayers.filter((layer) => layer.layerId !== "visibility");
+  return probe ? [...base, analyzeVisibilityProbe(project, placedUnits, probe)] : base;
 }
 
 function clampScale(scale: number) {
@@ -200,6 +271,7 @@ function applyHistoryStep(direction: "undo" | "redo", project: Project) {
     placedUnits,
     selectedPlacedId: undefined,
     selectedSpaceUnitId: undefined,
+      canvasInteractionMode: "select",
     contextMenu: { visible: false },
     lastOperationStatus: layoutsEqual(operationStep.placedUnits, legacyStep.placedUnits) ? "valid" : "invalid_transaction",
     ...historyState()
@@ -223,6 +295,7 @@ function commitTransaction(
   legacySnapshotHistory.record(before, result.placedUnits, transaction);
   useStudioStore.setState({
     placedUnits: result.placedUnits,
+    nextInstanceNumberBySpaceUnitId: mergePlacementCounters(useStudioStore.getState().nextInstanceNumberBySpaceUnitId, result.placedUnits),
     selectedPlacedId,
     selectedSpaceUnitId,
     contextMenu: { visible: false },
@@ -236,11 +309,17 @@ function commitTransaction(
 
 export const useStudioStore = create<StudioState>((set, get) => ({
   placedUnits: [],
+  nextInstanceNumberBySpaceUnitId: {},
+  canvasInteractionMode: "select",
   viewMode: "2d",
   rotationMode: false,
   viewportScale: 1,
   viewportResetToken: 0,
-  activeLayers: {},
+  activeAnalysisLayer: undefined,
+  analysisOpacity: 0.55,
+  analysisAuxiliary: { grid: true, unitOutlines: true, unitNames: true },
+  visibilityProbeMode: "idle",
+  visibilityProbes: [],
   environmentLayers: [],
   evaluationStatus: "idle",
   evaluationRevision: 0,
@@ -250,9 +329,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   canRedo: false,
   historyDepth: 0,
   lastOperationStatus: "valid",
-  setInitialLayout: (project, initialPlacedUnits = [], activeLayoutId, workingRevisionId, candidate) => {
+  setInitialLayout: (project, initialPlacedUnits = [], activeLayoutId, workingRevisionId, candidate, initialCounter = {}) => {
+    const preferences = new LocalStorageAnalysisRepository().load(project.id);
     const validUnitIds = new Set(project.spaceUnits.map((unit) => unit.id));
-    const placedUnits = initialPlacedUnits.filter((placed) => validUnitIds.has(placed.spaceUnitId));
+    const hydrated = hydratePlacementInstanceNumbers(
+      initialPlacedUnits.filter((placed) => validUnitIds.has(placed.spaceUnitId)),
+      { nextBySpaceUnitId: initialCounter }
+    );
+    const placedUnits = hydrated.placedUnits;
     const hydratedCandidate = candidate
       ? candidate.baseRevisionId === workingRevisionId
         ? revalidateCandidate(project, placedUnits, candidate)
@@ -261,10 +345,22 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     operationHistory.clear();
     legacySnapshotHistory.clear();
     set({
+      nextInstanceNumberBySpaceUnitId: hydrated.state.nextBySpaceUnitId,
       placedUnits,
-      activeLayers: {},
+      activeAnalysisLayer: preferences.activeLayer,
+      analysisOpacity: preferences.opacity,
+      analysisAuxiliary: preferences.auxiliary,
+      visibilityProbe: preferences.visibilityProbes.find((probe) => probe.id === preferences.activeProbeId) ?? preferences.visibilityProbes[0],
+      visibilityProbes: preferences.visibilityProbes,
+      activeProbeId: preferences.activeProbeId ?? preferences.visibilityProbes[0]?.id,
+      visibilityProbeDraft: undefined,
+      visibilityPreviewResult: undefined,
+      probeDraftValid: undefined,
+      visibilityProbeMode: preferences.activeLayer === "visibility" && preferences.visibilityProbes.length === 0 ? "selecting" : "idle",
+      probeError: undefined,
       selectedPlacedId: undefined,
       selectedSpaceUnitId: undefined,
+      canvasInteractionMode: "select",
       clipboardPlacedUnit: undefined,
       evaluationResult: undefined,
       environmentLayers: [],
@@ -280,19 +376,22 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     scheduleEvaluation(project, placedUnits);
   },
   setVersionContext: (activeLayoutId, workingRevisionId) => set({ activeLayoutId, workingRevisionId }),
-  selectSpaceUnit: (spaceUnitId) => set({ selectedSpaceUnitId: spaceUnitId, selectedPlacedId: undefined, contextMenu: { visible: false } }),
-  selectPlacedUnit: (placedId) => set({ selectedPlacedId: placedId, selectedSpaceUnitId: undefined, contextMenu: { visible: false } }),
+  selectSpaceUnit: (spaceUnitId) => set({ selectedSpaceUnitId: spaceUnitId, selectedPlacedId: undefined, canvasInteractionMode: spaceUnitId ? "place_unit" : "select", visibilityProbeDraft: undefined, visibilityProbeMode: "idle", contextMenu: { visible: false } }),
+  selectPlacedUnit: (placedId) => set({ selectedPlacedId: placedId, selectedSpaceUnitId: undefined, canvasInteractionMode: "select", visibilityProbeDraft: undefined, visibilityProbeMode: "idle", contextMenu: { visible: false } }),
+  setCanvasInteractionMode: (mode) => set({ canvasInteractionMode: mode, selectedSpaceUnitId: mode === "place_unit" ? get().selectedSpaceUnitId : undefined, visibilityProbeDraft: mode === "visibility_probe_edit" ? get().visibilityProbeDraft : undefined, visibilityProbeMode: mode === "visibility_probe_create" ? "selecting" : mode === "visibility_probe_edit" ? "editing" : "idle", contextMenu: { visible: false } }),
   executeTransaction: (project, transaction, selectedPlacedId) => commitTransaction(project, transaction, selectedPlacedId),
   placeSpaceUnit: (project, row, col) => {
     const selectedSpaceUnitId = get().selectedSpaceUnitId;
     const selectedUnit = project.spaceUnits.find((unit) => unit.id === selectedSpaceUnitId);
     if (!selectedUnit) return "invalid_by_rule";
+    const reserved = reservePlacementInstanceNumber(get().nextInstanceNumberBySpaceUnitId, selectedUnit.id);
     const placement: PlacedSpaceUnit = {
       id: makePlacedId("placed", selectedUnit.id),
       spaceUnitId: selectedUnit.id,
       row,
       col,
-      rotationDeg: 0
+      rotationDeg: 0,
+      instanceNumber: reserved.instanceNumber
     };
     return commitTransaction(project, createLayoutTransaction("Add SpaceUnit", [{
       id: makeLayoutOperationId("add"),
@@ -358,11 +457,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const source = get().clipboardPlacedUnit;
     const unit = findUnit(project, source);
     if (!source || !unit) return "not_found";
+    const reserved = reservePlacementInstanceNumber(get().nextInstanceNumberBySpaceUnitId, source.spaceUnitId);
     const id = makePlacedId("placed-copy", source.spaceUnitId);
     const unlockedSource = { ...source, locked: false };
     const candidates: PlacedSpaceUnit[] = cell
-      ? [{ ...unlockedSource, id, row: cell.row, col: cell.col }]
-      : Array.from({ length: 6 }, (_, index) => offsetPlacement(unlockedSource, id, index + 1));
+      ? [{ ...unlockedSource, id, row: cell.row, col: cell.col, instanceNumber: reserved.instanceNumber }]
+      : Array.from({ length: 6 }, (_, index) => ({ ...offsetPlacement(unlockedSource, id, index + 1), instanceNumber: reserved.instanceNumber }));
     const draft = candidates.find((candidate) => {
       const transaction = createLayoutTransaction("Validate paste", [{
         id: makeLayoutOperationId("add"),
@@ -384,23 +484,93 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
   undo: (project) => applyHistoryStep("undo", project),
   redo: (project) => applyHistoryStep("redo", project),
-  setViewMode: (viewMode) => set({ viewMode, rotationMode: viewMode === "2d" ? false : get().rotationMode }),
+  setViewMode: (viewMode) => set({ viewMode, rotationMode: viewMode === "2d" ? false : get().rotationMode, canvasInteractionMode: "select", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }),
   toggleRotationMode: () => set({ rotationMode: get().viewMode === "2d" ? false : !get().rotationMode }),
   setViewportScale: (scale) => set({ viewportScale: clampScale(scale) }),
   resetViewportScale: () => set({ viewportScale: 1, viewportResetToken: get().viewportResetToken + 1 }),
-  toggleLayer: (layerId) => {
+  setActiveAnalysisLayer: (project, layerId) => {
     const state = get();
-    const result = state.environmentLayers.find((layer) => layer.layerId === layerId);
-    if (!isEvaluationLayerAvailable(result)) return;
-    set({ activeLayers: { ...state.activeLayers, [layerId]: !state.activeLayers[layerId] } });
+    if (layerId && layerId !== "visibility") {
+      const result = state.environmentLayers.find((item) => item.layerId === layerId);
+      if (state.evaluationStatus !== "calculating" && !isEvaluationLayerAvailable(result)) return;
+    }
+    set({
+      activeAnalysisLayer: layerId,
+      selectedSpaceUnitId: undefined,
+      visibilityProbeMode: layerId === "visibility" && !state.visibilityProbe ? "selecting" : "idle",
+      canvasInteractionMode: layerId === "visibility" && !state.visibilityProbe ? "visibility_probe_create" : "select",
+      visibilityProbeDraft: layerId === "visibility" ? state.visibilityProbeDraft : undefined,
+      probeError: undefined
+    });
+    persistAnalysisPreferences(project);
   },
-  setContextMenu: (contextMenu) => set({ contextMenu }),
+  setAnalysisOpacity: (project, opacity) => {
+    set({ analysisOpacity: Math.max(0.1, Math.min(0.9, opacity)) });
+    persistAnalysisPreferences(project);
+  },
+  toggleAnalysisAuxiliary: (project, key) => {
+    set({ analysisAuxiliary: { ...get().analysisAuxiliary, [key]: !get().analysisAuxiliary[key] } });
+    persistAnalysisPreferences(project);
+  },
+  selectVisibilityProbeCell: (project, row, col) => {
+    const state = get();
+    if (state.visibilityProbes.length >= 10 && !state.visibilityProbeDraft) { set({ probeError: "最多可保存 10 个视点。" }); return; }
+    const draft = { ...createDefaultVisibilityProbe(project, { row, col }), id: `probe-${Date.now()}`, name: `视点${state.visibilityProbes.length + 1}` };
+    const result = analyzeVisibilityProbe(project, state.placedUnits, draft);
+    const draftState = resolveProbeDraftStatus(project, state.placedUnits, draft);
+    if (result.status === "invalid") { set({ probeError: draftState.error ?? result.warnings[0] ?? "PROBE_CELL_INVALID", probeDraftValid: false, visibilityPreviewResult: result }); return; }
+    set({ visibilityProbeDraft: draft, visibilityPreviewResult: result, probeDraftValid: true, visibilityProbeMode: "editing", canvasInteractionMode: "visibility_probe_edit", probeError: undefined });
+  },
+  updateVisibilityProbeDraft: (project, patch) => {
+    const current = get().visibilityProbeDraft;
+    if (!current) return;
+    const next = { ...current, ...patch };
+    const result = analyzeVisibilityProbe(project, get().placedUnits, next);
+    const draftState = resolveProbeDraftStatus(project, get().placedUnits, next);
+    set({ visibilityProbeDraft: next, visibilityPreviewResult: result, probeDraftValid: draftState.status === "valid", probeError: draftState.status === "valid" ? undefined : draftState.error ?? result.warnings[0] ?? "PROBE_INVALID" });
+  },
+  moveVisibilityProbeDraft: (project, row, col) => {
+    const current = get().visibilityProbeDraft;
+    if (current) get().updateVisibilityProbeDraft(project, { row, col });
+  },
+  confirmVisibilityProbe: (project) => {
+    const draft = get().visibilityProbeDraft; if (!draft) return;
+    const result = analyzeVisibilityProbe(project, get().placedUnits, draft);
+    const draftState = resolveProbeDraftStatus(project, get().placedUnits, draft);
+    if (result.status === "invalid" || draftState.status !== "valid") { set({ probeDraftValid: false, probeError: draftState.error ?? result.warnings[0] ?? "PROBE_INVALID", visibilityPreviewResult: result }); return; }
+    const existing = get().visibilityProbes.some((probe) => probe.id === draft.id);
+    const probes = existing ? get().visibilityProbes.map((probe) => probe.id === draft.id ? result.probe : probe) : [...get().visibilityProbes, result.probe];
+    set({ visibilityProbe: result.probe, visibilityProbes: probes, activeProbeId: result.probe.id, visibilityProbeDraft: undefined, visibilityPreviewResult: undefined, probeDraftValid: undefined, visibilityProbeMode: "idle", canvasInteractionMode: "select", probeError: undefined, environmentLayers: replaceVisibilityResult(project, get().placedUnits, result.probe) });
+    persistAnalysisPreferences(project);
+  },
+  editVisibilityProbe: () => {
+    const probe = get().visibilityProbe;
+    if (!probe) return;
+    set({ visibilityProbeDraft: { ...probe }, visibilityPreviewResult: undefined, probeDraftValid: true, visibilityProbeMode: "editing", canvasInteractionMode: "visibility_probe_edit", probeError: undefined });
+  },
+  createVisibilityProbe: () => set({ visibilityProbeDraft: undefined, visibilityPreviewResult: undefined, probeDraftValid: undefined, visibilityProbeMode: "selecting", canvasInteractionMode: "visibility_probe_create", probeError: undefined }),
+  activateVisibilityProbe: (project, probeId) => {
+    const probe = get().visibilityProbes.find((item) => item.id === probeId); if (!probe) return;
+    const result = analyzeVisibilityProbe(project, get().placedUnits, probe);
+    const draftState = resolveProbeDraftStatus(project, get().placedUnits, probe);
+    if (result.status === "invalid" || draftState.status !== "valid") {
+      const invalidProbe = { ...probe, status: draftState.status };
+      set({ visibilityProbe: invalidProbe, activeProbeId: probeId, visibilityProbeDraft: { ...invalidProbe }, visibilityPreviewResult: result, probeDraftValid: false, probeError: draftState.error ?? "视点位置无效，请移动视点。", visibilityProbeMode: "editing", canvasInteractionMode: "visibility_probe_edit" });
+      return;
+    }
+    set({ visibilityProbe: result.probe, activeProbeId: probeId, visibilityPreviewResult: undefined, probeDraftValid: undefined, environmentLayers: replaceVisibilityResult(project, get().placedUnits, result.probe), probeError: undefined });
+    persistAnalysisPreferences(project);
+  },
+  cancelVisibilityProbeEdit: () => set({ visibilityProbeDraft: undefined, visibilityPreviewResult: undefined, probeDraftValid: undefined, visibilityProbeMode: "idle", canvasInteractionMode: "select", probeError: undefined }),
+  deleteVisibilityProbe: (project) => { const activeId = get().activeProbeId; const probes = get().visibilityProbes.filter((probe) => probe.id !== activeId); const next = probes[0]; set({ visibilityProbe: next, visibilityProbes: probes, activeProbeId: next?.id, visibilityProbeDraft: undefined, visibilityProbeMode: next ? "idle" : get().activeAnalysisLayer === "visibility" ? "selecting" : "idle", canvasInteractionMode: next ? "select" : get().activeAnalysisLayer === "visibility" ? "visibility_probe_create" : "select", probeError: undefined, visibilityPreviewResult: undefined, probeDraftValid: undefined, environmentLayers: next ? replaceVisibilityResult(project, get().placedUnits, next) : get().environmentLayers.filter((layer) => layer.layerId !== "visibility") }); persistAnalysisPreferences(project); },  setContextMenu: (contextMenu) => set({ contextMenu }),
+  setHoveredCandidateOperationId: (operationId) => set({ hoveredCandidateOperationId: operationId }),
   recompute: (project) => scheduleEvaluation(project, get().placedUnits),
-  createDemoCandidate: (project) => createDemoCandidateAction(project, get, set),
+  createDemoCandidate: (project) => { const status = createDemoCandidateAction(project, get, set); if (status === "valid") set({ canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }); return status; },
   acceptCandidateOperation: (project, operationId) => acceptCandidateOperationAction(project, operationId, get, set),
   acceptAllCandidateOperations: (project) => acceptAllCandidateOperationsAction(project, get, set),
-  rejectCandidate: () => rejectCandidateAction(get, set),
-  exitCandidatePreview: () => set({ candidatePreviewOpen: false }),
+  rejectCandidateOperation: (project, operationId) => rejectCandidateOperationAction(project, operationId, get, set),
+  rejectCandidate: () => { rejectCandidateAction(get, set); set({ canvasInteractionMode: "select", hoveredCandidateOperationId: undefined }); },
+  exitCandidatePreview: () => set({ candidatePreviewOpen: false, canvasInteractionMode: "select", hoveredCandidateOperationId: undefined }),
   restoreDesignVersion: (project, version) => restoreDesignVersionAction(project, version, get, set)
 }));
 

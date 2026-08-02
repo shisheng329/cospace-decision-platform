@@ -1,12 +1,3 @@
-"use client";
+import type { ThreeCameraProjection } from "./ThreeModelCanvas";
 
-import type { Project } from "@/domain/types";
-import { Viewport3D } from "./Viewport3D";
-
-export function AxonometricView({ project }: { project: Project }) {
-  return (
-    <div className="h-full">
-      <Viewport3D project={project} />
-    </div>
-  );
-}
+export const axonometricProjection: ThreeCameraProjection = "orthographic";

@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { CheckCircle2, Eye, Plus } from "lucide-react";
 import { useLocale } from "@/components/layout/LocaleProvider";
@@ -17,14 +17,14 @@ const categories = [
 ];
 
 export function TemplatesPage({ templates }: { templates: ProjectTemplate[] }) {
-  const { locale, t, ui } = useLocale();
+  const { locale, t } = useLocale();
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8">
       <SectionTitle
         eyebrow={locale === "zh" ? "模板库" : "Template Library"}
         title={locale === "zh" ? "模板库" : "Templates"}
-        description={locale === "zh" ? "模板用于复制项目结构。第一版提供 DTwin 学生社区模板和空白网格模板。" : "Templates copy a project structure. This version includes the DTwin student community template and a blank grid placeholder."}
+        description={locale === "zh" ? "模板提供可直接进入的场地、空间单元与规则配置。" : "Templates provide ready-to-open site, SpaceUnit, and rule configurations."}
       />
       <div className="mb-5 flex flex-wrap gap-2">
         {categories.map((category, index) => (
@@ -32,7 +32,7 @@ export function TemplatesPage({ templates }: { templates: ProjectTemplate[] }) {
         ))}
       </div>
       <div className="grid gap-4 md:grid-cols-2">
-        {templates.map((template) => (
+        {templates.filter((template) => template.projectId !== "blank-grid").map((template) => (
           <Card key={template.id} className="p-5">
             <div className="mb-4 h-36 rounded-lg border border-slate-200 bg-slate-100 p-4">
               <div className="flex h-full items-center justify-center rounded-md bg-white text-sm font-semibold text-slate-500">{t(template.name)}</div>
@@ -42,7 +42,6 @@ export function TemplatesPage({ templates }: { templates: ProjectTemplate[] }) {
                 <h2 className="text-lg font-bold">{t(template.name)}</h2>
                 <p className="mt-2 text-sm leading-6 text-slate-500">{t(template.description)}</p>
               </div>
-              {template.mock ? <span className="rounded-full bg-amber-50 px-2 py-1 text-xs font-bold text-amber-700">{ui("mock")}</span> : null}
             </div>
             <div className="mt-4 grid gap-2 text-xs text-slate-600 sm:grid-cols-2">
               {[

@@ -1,0 +1,21 @@
+{
+  "projectId": "dtwin-student-community",
+  "codeBySpaceUnitId": {
+    "arch-study-knowledge": "A",
+    "arch-life-leisure": "B",
+    "arch-business": "C",
+    "arch-public-service": "D",
+    "arch-social-event": "E",
+    "land-study-knowledge": "F",
+    "land-life-leisure": "G",
+    "land-business": "H",
+    "land-public-service": "I",
+    "land-social-event": "J",
+    "land-ecology": "K",
+    "land-sports": "L",
+    "land-circulation": "M",
+    "land-public-space": "N",
+    "land-other": "O"
+  },
+  "reservedCodes": ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O"]
+}

@@ -1,4 +1,4 @@
-import type { EvaluationLayerResult, FormulaId, GridCellRef, IndicatorStatus } from "@/domain/types";
+import type { FormulaId, GridCellRef, IndicatorStatus, ScalarGridResult, VectorGridResult } from "@/domain/types";
 import type { EvaluationContext } from "@/engines/evaluation-context";
 import type { ScoringParameterResolver } from "@/engines/scoring-engine/platform-v2/parameters";
 import { clamp01, clampScore, normalizedWeightedAverage } from "@/engines/scoring-engine/platform-v2/math";
@@ -18,10 +18,11 @@ export type EnvironmentalIndicatorOutput = {
   estimated: boolean;
 };
 export type OutdoorAnalysisCell = GridCellRef & {
-  source: "explicit_public" | "explicit_path" | "courtyard" | "landscape" | "unoccupied_site";
+  source: "explicit_public" | "explicit_path" | "courtyard" | "landscape" | "dynamic_occupied" | "unoccupied_site";
   greenRatio: number;
   visualPermeability: number;
   windBlockageFactor: number;
+  diagnostics?: string[];
 };
 
 type LandscapeAttributes = Pick<OutdoorAnalysisCell, "greenRatio" | "visualPermeability" | "windBlockageFactor">;
@@ -29,7 +30,7 @@ type LandscapeAttributes = Pick<OutdoorAnalysisCell, "greenRatio" | "visualPerme
 
 export type EnvironmentalEvaluationResult = {
   indicators: Record<"sunlight_v2" | "wind_v2" | "visual_permeability_v2", EnvironmentalIndicatorOutput>;
-  layers: EvaluationLayerResult[];
+  layers: Array<ScalarGridResult | VectorGridResult>;
   outdoorCells: OutdoorAnalysisCell[];
 };
 
@@ -37,17 +38,45 @@ function incomplete(formulaId: EnvironmentalIndicatorOutput["formulaId"], unit: 
   return { formulaId, status: "incomplete", score: null, rawValue: null, rawUnit: unit, inputs: {}, breakdown: [], warnings: [warning], estimated: true };
 }
 
-function landscapeAttributesByCell(context: EvaluationContext): Map<string, LandscapeAttributes> {
+function normalizeGreenRatio(value: unknown, diagnostics?: string[]): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    diagnostics?.push("INVALID_GREEN_VALUE");
+    return undefined;
+  }
+  const ratio = value > 1 ? value / 100 : value;
+  return clamp01(ratio);
+}
+
+/** Resolve a green value without treating zero as missing data. */
+export function resolveCellGreenValue(instance: EvaluationContext["instances"][number], diagnostics?: string[]): number {
+  const candidates = [
+    instance.evaluation?.greenRatio,
+    instance.baseUnit.metrics.greenRatio,
+    instance.spaceUnitMetrics.greenRatio
+  ];
+  for (const candidate of candidates) {
+    const resolved = normalizeGreenRatio(candidate, diagnostics);
+    if (resolved !== undefined) return resolved;
+  }
+  return 0;
+}
+
+function landscapeAttributesByCell(context: EvaluationContext, diagnostics?: string[]): Map<string, LandscapeAttributes> {
   const accumulated = new Map<string, { weight: number; green: number; visual: number; wind: number }>();
-  for (const instance of context.instances.filter((item) => item.baseUnit.category === "landscape")) {
-    if (!instance.evaluation || instance.cells.length === 0) continue;
-    const weight = Math.max(instance.evaluation.siteAreaM2 / instance.cells.length, 1);
+  for (const instance of context.instances) {
+    if (instance.cells.length === 0) continue;
+    const evaluation = instance.evaluation;
+    const weight = Math.max(evaluation?.siteAreaM2 ?? instance.baseUnit.metrics.siteAreaM2 ?? 1, 1) / instance.cells.length;
+    const greenRatio = resolveCellGreenValue(instance, diagnostics);
+    const visualPermeability = clamp01(evaluation?.visualPermeability ?? instance.baseUnit.metrics.visualPermeability ?? 1);
+    const windBlockageFactor = clamp01(evaluation?.windBlockageFactor ?? instance.baseUnit.metrics.windBlockageFactor ?? 0);
     for (const cell of instance.cells) {
       const existing = accumulated.get(key(cell)) ?? { weight: 0, green: 0, visual: 0, wind: 0 };
       existing.weight += weight;
-      existing.green += clamp01(instance.evaluation.greenRatio) * weight;
-      existing.visual += clamp01(instance.evaluation.visualPermeability) * weight;
-      existing.wind += clamp01(instance.evaluation.windBlockageFactor) * weight;
+      existing.green += greenRatio * weight;
+      existing.visual += visualPermeability * weight;
+      existing.wind += windBlockageFactor * weight;
       accumulated.set(key(cell), existing);
     }
   }
@@ -85,9 +114,39 @@ export function resolveOutdoorAnalysisCells(context: EvaluationContext): Outdoor
     .sort((a, b) => a.row - b.row || a.col - b.col);
 }
 
+export function resolveLayerAnalysisCells(context: EvaluationContext): OutdoorAnalysisCell[] {
+  const buildingKeys = new Set(context.cells.building.map(key));
+  const landscapeKeys = new Set(context.cells.landscape.map(key));
+  const landscapeAttributes = landscapeAttributesByCell(context);
+  return context.cells.analysisSurface
+    .filter((cell) => !buildingKeys.has(key(cell)))
+    .map((cell) => {
+      const attributes = landscapeAttributes.get(key(cell)) ?? { greenRatio: 0, visualPermeability: 1, windBlockageFactor: 0 };
+      return { ...cell, source: landscapeKeys.has(key(cell)) ? "landscape" as const : buildingKeys.has(key(cell)) ? "courtyard" as const : "unoccupied_site" as const, ...attributes };
+    })
+    .sort((a, b) => a.row - b.row || a.col - b.col);
+}
+export function resolveGreenAnalysisCells(context: EvaluationContext): OutdoorAnalysisCell[] {
+  const buildingKeys = new Set(context.cells.building.map(key));
+  const landscapeKeys = new Set(context.cells.landscape.map(key));
+  const occupiedKeys = new Set(context.cells.occupied.map(key));
+  const diagnostics: string[] = [];
+  const landscapeAttributes = landscapeAttributesByCell(context, diagnostics);
+  return context.cells.analysisSurface
+    .map((cell) => {
+      const cellKey = key(cell);
+      const attributes = landscapeAttributes.get(cellKey) ?? { greenRatio: 0, visualPermeability: 1, windBlockageFactor: 0 };
+      const source: OutdoorAnalysisCell["source"] = buildingKeys.has(cellKey) || occupiedKeys.has(cellKey)
+        ? "dynamic_occupied"
+        : landscapeKeys.has(cellKey) ? "landscape" : "unoccupied_site";
+      return { ...cell, source, ...attributes, diagnostics: diagnostics.length ? [...new Set(diagnostics)] : undefined };
+    })
+    .sort((a, b) => a.row - b.row || a.col - b.col);
+}
+
 function buildingHeightMap(context: EvaluationContext): Map<string, number> {
   const result = new Map<string, number>();
-  for (const instance of context.instances.filter((item) => item.baseUnit.category === "building")) {
+  for (const instance of context.instances) {
     const height = Math.max(0, instance.baseUnit.heightM ?? 0);
     for (const cell of instance.cells) result.set(key(cell), Math.max(result.get(key(cell)) ?? 0, height));
   }
@@ -96,7 +155,7 @@ function buildingHeightMap(context: EvaluationContext): Map<string, number> {
 
 function landscapePermeabilityMap(context: EvaluationContext): Map<string, number> {
   const result = new Map<string, number>();
-  for (const instance of context.instances.filter((item) => item.baseUnit.category === "landscape")) {
+  for (const instance of context.instances) {
     const permeability = clamp01(instance.evaluation?.visualPermeability ?? 1);
     for (const cell of instance.cells) result.set(key(cell), Math.max(result.get(key(cell)) ?? 0, permeability));
   }
@@ -200,8 +259,13 @@ function directionVector(direction: string): { row: number; col: number } {
   return vectors[direction] ?? { row: 0, col: 0 };
 }
 
+function headingFromVector(vectorX: number, vectorZ: number): number {
+  if (Math.abs(vectorX) < 1e-9 && Math.abs(vectorZ) < 1e-9) return 0;
+  return ((Math.atan2(vectorX, -vectorZ) * 180 / Math.PI) % 360 + 360) % 360;
+}
+
 function evaluateWind(context: EvaluationContext, parameters: ScoringParameterResolver, outdoorCells: OutdoorAnalysisCell[]) {
-  if (outdoorCells.length === 0) return { indicator: incomplete("wind_v2", "ratio", "NO_OUTDOOR_ANALYSIS_CELLS"), cells: [] as Array<GridCellRef & { value: number }> };
+  if (outdoorCells.length === 0) return { indicator: incomplete("wind_v2", "ratio", "NO_OUTDOOR_ANALYSIS_CELLS"), cells: [] as VectorGridResult["cells"] };
   const directions = parameters.getStringList("wd_directions");
   const directionWeights = parameters.getNumberList("wd_direction_weights");
   const blockageWeight = parameters.getNumber("wd_blockage_weight");
@@ -241,7 +305,16 @@ function evaluateWind(context: EvaluationContext, parameters: ScoringParameterRe
     return { direction, weight: directionWeights[index] ?? 0, blockageRatio, corridorRatio, potential, cellPotentials };
   });
   const aggregate = normalizedWeightedAverage(perDirection.map((item) => ({ value: item.potential, weight: item.weight }))) ?? 0;
-  const cells = outdoorCells.map((cell) => ({ ...cell, value: normalizedWeightedAverage(perDirection.map((item) => ({ value: item.cellPotentials.find((candidate) => key(candidate.cell) === key(cell))?.value ?? 0, weight: item.weight }))) ?? 0 }));
+  const cells = outdoorCells.map((cell) => {
+    const weighted = perDirection.map((item) => {
+      const potential = item.cellPotentials.find((candidate) => key(candidate.cell) === key(cell))?.value ?? 0;
+      return { vector: directionVector(item.direction), potential, weight: item.weight };
+    });
+    const weightTotal = weighted.reduce((sum, item) => sum + item.weight, 0);
+    const vectorX = weightTotal > 0 ? weighted.reduce((sum, item) => sum + item.vector.col * item.potential * item.weight, 0) / weightTotal : 0;
+    const vectorZ = weightTotal > 0 ? weighted.reduce((sum, item) => sum + item.vector.row * item.potential * item.weight, 0) / weightTotal : 0;
+    return { row: cell.row, col: cell.col, magnitude: clamp01(Math.hypot(vectorX, vectorZ)), directionDeg: headingFromVector(vectorX, vectorZ), vectorX, vectorZ };
+  });
   return {
     cells,
     indicator: {
@@ -300,42 +373,54 @@ function evaluateVisibility(context: EvaluationContext, parameters: ScoringParam
   };
 }
 
-function greenLayer(outdoorCells: OutdoorAnalysisCell[]): EvaluationLayerResult {
-  const cells = outdoorCells.map((cell) => ({
-    row: cell.row,
-    col: cell.col,
-    value: cell.greenRatio
-  }));
+function greenLayer(outdoorCells: OutdoorAnalysisCell[]): ScalarGridResult {
+  const cells = outdoorCells.map((cell) => ({ row: cell.row, col: cell.col, value: Math.round(cell.greenRatio * 10000) / 100 }));
+  const diagnostics = [...new Set(outdoorCells.flatMap((cell) => cell.diagnostics ?? []))];
   return {
-    layerId: "green-ratio",
-    formulaId: "green_ratio_v2",
-    formulaVersion: "platform_v2",
+    kind: "scalar-grid", layerId: "green-ratio", formulaId: "green_ratio_v2", formulaVersion: "platform_v2",
     status: cells.length ? "complete" : "incomplete",
+    provenance: { source: "platform_v2", method: "base_unit_green_attributes_by_allowed_cell", precision: { zh: "基于平台 BaseUnit 属性与场地网格的确定性分析。", en: "Deterministic analysis from platform BaseUnit attributes and the site grid." }, deterministic: true },
     min: cells.length ? Math.min(...cells.map((cell) => cell.value)) : null,
     max: cells.length ? Math.max(...cells.map((cell) => cell.value)) : null,
-    unit: "ratio",
-    legend: { zh: "\u7eff\u5316\u7387 0\u20131", en: "Green ratio 0\u20131" },
-    cells,
-    warnings: cells.length ? [] : ["NO_OUTDOOR_ANALYSIS_CELLS"]
+    unit: "%", legend: { zh: "绿化率", en: "Green ratio" }, cells,
+    warnings: [...diagnostics, ...(cells.length ? [] : ["NO_OUTDOOR_ANALYSIS_CELLS"])]
   };
 }
 
-function layerFromCells(options: { layerId: "sunlight" | "wind" | "visibility"; formulaId: "sunlight_v2" | "wind_v2" | "visual_permeability_v2"; status: IndicatorStatus; estimated: boolean; unit: string; cells: Array<GridCellRef & { value: number }>; legend: { zh: string; en: string }; warnings: string[] }): EvaluationLayerResult {
-  return { ...options, formulaVersion: "platform_v2", min: options.cells.length ? Math.min(...options.cells.map((cell) => cell.value)) : null, max: options.cells.length ? Math.max(...options.cells.map((cell) => cell.value)) : null };
+function sunlightLayer(options: { status: IndicatorStatus; cells: Array<GridCellRef & { value: number }>; warnings: string[] }): ScalarGridResult {
+  return {
+    kind: "scalar-grid", layerId: "sunlight", formulaId: "sunlight_v2", formulaVersion: "platform_v2", status: options.status, estimated: true,
+    provenance: { source: "platform_v2", method: "deterministic_solar_position_and_envelope_occlusion", precision: { zh: "简化包络级日照估算，不是法规级日照分析。", en: "Simplified envelope-level sunlight estimate; not regulation-grade." }, deterministic: true },
+    min: options.cells.length ? Math.min(...options.cells.map((cell) => cell.value)) : null,
+    max: options.cells.length ? Math.max(...options.cells.map((cell) => cell.value)) : null,
+    unit: "h", legend: { zh: "简化日照时数", en: "Simplified sunlight hours" }, cells: options.cells, warnings: options.warnings
+  };
 }
 
+function windLayer(options: { status: IndicatorStatus; cells: VectorGridResult["cells"]; warnings: string[] }): VectorGridResult {
+  return {
+    kind: "vector-grid", layerId: "wind", formulaId: "wind_v2", formulaVersion: "platform_v2", status: options.status, estimated: true,
+    provenance: { source: "platform_v2", method: "weighted_prevailing_direction_blockage_vectors", precision: { zh: "基于主导风向与简化遮挡的启发式向量场，不是 CFD。", en: "Heuristic vector field from prevailing winds and simplified blockage; not CFD." }, deterministic: true },
+    min: options.cells.length ? Math.min(...options.cells.map((cell) => cell.magnitude)) : null,
+    max: options.cells.length ? Math.max(...options.cells.map((cell) => cell.magnitude)) : null,
+    unit: "relative", legend: { zh: "相对风强与流向", en: "Relative wind magnitude and flow direction" }, cells: options.cells, warnings: options.warnings
+  };
+}
 export function evaluateEnvironment(context: EvaluationContext, parameters: ScoringParameterResolver): EnvironmentalEvaluationResult {
   const outdoorCells = resolveOutdoorAnalysisCells(context);
+  const layerCells = resolveLayerAnalysisCells(context);
+  const greenCells = resolveGreenAnalysisCells(context);
   const sunlight = evaluateSunlight(context, parameters, outdoorCells);
   const wind = evaluateWind(context, parameters, outdoorCells);
   const visibility = evaluateVisibility(context, parameters, outdoorCells);
+  const layerSunlight = evaluateSunlight(context, parameters, layerCells);
+  const layerWind = evaluateWind(context, parameters, layerCells);
   return {
     indicators: { sunlight_v2: sunlight.indicator, wind_v2: wind.indicator, visual_permeability_v2: visibility.indicator },
     layers: [
-      greenLayer(outdoorCells),
-      layerFromCells({ layerId: "sunlight", formulaId: "sunlight_v2", status: sunlight.indicator.status, estimated: true, unit: "h", cells: sunlight.cells, legend: { zh: "简化日照时数", en: "Simplified sunlight hours" }, warnings: sunlight.indicator.warnings }),
-      layerFromCells({ layerId: "wind", formulaId: "wind_v2", status: wind.indicator.status, estimated: true, unit: "ratio", cells: wind.cells, legend: { zh: "简化通风潜力", en: "Simplified wind potential" }, warnings: wind.indicator.warnings }),
-      layerFromCells({ layerId: "visibility", formulaId: "visual_permeability_v2", status: visibility.indicator.status, estimated: visibility.indicator.estimated, unit: "ratio", cells: visibility.cells, legend: { zh: "视觉通透性", en: "Visual permeability" }, warnings: visibility.indicator.warnings })
+      greenLayer(greenCells),
+      sunlightLayer({ status: sunlight.indicator.status, cells: layerSunlight.cells, warnings: layerSunlight.indicator.warnings }),
+      windLayer({ status: wind.indicator.status, cells: layerWind.cells, warnings: layerWind.indicator.warnings })
     ],
     outdoorCells
   };

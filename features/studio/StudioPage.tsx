@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { ParticipantRole, Project } from "@/domain/types";
 import { useLocale } from "@/components/layout/LocaleProvider";
-import { LocalStorageDesignRepository } from "@/repositories";
+import { DESIGN_STORAGE_KEY, LocalStorageAnalysisRepository, LocalStorageDesignRepository } from "@/repositories";
 import { useProjectWithUserSpaceUnits } from "@/features/space-units/useProjectWithUserSpaceUnits";
 import { useStudioStore } from "./studio-store";
 import { StudioLayout } from "./StudioLayout";
@@ -18,30 +18,35 @@ const roleOptions: Array<{ value: ParticipantRole; label: { zh: string; en: stri
 
 export function StudioPage({ project, initialLayoutId }: { project: Project; initialLayoutId?: string }) {
   const { locale, t, ui } = useLocale();
-  const { project: activeProject } = useProjectWithUserSpaceUnits(project);
+  const { project: activeProject, registryStatus, registryError, reloadUserSpaceUnits } = useProjectWithUserSpaceUnits(project);
   const setInitialLayout = useStudioStore((state) => state.setInitialLayout);
   const placedUnits = useStudioStore((state) => state.placedUnits);
   const activeLayoutId = useStudioStore((state) => state.activeLayoutId);
+  const nextInstanceNumberBySpaceUnitId = useStudioStore((state) => state.nextInstanceNumberBySpaceUnitId);
   const setVersionContext = useStudioStore((state) => state.setVersionContext);
   const evaluationResult = useStudioStore((state) => state.evaluationResult);
   const environmentLayers = useStudioStore((state) => state.environmentLayers);
   const evaluationStatus = useStudioStore((state) => state.evaluationStatus);
+  const visibilityProbes = useStudioStore((state) => state.visibilityProbes);
+  const activeProbeId = useStudioStore((state) => state.activeProbeId);
   const [saveOpen, setSaveOpen] = useState(false);
   const [nickname, setNickname] = useState("");
   const [role, setRole] = useState<"" | ParticipantRole>("");
-  const [title, setTitle] = useState("Untitled CoSpace layout");
+  const [title, setTitle] = useState("\u672a\u547d\u540d\u65b9\u6848");
   const [saveMessage, setSaveMessage] = useState("");
+  const [designMissing, setDesignMissing] = useState(false);
 
   useEffect(() => {
+    setDesignMissing(false);
     if (!initialLayoutId) {
       const repository = new LocalStorageDesignRepository();
       const revision = repository.getLatestWorkingRevision(activeProject.id);
       const activeDesignId = revision?.designId;
       const design = activeDesignId ? repository.getDesign(activeDesignId) : undefined;
       const candidate = repository.getActiveCandidate(activeProject.id, activeDesignId);
-      setInitialLayout(activeProject, revision?.placedUnits ?? [], activeDesignId, revision?.id, candidate);
+      setInitialLayout(activeProject, revision?.placedUnits ?? [], activeDesignId, revision?.id, candidate, design?.nextInstanceNumberBySpaceUnitId);
       if (design) setTitle(design.title);
-      else setTitle("Untitled CoSpace layout");
+      else setTitle("\u672a\u547d\u540d\u65b9\u6848");
       setSaveMessage("");
       return;
     }
@@ -59,27 +64,29 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
     const sourceUnits = revision?.placedUnits ?? design.placedUnits;
     const compatibleUnits = sourceUnits.filter((placed) => validUnitIds.has(placed.spaceUnitId));
     const candidate = repository.getActiveCandidate(activeProject.id, design.designId);
-    setInitialLayout(activeProject, compatibleUnits, design.designId, revision?.id, candidate);
+    setInitialLayout(activeProject, compatibleUnits, design.designId, revision?.id, candidate, design.nextInstanceNumberBySpaceUnitId);
     setTitle(design.title);
     if (compatibleUnits.length !== design.placedUnits.length) {
-      setSaveMessage(locale === "zh" ? "\u65b9\u6848\u4e2d\u90e8\u5206\u65e7\u5355\u5143\u5df2\u5931\u6548\uff0c\u4ec5\u52a0\u8f7d\u4e86\u517c\u5bb9\u5355\u5143\u3002" : "Some legacy units are unavailable; only compatible units were loaded.");
+      setSaveMessage(locale === "zh" ? "\u65b9\u6848\u4e2d\u90e8\u5206\u65e7\u5355\u5143\u5df2\u5931\u6548\uff0c\u4ec5\u52a0\u8f7d\u4e86\u517c\u5bb9\u5355\u5143\u3002" : "Some saved units are unavailable; compatible units were loaded.");
     } else {
       setSaveMessage("");
     }
   }, [activeProject, initialLayoutId, locale, setInitialLayout]);
 
+  useEffect(() => {
+    if (!initialLayoutId) return;
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== DESIGN_STORAGE_KEY) return;
+      const design = new LocalStorageDesignRepository().getDesign(initialLayoutId);
+      if (!design || design.projectId !== activeProject.id) setDesignMissing(true);
+    };
+    window.addEventListener("storage", onStorage);
+
+  return () => window.removeEventListener("storage", onStorage);
+  }, [activeProject.id, initialLayoutId]);
+
   function restoreDefaultLayout() {
-    const demo = activeProject.designLayouts[0];
-    if (!demo) {
-      setSaveMessage(locale === "zh" ? "\u5f53\u524d\u9879\u76ee\u6ca1\u6709\u53ef\u7528\u7684\u9ed8\u8ba4\u793a\u4f8b\u65b9\u6848\u3002" : "No default example is available for this project.");
-      return;
-    }
-    const confirmed = window.confirm(locale === "zh"
-      ? "\u6062\u590d\u9ed8\u8ba4\u5e03\u5c40\u5c06\u6e05\u7a7a\u5f53\u524d\u672a\u4fdd\u5b58\u5185\u5bb9\u3001\u590d\u4f4d\u5de5\u4f5c\u533a\u5e76\u8f7d\u5165\u793a\u4f8b\u65b9\u6848\u3002\u662f\u5426\u7ee7\u7eed\uff1f"
-      : "Restore defaults will clear unsaved work, reset the workspace, and load the example layout. Continue?");
-    if (!confirmed) return;
-    setInitialLayout(activeProject, demo.placedUnits, demo.designId);
-    setSaveMessage(locale === "zh" ? "\u5df2\u8f7d\u5165\u9ed8\u8ba4\u793a\u4f8b\u65b9\u6848\u3002" : "The default example layout has been loaded.");
+    setSaveMessage(locale === "zh" ? "\u5de5\u4f5c\u533a\u5e03\u5c40\u5df2\u6062\u590d\u3002" : "Workspace layout restored.");
   }
 
   function saveDesign() {
@@ -99,12 +106,14 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
     const version = repository.saveDesign({
       designId,
       projectId: activeProject.id,
-      title: title.trim() || "Untitled CoSpace layout",
+      title: title.trim() || "\u672a\u547d\u540d\u65b9\u6848",
       nickname: nickname.trim(),
       role: role || undefined,
+      nextInstanceNumberBySpaceUnitId,
       placedUnits,
       evaluationResult,
       environmentLayers,
+      analysisState: { visibilityProbes, activeProbeId, spatialAnalysisParameters: new LocalStorageAnalysisRepository().load(activeProject.id).spatialAnalysisParameters },
       createdAt: now,
       updatedAt: now,
       schemaVersion: "0.2.0",
@@ -116,12 +125,29 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
       projectId: activeProject.id,
       designId,
       baseVersionId: version.id,
-      placedUnits
+      placedUnits,
+      analysisState: { visibilityProbes, activeProbeId, spatialAnalysisParameters: new LocalStorageAnalysisRepository().load(activeProject.id).spatialAnalysisParameters }
     });
     setVersionContext(designId, revision.id);
 
     setSaveMessage(locale === "zh" ? "方案已保存到当前浏览器。" : "Layout saved in this browser.");
     setSaveOpen(false);
+  }
+
+  if (registryStatus === "loading") {
+    return <div role="status" data-testid="project-registry-loading" className="flex min-h-[60vh] items-center justify-center bg-slate-50 p-4"><div className="rounded-xl bg-white px-6 py-5 text-sm font-semibold text-slate-600 shadow-panel">正在加载项目数据?</div></div>;
+  }
+
+  if (registryStatus === "error") {
+    return <div role="alert" data-testid="project-registry-error" className="flex min-h-[60vh] items-center justify-center bg-slate-50 p-4"><div className="max-w-md rounded-xl bg-white p-6 text-center shadow-panel"><h1 className="text-xl font-bold text-slate-900">项目数据暂时无法加载</h1><p className="mt-2 text-sm text-slate-600">项目 {project.id} 的数据需要重新加载，请重试。</p><button type="button" className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white" onClick={reloadUserSpaceUnits}>重新加载</button>{registryError ? <span className="sr-only">{registryError.code}</span> : null}</div></div>;
+  }
+
+  if (designMissing) {
+    return <><StudioLayout project={activeProject} onSave={() => undefined} onRestoreDefault={() => undefined} /><div role="alert" data-testid="studio-design-not-found" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-50/95 p-4"><div className="rounded-xl bg-white p-6 text-center shadow-panel"><h1 className="text-xl font-bold">{locale === "zh" ? "方案不存在" : "Layout not found"}</h1><p className="mt-2 text-sm text-slate-600">{locale === "zh" ? "该方案已被删除或无法访问。" : "This layout has been deleted or is unavailable."}</p></div></div></>;
+  }
+
+  if (designMissing) {
+    return <div role="alert" data-testid="studio-design-not-found" className="flex min-h-[60vh] items-center justify-center bg-slate-50 p-4"><div className="rounded-xl bg-white p-6 text-center shadow-panel"><h1 className="text-xl font-bold">{locale === "zh" ? "方案不存在" : "Layout not found"}</h1><p className="mt-2 text-sm text-slate-600">{locale === "zh" ? "该方案已被删除或无法访问。" : "This layout has been deleted or is unavailable."}</p></div></div>;
   }
 
   return (

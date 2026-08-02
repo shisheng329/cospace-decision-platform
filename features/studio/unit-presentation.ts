@@ -2,9 +2,9 @@ import type { BaseUnit, SpaceUnit, UnitCategory } from "@/domain/types";
 import { formatLengthM } from "@/features/space-units/unit-formatters";
 
 const categoryFallbackColors: Record<UnitCategory, string> = {
-  building: "#2563eb",
-  landscape: "#16a34a",
-  custom: "#64748b"
+  building: "#cbd5e1",
+  landscape: "#78966e",
+  custom: "#8b9aae"
 };
 
 export function getUnitDisplayColor(unit: Pick<BaseUnit | SpaceUnit, "category" | "fallbackColor">): string {

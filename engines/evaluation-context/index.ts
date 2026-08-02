@@ -12,6 +12,7 @@ import type {
 import { combineRotationDeg } from "@/engines/composition-engine";
 import { getPlacedCells } from "@/engines/geometry-engine";
 import { getRectFootprintCells, getRotatedLocalCells, normalizeRotationDeg } from "@/engines/grid-edit-engine";
+import { resolveAnalysisSurfaceCells } from "@/engines/grid-surface-engine";
 
 const DEMAND_CATEGORIES: DemandCategory[] = ["learning", "living", "health", "social", "commercial", "innovation"];
 const DIRECTIONS: CardinalDirection[] = ["N", "E", "S", "W"];
@@ -31,6 +32,7 @@ export type EvaluationInstance = {
   entranceCell: GridCellRef;
   circulationPortCells: GridCellRef[];
   evaluation?: BaseUnitEvaluation;
+  spaceUnitMetrics: Record<string, number>;
 };
 
 export type DemandPoint = { instanceId: string; category: DemandCategory; mass: number; cell: GridCellRef };
@@ -57,6 +59,7 @@ export type EvaluationContext = {
   instances: EvaluationInstance[];
   cells: {
     allowed: GridCellRef[];
+    analysisSurface: GridCellRef[];
     blocked: GridCellRef[];
     occupied: GridCellRef[];
     building: GridCellRef[];
@@ -165,7 +168,8 @@ function resolveSpaceUnitInstances(project: Project, placed: PlacedSpaceUnit, un
       cells,
       entranceCell,
       circulationPortCells: resolvePortCells(cells, baseUnit.evaluation, rotationDeg),
-      evaluation: baseUnit.evaluation
+      evaluation: baseUnit.evaluation,
+      spaceUnitMetrics: unit.metrics
     }];
   });
 }
@@ -186,6 +190,7 @@ function createWalkableGraph(cells: GridCellRef[], cellSizeM: number): WalkableG
 export function buildEvaluationContext(project: Project, layout: Pick<DesignLayout, "placedUnits">): EvaluationContext {
   const warnings: string[] = [];
   const blockedKeys = new Set(project.grid.blockedCells.map(key));
+  const analysisSurface = resolveAnalysisSurfaceCells(project);
   const generatedAllowed = Array.from({ length: project.grid.rows * project.grid.cols }, (_, index) => ({
     row: Math.floor(index / project.grid.cols), col: index % project.grid.cols
   }));
@@ -272,7 +277,7 @@ export function buildEvaluationContext(project: Project, layout: Pick<DesignLayo
       utcOffsetHours: project.site.utcOffsetHours ?? 0
     },
     instances,
-    cells: { allowed, blocked: project.grid.blockedCells, occupied, building, landscape, walkable, publicAndPath, explicitPublic, explicitPath, courtyard },
+    cells: { allowed, analysisSurface, blocked: project.grid.blockedCells, occupied, building, landscape, walkable, publicAndPath, explicitPublic, explicitPath, courtyard },
     areas,
     demand: { categoryTotals, points: demandPoints },
     services: { points: servicePoints },

@@ -5,7 +5,7 @@ describe("evaluation message localization", () => {
   it("localizes stable environment warning codes", () => {
     expect(formatEvaluationMessage("NO_OUTDOOR_ANALYSIS_CELLS", "zh")).toContain("室外网格");
     expect(formatEvaluationMessage("NO_OUTDOOR_ANALYSIS_CELLS", "en")).toContain("outdoor cells");
-    expect(formatEvaluationMessage("VISIBILITY_FALLBACK_OUTDOOR_CELLS", "zh")).toContain("确定性简化评估");
+    expect(formatEvaluationMessage("VISIBILITY_FALLBACK_OUTDOOR_CELLS", "zh")).toContain("场地内的可用网格");
   });
 
   it("does not expose unknown engine messages in Chinese", () => {

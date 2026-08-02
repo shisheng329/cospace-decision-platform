@@ -15,18 +15,15 @@ const projectItems = [
   { suffix: "/rules", label: { zh: "评分规则", en: "Rules" }, icon: Gauge },
   { suffix: "/sim", label: { zh: "模拟规则", en: "Sim" }, icon: SlidersHorizontal },
   { suffix: "/gallery", label: { zh: "方案库", en: "Gallery" }, icon: FolderOpen },
-  { suffix: "/members", label: { zh: "成员与邀请", en: "Members" }, icon: Users },
+  { suffix: "/members", label: { zh: "成员与参与", en: "Members" }, icon: Users },
   { suffix: "/settings", label: { zh: "项目设置", en: "Settings" }, icon: Settings }
 ];
 
 export function ProjectNav({ project }: { project: Project }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { locale, t, ui } = useLocale();
+  const { t } = useLocale();
   const [pendingHref, setPendingHref] = useState<string>();
-  const dataLabel = project.dataStatus === "mixed"
-    ? (locale === "zh" ? "真实资源 / 测试评分" : "Real assets / Test scoring")
-    : ui("mockData");
 
   function itemHref(suffix: string) {
     return `/projects/${project.id}${suffix}`;
@@ -60,8 +57,6 @@ export function ProjectNav({ project }: { project: Project }) {
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             <h1 className="truncate text-sm font-bold text-slate-950">{t(project.name)}</h1>
-            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">{dataLabel}</span>
-            <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700">{ui("coDesignPhase")}</span>
           </div>
         </div>
 

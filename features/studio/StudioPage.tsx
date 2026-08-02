@@ -29,6 +29,7 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
   const evaluationStatus = useStudioStore((state) => state.evaluationStatus);
   const visibilityProbes = useStudioStore((state) => state.visibilityProbes);
   const activeProbeId = useStudioStore((state) => state.activeProbeId);
+  const spatialAnalysisParameters = useStudioStore((state) => state.spatialAnalysisParameters);
   const [saveOpen, setSaveOpen] = useState(false);
   const [nickname, setNickname] = useState("");
   const [role, setRole] = useState<"" | ParticipantRole>("");
@@ -44,7 +45,7 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
       const activeDesignId = revision?.designId;
       const design = activeDesignId ? repository.getDesign(activeDesignId) : undefined;
       const candidate = repository.getActiveCandidate(activeProject.id, activeDesignId);
-      setInitialLayout(activeProject, revision?.placedUnits ?? [], activeDesignId, revision?.id, candidate, design?.nextInstanceNumberBySpaceUnitId);
+      setInitialLayout(activeProject, revision?.placedUnits ?? [], activeDesignId, revision?.id, candidate, design?.nextInstanceNumberBySpaceUnitId, revision?.analysisState ?? design?.analysisState);
       if (design) setTitle(design.title);
       else setTitle("\u672a\u547d\u540d\u65b9\u6848");
       setSaveMessage("");
@@ -64,7 +65,7 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
     const sourceUnits = revision?.placedUnits ?? design.placedUnits;
     const compatibleUnits = sourceUnits.filter((placed) => validUnitIds.has(placed.spaceUnitId));
     const candidate = repository.getActiveCandidate(activeProject.id, design.designId);
-    setInitialLayout(activeProject, compatibleUnits, design.designId, revision?.id, candidate, design.nextInstanceNumberBySpaceUnitId);
+    setInitialLayout(activeProject, compatibleUnits, design.designId, revision?.id, candidate, design.nextInstanceNumberBySpaceUnitId, revision?.analysisState ?? design.analysisState);
     setTitle(design.title);
     if (compatibleUnits.length !== design.placedUnits.length) {
       setSaveMessage(locale === "zh" ? "\u65b9\u6848\u4e2d\u90e8\u5206\u65e7\u5355\u5143\u5df2\u5931\u6548\uff0c\u4ec5\u52a0\u8f7d\u4e86\u517c\u5bb9\u5355\u5143\u3002" : "Some saved units are unavailable; compatible units were loaded.");
@@ -113,7 +114,7 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
       placedUnits,
       evaluationResult,
       environmentLayers,
-      analysisState: { visibilityProbes, activeProbeId, spatialAnalysisParameters: new LocalStorageAnalysisRepository().load(activeProject.id).spatialAnalysisParameters },
+      analysisState: { visibilityProbes, activeProbeId, spatialAnalysisParameters },
       createdAt: now,
       updatedAt: now,
       schemaVersion: "0.2.0",
@@ -126,7 +127,7 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
       designId,
       baseVersionId: version.id,
       placedUnits,
-      analysisState: { visibilityProbes, activeProbeId, spatialAnalysisParameters: new LocalStorageAnalysisRepository().load(activeProject.id).spatialAnalysisParameters }
+      analysisState: { visibilityProbes, activeProbeId, spatialAnalysisParameters }
     });
     setVersionContext(designId, revision.id);
 

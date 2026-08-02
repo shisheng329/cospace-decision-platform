@@ -18,9 +18,9 @@
 
 ## P2.1: real-time decision assistant
 
-- [ ] Add assistant UI, requirement input, loading/cancel/error states, and product-facing copy.
-- [ ] Generate 1-3 asynchronous DecisionInsights after committed layout transactions.
-- [ ] Prevent stale or out-of-order insights from replacing newer feedback or Candidate review.
+- [x] Add assistant UI, requirement input, loading/cancel/error states, and product-facing copy.
+- [x] Generate 1-3 asynchronous DecisionInsights after committed layout transactions.
+- [x] Prevent stale or out-of-order insights from replacing newer feedback or Candidate review.
 - [ ] Add component and E2E coverage for operation feedback and cancellation.
 
 ## P2.2: Candidate review

@@ -1,7 +1,7 @@
 "use client";
 
 import { create } from "zustand";
-import type { CandidateLayout, DesignVersion } from "@/domain/design";
+import type { CandidateLayout, DesignVersion, SpatialAnalysisState } from "@/domain/design";
 import type { LayoutOperationStatus, LayoutTransaction } from "@/domain/layout";
 import type {
   EvaluationLayerResult,
@@ -31,7 +31,8 @@ import {
 import { evaluateLayoutBundle } from "@/engines/scoring-engine/platform-v2";
 import { analyzeVisibilityProbe, createDefaultVisibilityProbe, validateVisibilityProbe } from "@/engines/visibility-analysis-engine";
 import { resolveGridSurface } from "@/engines/grid-surface-engine";
-import { LocalStorageAnalysisRepository } from "@/repositories";
+import { LocalStorageAnalysisRepository, LocalStorageDesignRepository } from "@/repositories";
+import { useDecisionAssistantStore } from "./decision-assistant-store";
 import type { AnalysisAuxiliaryVisibility, PrimaryAnalysisLayer } from "@/repositories";
 import { isEvaluationLayerAvailable } from "./Layers/layer-availability";
 import {
@@ -70,6 +71,7 @@ type StudioState = {
   visibilityPreviewResult?: EvaluationLayerResult;
   probeDraftValid?: boolean;
   visibilityProbeMode: "idle" | "selecting" | "editing";
+  spatialAnalysisParameters: SpatialAnalysisState["spatialAnalysisParameters"];
   probeError?: string;
   evaluationResult?: EvaluationResult;
   environmentLayers: EvaluationLayerResult[];
@@ -87,7 +89,7 @@ type StudioState = {
   canRedo: boolean;
   historyDepth: number;
   lastOperationStatus: LayoutOperationStatus;
-  setInitialLayout: (project: Project, initialPlacedUnits?: PlacedSpaceUnit[], activeLayoutId?: string, workingRevisionId?: string, candidate?: CandidateLayout, nextInstanceNumberBySpaceUnitId?: Record<string, number>) => void;
+  setInitialLayout: (project: Project, initialPlacedUnits?: PlacedSpaceUnit[], activeLayoutId?: string, workingRevisionId?: string, candidate?: CandidateLayout, nextInstanceNumberBySpaceUnitId?: Record<string, number>, analysisState?: SpatialAnalysisState) => void;
   setVersionContext: (activeLayoutId: string, workingRevisionId: string) => void;
   selectSpaceUnit: (spaceUnitId?: string) => void;
   selectPlacedUnit: (placedId?: string) => void;
@@ -214,7 +216,7 @@ function persistAnalysisPreferences(project: Project) {
     auxiliary: state.analysisAuxiliary,
     visibilityProbes: state.visibilityProbes,
     activeProbeId: state.activeProbeId,
-    spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } }
+    spatialAnalysisParameters: state.spatialAnalysisParameters
   });
 }
 
@@ -260,7 +262,8 @@ function layoutsEqual(left: PlacedSpaceUnit[], right: PlacedSpaceUnit[]) {
 }
 
 function applyHistoryStep(direction: "undo" | "redo", project: Project) {
-  const current = useStudioStore.getState().placedUnits;
+  const beforeState = useStudioStore.getState();
+  const current = beforeState.placedUnits;
   const operationStep = direction === "undo" ? operationHistory.undo(current) : operationHistory.redo(current);
   const legacyStep = direction === "undo" ? legacySnapshotHistory.undo(current) : legacySnapshotHistory.redo(current);
   if (!operationStep || !legacyStep) return;
@@ -271,21 +274,69 @@ function applyHistoryStep(direction: "undo" | "redo", project: Project) {
     placedUnits,
     selectedPlacedId: undefined,
     selectedSpaceUnitId: undefined,
-      canvasInteractionMode: "select",
+    canvasInteractionMode: "select",
     contextMenu: { visible: false },
     lastOperationStatus: layoutsEqual(operationStep.placedUnits, legacyStep.placedUnits) ? "valid" : "invalid_transaction",
     ...historyState()
   });
   scheduleEvaluation(project, placedUnits);
+  const revision = persistWorkingRevisionAfterOperation(project, placedUnits);
+  if (revision) useStudioStore.setState({ workingRevisionId: revision.id });
+  if (operationStep.transaction.operations.some((operation) => operation.kind !== "set-locked")) {
+    triggerDecisionInsight(project, current, placedUnits, { ...operationStep.transaction, id: `${operationStep.transaction.id}-${direction}` }, beforeState.workingRevisionId, revision?.id ?? beforeState.workingRevisionId);
+  }
 }
 
+function persistWorkingRevisionAfterOperation(project: Project, placedUnits: PlacedSpaceUnit[]) {
+  const state = useStudioStore.getState();
+  if (!state.activeLayoutId) return undefined;
+  const repository = new LocalStorageDesignRepository();
+  const design = repository.getDesignRecord(state.activeLayoutId);
+  return repository.saveWorkingRevision({
+    projectId: project.id,
+    designId: state.activeLayoutId,
+    baseVersionId: design?.currentVersionId,
+    placedUnits,
+    analysisState: {
+      visibilityProbes: state.visibilityProbes,
+      activeProbeId: state.activeProbeId,
+      spatialAnalysisParameters: state.spatialAnalysisParameters
+    }
+  });
+}
+
+function triggerDecisionInsight(project: Project, beforePlacedUnits: PlacedSpaceUnit[], afterPlacedUnits: PlacedSpaceUnit[], transaction: LayoutTransaction, beforeRevisionId?: string, sourceRevisionId?: string) {
+  const state = useStudioStore.getState();
+  const revisionId = sourceRevisionId ?? state.workingRevisionId ?? `working-${project.id}`;
+  void useDecisionAssistantStore.getState().requestInsight(project, {
+    beforePlacedUnits,
+    afterPlacedUnits,
+    transaction,
+    designId: state.activeLayoutId,
+    beforeRevisionId,
+    sourceRevisionId: revisionId,
+    analysisState: {
+      visibilityProbes: state.visibilityProbes,
+      activeProbeId: state.activeProbeId,
+      spatialAnalysisParameters: state.spatialAnalysisParameters
+    },
+    selectedPlacementId: state.selectedPlacedId,
+    selectedSpaceUnitId: state.selectedSpaceUnitId,
+    candidateReviewActive: state.candidatePreviewOpen,
+    isCurrent: () => {
+      const current = useStudioStore.getState();
+      return current.activeLayoutId === state.activeLayoutId && (current.workingRevisionId ?? `working-${project.id}`) === revisionId && current.placedUnits === afterPlacedUnits;
+    }
+  });
+}
 function commitTransaction(
   project: Project,
   transaction: LayoutTransaction,
   selectedPlacedId?: string,
   selectedSpaceUnitId?: string
 ): LayoutOperationStatus {
-  const before = useStudioStore.getState().placedUnits;
+  const beforeState = useStudioStore.getState();
+  const before = beforeState.placedUnits;
   const result = applyLayoutTransaction(project, before, transaction);
   if (!result.ok) {
     useStudioStore.setState({ lastOperationStatus: result.status });
@@ -303,10 +354,13 @@ function commitTransaction(
     ...historyState()
   });
   scheduleEvaluation(project, result.placedUnits);
+  const revision = persistWorkingRevisionAfterOperation(project, result.placedUnits);
+  if (revision) useStudioStore.setState({ workingRevisionId: revision.id });
+  if (transaction.operations.some((operation) => operation.kind !== "set-locked")) {
+    triggerDecisionInsight(project, before, result.placedUnits, transaction, beforeState.workingRevisionId, revision?.id ?? beforeState.workingRevisionId);
+  }
   return "valid";
 }
-
-
 export const useStudioStore = create<StudioState>((set, get) => ({
   placedUnits: [],
   nextInstanceNumberBySpaceUnitId: {},
@@ -319,6 +373,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   analysisOpacity: 0.55,
   analysisAuxiliary: { grid: true, unitOutlines: true, unitNames: true },
   visibilityProbeMode: "idle",
+  spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } },
   visibilityProbes: [],
   environmentLayers: [],
   evaluationStatus: "idle",
@@ -329,8 +384,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   canRedo: false,
   historyDepth: 0,
   lastOperationStatus: "valid",
-  setInitialLayout: (project, initialPlacedUnits = [], activeLayoutId, workingRevisionId, candidate, initialCounter = {}) => {
+  setInitialLayout: (project, initialPlacedUnits = [], activeLayoutId, workingRevisionId, candidate, initialCounter = {}, incomingAnalysisState) => {
     const preferences = new LocalStorageAnalysisRepository().load(project.id);
+    const resolvedAnalysisState = incomingAnalysisState ?? { visibilityProbes: preferences.visibilityProbes, activeProbeId: preferences.activeProbeId, spatialAnalysisParameters: preferences.spatialAnalysisParameters };
     const validUnitIds = new Set(project.spaceUnits.map((unit) => unit.id));
     const hydrated = hydratePlacementInstanceNumbers(
       initialPlacedUnits.filter((placed) => validUnitIds.has(placed.spaceUnitId)),
@@ -350,13 +406,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       activeAnalysisLayer: preferences.activeLayer,
       analysisOpacity: preferences.opacity,
       analysisAuxiliary: preferences.auxiliary,
-      visibilityProbe: preferences.visibilityProbes.find((probe) => probe.id === preferences.activeProbeId) ?? preferences.visibilityProbes[0],
-      visibilityProbes: preferences.visibilityProbes,
-      activeProbeId: preferences.activeProbeId ?? preferences.visibilityProbes[0]?.id,
+      visibilityProbe: resolvedAnalysisState.visibilityProbes.find((probe) => probe.id === resolvedAnalysisState.activeProbeId) ?? resolvedAnalysisState.visibilityProbes[0],
+      visibilityProbes: resolvedAnalysisState.visibilityProbes,
+      activeProbeId: resolvedAnalysisState.activeProbeId ?? resolvedAnalysisState.visibilityProbes[0]?.id,
       visibilityProbeDraft: undefined,
       visibilityPreviewResult: undefined,
       probeDraftValid: undefined,
-      visibilityProbeMode: preferences.activeLayer === "visibility" && preferences.visibilityProbes.length === 0 ? "selecting" : "idle",
+      visibilityProbeMode: preferences.activeLayer === "visibility" && resolvedAnalysisState.visibilityProbes.length === 0 ? "selecting" : "idle",
+      spatialAnalysisParameters: resolvedAnalysisState.spatialAnalysisParameters,
       probeError: undefined,
       selectedPlacedId: undefined,
       selectedSpaceUnitId: undefined,

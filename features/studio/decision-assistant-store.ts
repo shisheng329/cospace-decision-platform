@@ -1,0 +1,182 @@
+"use client";
+
+import { create } from "zustand";
+import type { DecisionInsight, DecisionProposal, DecisionRequestEnvelope } from "@/domain/decision";
+import type { SpatialAnalysisState } from "@/domain/design";
+import type { LayoutTransaction } from "@/domain/layout";
+import type { PlacedSpaceUnit, Project } from "@/domain/types";
+import { buildDecisionContext } from "@/engines/decision-engine/context";
+import { generateDecisionInsights } from "@/engines/decision-engine/insights";
+import { LocalDecisionProvider, normalizeRequirement } from "@/engines/decision-engine/local-provider";
+
+export type InsightRequestInput = {
+  beforePlacedUnits: PlacedSpaceUnit[];
+  afterPlacedUnits: PlacedSpaceUnit[];
+  transaction: LayoutTransaction;
+  designId?: string;
+  beforeRevisionId?: string;
+  sourceRevisionId: string;
+  analysisState?: SpatialAnalysisState;
+  selectedPlacementId?: string;
+  selectedSpaceUnitId?: string;
+  candidateReviewActive?: boolean;
+  isCurrent?: () => boolean;
+};
+
+type ProposalRequestInput = {
+  project: Project;
+  placedUnits: PlacedSpaceUnit[];
+  workingRevisionId: string;
+  designId?: string;
+  analysisState?: SpatialAnalysisState;
+  selectedPlacementId?: string;
+  selectedSpaceUnitId?: string;
+  isCurrent?: () => boolean;
+};
+
+type AssistantState = {
+  insights: DecisionInsight[];
+  insightStatus: "idle" | "calculating" | "ready" | "error";
+  insightError?: string;
+  insightRequestId?: string;
+  insightSourceRevisionId?: string;
+  insightSourceContextFingerprint?: string;
+  proposalInput: string;
+  proposal?: DecisionProposal;
+  proposalStatus: "idle" | "calculating" | "ready" | "error";
+  proposalError?: string;
+  setProposalInput: (value: string) => void;
+  clearProposal: () => void;
+  cancelProposal: () => void;
+  requestProposal: (input: ProposalRequestInput) => Promise<void>;
+  requestInsight: (project: Project, input: InsightRequestInput) => Promise<void>;
+  clearInsights: () => void;
+};
+
+let insightSequence = 0;
+let proposalSequence = 0;
+let insightController: AbortController | undefined;
+let proposalController: AbortController | undefined;
+const provider = new LocalDecisionProvider();
+
+function nextRequestId(prefix: string, sequence: number) {
+  return `${prefix}-${sequence + 1}`;
+}
+
+function isAbortError(error: unknown) {
+  return error instanceof DOMException && error.name === "AbortError";
+}
+
+export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
+  insights: [],
+  insightStatus: "idle",
+  insightError: undefined,
+  insightRequestId: undefined,
+  insightSourceRevisionId: undefined,
+  insightSourceContextFingerprint: undefined,
+  proposalInput: "",
+  proposal: undefined,
+  proposalStatus: "idle",
+  proposalError: undefined,
+  setProposalInput: (value) => set({ proposalInput: value }),
+  clearProposal: () => set({ proposal: undefined, proposalStatus: "idle", proposalError: undefined }),
+  cancelProposal: () => { proposalController?.abort(); set({ proposalStatus: "idle", proposalError: undefined }); },
+  clearInsights: () => {
+    insightController?.abort();
+    set({ insights: [], insightStatus: "idle", insightError: undefined, insightRequestId: undefined, insightSourceRevisionId: undefined, insightSourceContextFingerprint: undefined });
+  },
+  requestProposal: async (input) => {
+    proposalController?.abort();
+    proposalController = new AbortController();
+    const requestId = nextRequestId("decision-request", proposalSequence++);
+    const requestedAt = new Date().toISOString();
+    const normalizedRequirement = normalizeRequirement(get().proposalInput);
+    if (!normalizedRequirement) {
+      set({ proposal: undefined, proposalStatus: "error", proposalError: "请输入希望改善的空间目标。" });
+      return;
+    }
+    set({ proposalStatus: "calculating", proposalError: undefined, proposal: undefined });
+    try {
+      const bundle = await buildDecisionContext({
+        project: input.project,
+        placedUnits: input.placedUnits,
+        workingRevisionId: input.workingRevisionId,
+        designId: input.designId,
+        selectedPlacementId: input.selectedPlacementId,
+        selectedSpaceUnitId: input.selectedSpaceUnitId,
+        analysisState: input.analysisState,
+        signal: proposalController.signal
+      });
+      if (input.isCurrent && !input.isCurrent()) return;
+      const request: DecisionRequestEnvelope = {
+        requestId,
+        requestedAt,
+        signal: proposalController.signal,
+        input: { context: bundle.context, normalizedRequirement }
+      };
+      const proposal = await provider.generate(request);
+      if (input.isCurrent && !input.isCurrent()) return;
+      if (proposalController.signal.aborted) return;
+      set({ proposal, proposalStatus: "ready", proposalError: undefined });
+    } catch (error) {
+      if (isAbortError(error)) return;
+      set({ proposal: undefined, proposalStatus: "error", proposalError: error instanceof Error ? error.message : "暂时无法生成建议，请稍后重试。" });
+    }
+  },
+  requestInsight: async (project, input) => {
+    insightController?.abort();
+    insightController = new AbortController();
+    const requestId = nextRequestId("insight-request", insightSequence++);
+    const controller = insightController;
+    set({ insightStatus: "calculating", insightError: undefined, insightRequestId: requestId });
+    try {
+      const before = await buildDecisionContext({
+        project,
+        placedUnits: input.beforePlacedUnits,
+        workingRevisionId: input.beforeRevisionId ?? `${input.sourceRevisionId}:before`,
+        designId: input.designId,
+        analysisState: input.analysisState,
+        selectedPlacementId: input.selectedPlacementId,
+        selectedSpaceUnitId: input.selectedSpaceUnitId,
+        signal: controller.signal
+      });
+      const after = await buildDecisionContext({
+        project,
+        placedUnits: input.afterPlacedUnits,
+        workingRevisionId: input.sourceRevisionId,
+        designId: input.designId,
+        analysisState: input.analysisState,
+        selectedPlacementId: input.selectedPlacementId,
+        selectedSpaceUnitId: input.selectedSpaceUnitId,
+        signal: controller.signal
+      });
+      if (input.isCurrent && !input.isCurrent()) return;
+      if (controller.signal.aborted || get().insightRequestId !== requestId) return;
+      const insights = generateDecisionInsights({ before, after, transaction: input.transaction });
+      if (input.isCurrent && !input.isCurrent()) return;
+      const current = await buildDecisionContext({
+        project,
+        placedUnits: input.afterPlacedUnits,
+        workingRevisionId: input.sourceRevisionId,
+        designId: input.designId,
+        analysisState: input.analysisState,
+        selectedPlacementId: input.selectedPlacementId,
+        selectedSpaceUnitId: input.selectedSpaceUnitId,
+        signal: controller.signal
+      });
+      if (input.isCurrent && !input.isCurrent()) return;
+      if (controller.signal.aborted || get().insightRequestId !== requestId || current.contextFingerprint !== after.contextFingerprint) return;
+      set({
+        insights: input.candidateReviewActive ? insights : insights,
+        insightStatus: "ready",
+        insightError: undefined,
+        insightSourceRevisionId: input.sourceRevisionId,
+        insightSourceContextFingerprint: current.contextFingerprint
+      });
+    } catch (error) {
+      if (isAbortError(error)) return;
+      if (get().insightRequestId !== requestId) return;
+      set({ insightStatus: "error", insightError: error instanceof Error ? error.message : "空间反馈暂时无法生成。" });
+    }
+  }
+}));

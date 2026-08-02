@@ -6,6 +6,7 @@ import type { Project, ViewMode } from "@/domain/types";
 import { ProjectNav } from "@/components/layout/ProjectNav";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { CandidateVersionPanel } from "./CandidateVersionPanel";
+import { DecisionAssistantPanel } from "./DecisionAssistantPanel";
 import { SpaceUnitContextMenu } from "./ContextMenu/SpaceUnitContextMenu";
 import { LayerPanel } from "./Layers/LayerPanel";
 import { ScoreDashboard } from "./ScoreDashboard/ScoreDashboard";
@@ -81,6 +82,7 @@ export function StudioLayout({
   const [layout, setLayout] = useState<WorkspaceLayoutState>(defaultWorkspaceLayout);
   const [hydrated, setHydrated] = useState(false);
   const [draggingSplit, setDraggingSplit] = useState(false);
+  const [rightTab, setRightTab] = useState<"assistant" | "versions">("assistant");
   useStudioShortcuts(project);
   const leftSidebarRef = useRef<HTMLElement>(null);
 
@@ -218,8 +220,12 @@ export function StudioLayout({
                   </button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto">
-                  <CandidateVersionPanel project={project} />
                   <ScoreDashboard project={project} />
+                  <div className="sticky top-0 z-10 flex border-y border-slate-200 bg-white px-2 py-1" role="tablist" aria-label={locale === "zh" ? "工作区页签" : "Workspace tabs"}>
+                    <button type="button" role="tab" aria-selected={rightTab === "assistant"} onClick={() => setRightTab("assistant")} className={`flex-1 rounded px-2 py-1.5 text-xs font-bold ${rightTab === "assistant" ? "bg-blue-50 text-blue-700" : "text-slate-500"}`}>{locale === "zh" ? "智能建议" : "Suggestions"}</button>
+                    <button type="button" role="tab" aria-selected={rightTab === "versions"} onClick={() => setRightTab("versions")} className={`flex-1 rounded px-2 py-1.5 text-xs font-bold ${rightTab === "versions" ? "bg-blue-50 text-blue-700" : "text-slate-500"}`}>{locale === "zh" ? "版本记录" : "Versions"}</button>
+                  </div>
+                  {rightTab === "assistant" ? <DecisionAssistantPanel project={project} /> : <CandidateVersionPanel project={project} />}
                 </div>
               </div>
             )}

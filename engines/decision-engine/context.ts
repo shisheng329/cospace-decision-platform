@@ -1,0 +1,141 @@
+import type { DecisionContext, DecisionContextBundle } from "@/domain/decision";
+import type { SpatialAnalysisState } from "@/domain/design";
+import type { PlacedSpaceUnit, Project } from "@/domain/types";
+import { buildEvaluationContext } from "@/engines/evaluation-context";
+import { getPlacedCells } from "@/engines/geometry-engine";
+import { evaluateLayoutBundle } from "@/engines/scoring-engine/platform-v2";
+import { resolveGridSurface } from "@/engines/grid-surface-engine";
+import { defaultSpatialAnalysisParameters } from "@/repositories/local-storage/LocalStorageAnalysisRepository";
+import { fingerprintDecisionContext, sha256Fingerprint } from "./fingerprint";
+
+export type DecisionContextBuildInput = {
+  project: Project;
+  placedUnits: PlacedSpaceUnit[];
+  workingRevisionId: string;
+  designId?: string;
+  selectedPlacementId?: string;
+  selectedSpaceUnitId?: string;
+  analysisState?: SpatialAnalysisState;
+  signal?: AbortSignal;
+};
+
+function throwIfAborted(signal?: AbortSignal) {
+  if (signal?.aborted) throw new DOMException("Decision context build cancelled", "AbortError");
+}
+
+function heightForUnit(project: Project, unitId: string) {
+  const unit = project.spaceUnits.find((candidate) => candidate.id === unitId);
+  if (!unit) return 0;
+  const compositionHeight = unit.composition.reduce((max, item) => {
+    const base = project.baseUnits.find((candidate) => candidate.id === item.baseUnitId);
+    return Math.max(max, (item.z ?? 0) + (base?.heightM ?? 0));
+  }, 0);
+  return Math.max(unit.heightM ?? 0, compositionHeight);
+}
+
+export async function buildDecisionContext(input: DecisionContextBuildInput): Promise<DecisionContextBundle> {
+  throwIfAborted(input.signal);
+  const surfaces = resolveGridSurface(input.project);
+  const parameters = input.analysisState?.spatialAnalysisParameters ?? defaultSpatialAnalysisParameters();
+  const surfaceRevision = await sha256Fingerprint({
+    gridId: input.project.grid.id,
+    allowedCells: input.project.grid.allowedCells,
+    blockedCells: input.project.grid.blockedCells,
+    surfaceCells: surfaces
+  });
+  throwIfAborted(input.signal);
+
+  const evaluationContext = buildEvaluationContext(input.project, { placedUnits: input.placedUnits });
+  const bundle = evaluateLayoutBundle(
+    evaluationContext,
+    input.project.scoringRuleSet,
+    input.project.scoringTargets,
+    input.workingRevisionId
+  );
+  throwIfAborted(input.signal);
+
+  const placements = input.placedUnits.map((placement) => {
+    const unit = input.project.spaceUnits.find((candidate) => candidate.id === placement.spaceUnitId);
+    return {
+      id: placement.id,
+      spaceUnitId: placement.spaceUnitId,
+      row: placement.row,
+      col: placement.col,
+      rotationDeg: placement.rotationDeg,
+      locked: placement.locked === true,
+      instanceNumber: placement.instanceNumber,
+      footprint: unit ? getPlacedCells(unit, placement) : []
+    };
+  }).sort((a, b) => a.id.localeCompare(b.id));
+
+  const availableSpaceUnits = input.project.spaceUnits.map((unit) => ({
+    id: unit.id,
+    name: unit.name,
+    category: unit.category,
+    footprint: unit.footprint,
+    heightM: heightForUnit(input.project, unit.id),
+    rotatable: unit.rotatable,
+    metrics: { ...unit.metrics },
+    supportedSimulationLayers: [...unit.supportedSimulationLayers]
+  })).sort((a, b) => a.id.localeCompare(b.id));
+
+  const activeProbe = input.analysisState?.activeProbeId
+    ? input.analysisState.visibilityProbes.find((probe) => probe.id === input.analysisState?.activeProbeId)
+    : input.analysisState?.visibilityProbes[0];
+
+  const analysisResults = await Promise.all(bundle.environmentLayers.map(async (layer) => ({
+    layerId: layer.layerId,
+    status: layer.status,
+    formulaVersion: layer.formulaVersion,
+    inputFingerprint: await sha256Fingerprint({
+      layerId: layer.layerId,
+      placements,
+      parameters,
+      surfaceRevision
+    }),
+    summary: {
+      min: layer.min,
+      max: layer.max,
+      unit: layer.unit,
+      cellCount: layer.cells.length,
+      overallScore: bundle.evaluationResult.overallScore
+    }
+  })));
+
+  const context: DecisionContext = {
+    projectId: input.project.id,
+    designId: input.designId,
+    workingRevisionId: input.workingRevisionId,
+    projectVersion: input.project.projectVersion,
+    placements,
+    availableSpaceUnits,
+    selectedPlacementId: input.selectedPlacementId,
+    selectedSpaceUnitId: input.selectedSpaceUnitId,
+    grid: {
+      rows: input.project.grid.rows,
+      cols: input.project.grid.cols,
+      cellSizeM: input.project.grid.cellSizeM,
+      surfaceRevision,
+      surfaces: surfaces.map((cell) => ({
+        row: cell.row,
+        col: cell.col,
+        surface: cell.surface,
+        analysisEnabled: cell.analysisEnabled,
+        probeAllowed: cell.probeAllowed,
+        visibilityTraversable: cell.visibilityTraversable
+      }))
+    },
+    spatialAnalysisParameters: parameters,
+    activeVisibilityProbe: activeProbe ? { ...activeProbe } : undefined,
+    allowedOperations: ["add", "move", "rotate", "remove"],
+    constraints: {
+      maxPlacedUnits: input.project.projectLimits.maxPlacedUnits,
+      allowedCellCount: input.project.grid.allowedCells.length,
+      lockedPlacementIds: placements.filter((placement) => placement.locked).map((placement) => placement.id)
+    },
+    scoringRuleVersion: input.project.scoringRuleSet.version,
+    analysisResults: analysisResults.sort((a, b) => a.layerId.localeCompare(b.layerId))
+  };
+
+  return { context, contextFingerprint: await fingerprintDecisionContext(context) };
+}

@@ -1,0 +1,159 @@
+import type { LayoutOperation } from "./layout";
+import type { SpatialAnalysisParameters, VisibilityProbe } from "./types";
+
+export type DecisionEvidenceKind = "computed" | "heuristic" | "constraint";
+export type DecisionInsightSeverity = "info" | "attention" | "warning";
+
+export type DecisionEvidence = {
+  kind: DecisionEvidenceKind;
+  label: string;
+  value?: string | number | null;
+  unit?: string;
+  before?: number | null;
+  after?: number | null;
+  note?: string;
+};
+
+export type DecisionPlacementContext = {
+  id: string;
+  spaceUnitId: string;
+  row: number;
+  col: number;
+  rotationDeg: number;
+  locked: boolean;
+  instanceNumber?: number;
+  footprint: Array<{ row: number; col: number }>;
+};
+
+export type DecisionSpaceUnitContext = {
+  id: string;
+  name: { zh: string; en: string };
+  category: string;
+  footprint: { w: number; h: number };
+  heightM: number;
+  rotatable: boolean;
+  metrics: Record<string, number>;
+  supportedSimulationLayers: string[];
+};
+
+export type DecisionAnalysisSummary = {
+  layerId: string;
+  status: string;
+  formulaVersion: string;
+  inputFingerprint: string;
+  summary: Record<string, number | string | null>;
+};
+
+export type DecisionContext = {
+  projectId: string;
+  designId?: string;
+  workingRevisionId: string;
+  projectVersion: string;
+  placements: DecisionPlacementContext[];
+  availableSpaceUnits: DecisionSpaceUnitContext[];
+  selectedPlacementId?: string;
+  selectedSpaceUnitId?: string;
+  grid: {
+    rows: number;
+    cols: number;
+    cellSizeM: number;
+    surfaceRevision: string;
+    surfaces: Array<{
+      row: number;
+      col: number;
+      surface: string;
+      analysisEnabled: boolean;
+      probeAllowed: boolean;
+      visibilityTraversable: boolean;
+    }>;
+  };
+  spatialAnalysisParameters: SpatialAnalysisParameters;
+  activeVisibilityProbe?: VisibilityProbe;
+  allowedOperations: Array<LayoutOperation["kind"]>;
+  constraints: {
+    maxPlacedUnits: number;
+    allowedCellCount: number;
+    lockedPlacementIds: string[];
+  };
+  scoringRuleVersion: string;
+  analysisResults: DecisionAnalysisSummary[];
+};
+
+export type DecisionContextBundle = {
+  context: DecisionContext;
+  contextFingerprint: string;
+};
+
+export type DecisionGenerationInput = {
+  context: DecisionContext;
+  normalizedRequirement: string;
+};
+
+export type DecisionRequestEnvelope = {
+  requestId: string;
+  requestedAt: string;
+  signal: AbortSignal;
+  input: DecisionGenerationInput;
+};
+
+export type LocalDecisionBudget = {
+  maxSuggestions: number;
+  maxPlacementCandidates: number;
+  maxFullAnalysisEvaluations: number;
+  yieldEveryCandidates: number;
+};
+
+export type ProposedOperation = {
+  operation: LayoutOperation;
+  reason: string;
+  expectedImpact: string;
+  risk: string;
+  evidence: DecisionEvidence[];
+  assumptions: string[];
+};
+
+export type DecisionProposalSnapshot = {
+  userRequirement: string;
+  summary: string;
+  rationale: string;
+  expectedImpacts: string[];
+  warnings: string[];
+  assumptions: string[];
+  unresolvedConstraints: string[];
+  operations: ProposedOperation[];
+  requestBaseline: {
+    contextFingerprint: string;
+    layoutFingerprint: string;
+    analysisSummary: DecisionAnalysisSummary[];
+  };
+};
+
+export type DecisionProposal = DecisionProposalSnapshot & {
+  proposalId: string;
+  projectId: string;
+  designId?: string;
+  baseRevisionId: string;
+  baseLayoutFingerprint: string;
+  baseContextFingerprint: string;
+};
+
+export type DecisionInsight = {
+  insightId: string;
+  severity: DecisionInsightSeverity;
+  title: string;
+  description: string;
+  evidence: DecisionEvidence[];
+  suggestedIntent?: string;
+  relatedPlacementIds: string[];
+};
+
+export interface DecisionProvider {
+  generate(request: DecisionRequestEnvelope): Promise<DecisionProposal>;
+}
+
+export const LOCAL_DECISION_BUDGET: LocalDecisionBudget = {
+  maxSuggestions: 5,
+  maxPlacementCandidates: 24,
+  maxFullAnalysisEvaluations: 12,
+  yieldEveryCandidates: 4
+};

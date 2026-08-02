@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import type { CandidateLayout, DesignVersion, SpatialAnalysisState } from "@/domain/design";
+import type { DecisionProposal } from "@/domain/decision";
 import type { LayoutOperationStatus, LayoutTransaction } from "@/domain/layout";
 import type {
   EvaluationLayerResult,
@@ -13,7 +14,7 @@ import type {
   VisibilityProbeStatus,
   ViewMode
 } from "@/domain/types";
-import { revalidateCandidate } from "@/engines/candidate-layout-engine";
+import { candidateOperationStatus, normalizeCandidate, revalidateCandidate } from "@/engines/candidate-layout-engine";
 import { buildEvaluationContext } from "@/engines/evaluation-context";
 import { getRotatedFootprintCells } from "@/engines/geometry-engine";
 import { offsetPlacement, rotatePlacementAroundCenter } from "@/engines/grid-edit-engine";
@@ -38,7 +39,10 @@ import { isEvaluationLayerAvailable } from "./Layers/layer-availability";
 import {
   acceptAllCandidateOperationsAction,
   acceptCandidateOperationAction,
+  acceptCandidateOperationActionAsync,
+  acceptAllCandidateOperationsActionAsync,
   createDemoCandidateAction,
+  createDecisionCandidateAction,
   rejectCandidateAction,
   rejectCandidateOperationAction,
   restoreDesignVersionAction
@@ -125,7 +129,10 @@ type StudioState = {
   setHoveredCandidateOperationId: (operationId?: string) => void;
   recompute: (project: Project) => void;
   createDemoCandidate: (project: Project) => LayoutOperationStatus;
+  createDecisionCandidate: (project: Project, proposal: DecisionProposal) => LayoutOperationStatus;
   acceptCandidateOperation: (project: Project, operationId: string) => LayoutOperationStatus;
+  acceptCandidateOperationAsync: (project: Project, operationId: string) => Promise<LayoutOperationStatus>;
+  acceptAllCandidateOperationsAsync: (project: Project) => Promise<LayoutOperationStatus>;
   acceptAllCandidateOperations: (project: Project) => LayoutOperationStatus;
   rejectCandidateOperation: (project: Project, operationId: string) => LayoutOperationStatus;
   rejectCandidate: () => void;
@@ -261,6 +268,12 @@ function layoutsEqual(left: PlacedSpaceUnit[], right: PlacedSpaceUnit[]) {
   });
 }
 
+function markCandidateStaleForExternalChange(candidate: CandidateLayout | undefined) {
+  if (!candidate || !["pending", "partially_accepted"].includes(candidate.status)) return candidate;
+  const stale = { ...normalizeCandidate(candidate), status: "stale" as const, updatedAt: new Date().toISOString() };
+  new LocalStorageDesignRepository().saveCandidate(stale);
+  return stale;
+}
 function applyHistoryStep(direction: "undo" | "redo", project: Project) {
   const beforeState = useStudioStore.getState();
   const current = beforeState.placedUnits;
@@ -270,8 +283,10 @@ function applyHistoryStep(direction: "undo" | "redo", project: Project) {
   const placedUnits = layoutsEqual(operationStep.placedUnits, legacyStep.placedUnits)
     ? operationStep.placedUnits
     : legacyStep.placedUnits;
+  const staleCandidate = markCandidateStaleForExternalChange(beforeState.candidate);
   useStudioStore.setState({
     placedUnits,
+    candidate: staleCandidate,
     selectedPlacedId: undefined,
     selectedSpaceUnitId: undefined,
     canvasInteractionMode: "select",
@@ -344,8 +359,12 @@ function commitTransaction(
   }
   operationHistory.record(before, result.placedUnits, transaction);
   legacySnapshotHistory.record(before, result.placedUnits, transaction);
+  const staleCandidate = transaction.source === "candidate"
+    ? beforeState.candidate
+    : markCandidateStaleForExternalChange(beforeState.candidate);
   useStudioStore.setState({
     placedUnits: result.placedUnits,
+    candidate: staleCandidate,
     nextInstanceNumberBySpaceUnitId: mergePlacementCounters(useStudioStore.getState().nextInstanceNumberBySpaceUnitId, result.placedUnits),
     selectedPlacedId,
     selectedSpaceUnitId,
@@ -623,7 +642,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setHoveredCandidateOperationId: (operationId) => set({ hoveredCandidateOperationId: operationId }),
   recompute: (project) => scheduleEvaluation(project, get().placedUnits),
   createDemoCandidate: (project) => { const status = createDemoCandidateAction(project, get, set); if (status === "valid") set({ canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }); return status; },
+  createDecisionCandidate: (project, proposal) => { const status = createDecisionCandidateAction(project, proposal, get, set); if (status === "valid") set({ canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }); return status; },
   acceptCandidateOperation: (project, operationId) => acceptCandidateOperationAction(project, operationId, get, set),
+  acceptCandidateOperationAsync: (project, operationId) => acceptCandidateOperationActionAsync(project, operationId, get, set),
+  acceptAllCandidateOperationsAsync: (project) => acceptAllCandidateOperationsActionAsync(project, get, set),
   acceptAllCandidateOperations: (project) => acceptAllCandidateOperationsAction(project, get, set),
   rejectCandidateOperation: (project, operationId) => rejectCandidateOperationAction(project, operationId, get, set),
   rejectCandidate: () => { rejectCandidateAction(get, set); set({ canvasInteractionMode: "select", hoveredCandidateOperationId: undefined }); },

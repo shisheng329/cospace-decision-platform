@@ -20,6 +20,8 @@ export type InsightRequestInput = {
   selectedPlacementId?: string;
   selectedSpaceUnitId?: string;
   candidateReviewActive?: boolean;
+  triggerTransactionId?: string;
+  sourceContextFingerprint?: string;
   isCurrent?: () => boolean;
 };
 
@@ -41,12 +43,14 @@ type AssistantState = {
   insightRequestId?: string;
   insightSourceRevisionId?: string;
   insightSourceContextFingerprint?: string;
+  insightSourceTransactionId?: string;
   proposalInput: string;
   proposal?: DecisionProposal;
   proposalStatus: "idle" | "calculating" | "ready" | "error";
   proposalError?: string;
   setProposalInput: (value: string) => void;
   clearProposal: () => void;
+  restoreProposal: (proposal: DecisionProposal) => void;
   cancelProposal: () => void;
   requestProposal: (input: ProposalRequestInput) => Promise<void>;
   requestInsight: (project: Project, input: InsightRequestInput) => Promise<void>;
@@ -80,6 +84,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
   proposalError: undefined,
   setProposalInput: (value) => set({ proposalInput: value }),
   clearProposal: () => set({ proposal: undefined, proposalStatus: "idle", proposalError: undefined }),
+  restoreProposal: (proposal) => set({ proposal, proposalStatus: "ready", proposalError: undefined }),
   cancelProposal: () => { proposalController?.abort(); set({ proposalStatus: "idle", proposalError: undefined }); },
   clearInsights: () => {
     insightController?.abort();
@@ -88,6 +93,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
   requestProposal: async (input) => {
     proposalController?.abort();
     proposalController = new AbortController();
+    const controller = proposalController;
     const requestId = nextRequestId("decision-request", proposalSequence++);
     const requestedAt = new Date().toISOString();
     const normalizedRequirement = normalizeRequirement(get().proposalInput);
@@ -105,18 +111,18 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         selectedPlacementId: input.selectedPlacementId,
         selectedSpaceUnitId: input.selectedSpaceUnitId,
         analysisState: input.analysisState,
-        signal: proposalController.signal
+        signal: controller.signal
       });
       if (input.isCurrent && !input.isCurrent()) return;
       const request: DecisionRequestEnvelope = {
         requestId,
         requestedAt,
-        signal: proposalController.signal,
+        signal: controller.signal,
         input: { context: bundle.context, normalizedRequirement }
       };
       const proposal = await provider.generate(request);
       if (input.isCurrent && !input.isCurrent()) return;
-      if (proposalController.signal.aborted) return;
+      if (controller.signal.aborted) return;
       set({ proposal, proposalStatus: "ready", proposalError: undefined });
     } catch (error) {
       if (isAbortError(error)) return;
@@ -128,7 +134,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
     insightController = new AbortController();
     const requestId = nextRequestId("insight-request", insightSequence++);
     const controller = insightController;
-    set({ insightStatus: "calculating", insightError: undefined, insightRequestId: requestId });
+    set({ insightStatus: "calculating", insightError: undefined, insightRequestId: requestId, insightSourceRevisionId: input.sourceRevisionId, insightSourceTransactionId: input.triggerTransactionId ?? input.transaction.id });
     try {
       const before = await buildDecisionContext({
         project,
@@ -150,6 +156,8 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         selectedSpaceUnitId: input.selectedSpaceUnitId,
         signal: controller.signal
       });
+      const sourceContextFingerprint = input.sourceContextFingerprint ?? after.contextFingerprint;
+      if (after.contextFingerprint !== sourceContextFingerprint) return;
       if (input.isCurrent && !input.isCurrent()) return;
       if (controller.signal.aborted || get().insightRequestId !== requestId) return;
       const insights = generateDecisionInsights({ before, after, transaction: input.transaction });
@@ -171,7 +179,8 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         insightStatus: "ready",
         insightError: undefined,
         insightSourceRevisionId: input.sourceRevisionId,
-        insightSourceContextFingerprint: current.contextFingerprint
+        insightSourceContextFingerprint: current.contextFingerprint,
+        insightSourceTransactionId: input.triggerTransactionId ?? input.transaction.id
       });
     } catch (error) {
       if (isAbortError(error)) return;

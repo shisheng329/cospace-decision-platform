@@ -1,4 +1,5 @@
 import type { LayoutOperation, LayoutOperationStatus } from "./layout";
+import type { DecisionProposalSnapshot } from "./decision";
 import type {
   EvaluationLayerResult,
   EvaluationResult,
@@ -89,6 +90,11 @@ export type CandidateLayout = {
   title: string;
   source: "local-demo" | "ai" | "collaboration";
   baseRevisionId: string;
+  baseLayoutFingerprint?: string;
+  baseContextFingerprint?: string;
+  lastAppliedRevisionId?: string;
+  operationStatuses?: Record<string, CandidateOperationState>;
+  decisionProposalSnapshot?: DecisionProposalSnapshot;
   operations: CandidateLayoutOperation[];
   status: CandidateLayoutStatus;
   createdAt: string;

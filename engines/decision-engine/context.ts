@@ -85,10 +85,12 @@ export async function buildDecisionContext(input: DecisionContextBuildInput): Pr
 
   const analysisResults = await Promise.all(bundle.environmentLayers.map(async (layer) => ({
     layerId: layer.layerId,
+    analysisId: "analysisId" in layer && typeof layer.analysisId === "string" ? layer.analysisId : undefined,
     status: layer.status,
     formulaVersion: layer.formulaVersion,
     inputFingerprint: await sha256Fingerprint({
       layerId: layer.layerId,
+    analysisId: "analysisId" in layer && typeof layer.analysisId === "string" ? layer.analysisId : undefined,
       placements,
       parameters,
       surfaceRevision

@@ -25,11 +25,11 @@
 
 ## P2.2: Candidate review
 
-- [ ] Add operationStatuses, fingerprints, lastAppliedRevisionId, and DecisionProposalSnapshot persistence.
-- [ ] Normalize legacy operation states in the Repository compatibility layer.
-- [ ] Add Ghost preview, explicit per-item actions, all-available acceptance, reject, and abandon actions.
-- [ ] Allocate formal add numbers only during successful acceptance transactions.
-- [ ] Revalidate remaining operations and distinguish self-acceptance from external staleness.
+- [x] Add operationStatuses, fingerprints, lastAppliedRevisionId, and DecisionProposalSnapshot persistence.
+- [x] Normalize legacy operation states in the Repository compatibility layer.
+- [x] Add Ghost preview, explicit per-item actions, all-available acceptance, reject, and abandon actions.
+- [x] Allocate formal add numbers only during successful acceptance transactions.
+- [x] Revalidate remaining operations and distinguish self-acceptance from external staleness.
 
 ## P2.3: dynamic comparison and release checks
 

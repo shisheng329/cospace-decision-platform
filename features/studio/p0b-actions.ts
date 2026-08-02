@@ -1,21 +1,26 @@
-import type { CandidateLayout, DesignVersion } from "@/domain/design";
+import type { CandidateLayout, DesignVersion, SpatialAnalysisState } from "@/domain/design";
+import type { DecisionProposal } from "@/domain/decision";
 import type { LayoutOperation, LayoutOperationStatus, LayoutTransaction } from "@/domain/layout";
 import type { PlacedSpaceUnit, Project } from "@/domain/types";
-import {
-  createCandidateLayout,
-  getCandidateTransaction,
-  revalidateCandidate
-} from "@/engines/candidate-layout-engine";
+import { createCandidateLayout, candidateOperationStatus, getCandidateTransaction, normalizeCandidate, revalidateCandidate, setCandidateOperationStatus } from "@/engines/candidate-layout-engine";
 import { applyLayoutTransaction, createLayoutTransaction, makeLayoutOperationId } from "@/engines/layout-operation-engine";
 import { LocalStorageDesignRepository } from "@/repositories";
+import { validateCandidateContext } from "@/engines/decision-engine/candidate-validation";
+import { buildDecisionContext } from "@/engines/decision-engine/context";
+import { fingerprintLayout } from "@/engines/decision-engine/fingerprint";
+import { hydratePlacementInstanceNumbers } from "@/engines/placement-code-engine";
 
 type P0BEditorState = {
   placedUnits: PlacedSpaceUnit[];
+  nextInstanceNumberBySpaceUnitId?: Record<string, number>;
   activeLayoutId?: string;
   workingRevisionId?: string;
   candidate?: CandidateLayout;
   candidatePreviewOpen: boolean;
   lastOperationStatus: LayoutOperationStatus;
+  visibilityProbes?: SpatialAnalysisState["visibilityProbes"];
+  activeProbeId?: string;
+  spatialAnalysisParameters?: SpatialAnalysisState["spatialAnalysisParameters"];
   executeTransaction: (project: Project, transaction: LayoutTransaction, selectedPlacedId?: string) => LayoutOperationStatus;
 };
 
@@ -26,6 +31,12 @@ function makePlacedId(prefix: string, unitId: string) {
   return `${prefix}-${unitId}-${Date.now()}-${Math.round(Math.random() * 10000)}`;
 }
 
+function analysisState(read: ReadState): SpatialAnalysisState | undefined {
+  const state = read();
+  if (!state.visibilityProbes || !state.spatialAnalysisParameters) return undefined;
+  return { visibilityProbes: state.visibilityProbes, activeProbeId: state.activeProbeId, spatialAnalysisParameters: state.spatialAnalysisParameters };
+}
+
 function persistWorkingRevision(project: Project, read: ReadState, write: WriteState) {
   const state = read();
   const repository = new LocalStorageDesignRepository();
@@ -34,7 +45,8 @@ function persistWorkingRevision(project: Project, read: ReadState, write: WriteS
     projectId: project.id,
     designId: state.activeLayoutId,
     baseVersionId: design?.currentVersionId,
-    placedUnits: state.placedUnits
+    placedUnits: state.placedUnits,
+    analysisState: analysisState(read)
   });
   write({ workingRevisionId: revision.id });
   return revision;
@@ -43,31 +55,11 @@ function persistWorkingRevision(project: Project, read: ReadState, write: WriteS
 function buildDemoOperations(project: Project, placedUnits: PlacedSpaceUnit[]) {
   const operations: LayoutOperation[] = [];
   let nextLayout = placedUnits;
-  const cells = project.grid.allowedCells.length > 0
-    ? project.grid.allowedCells
-    : Array.from({ length: project.grid.rows * project.grid.cols }, (_, index) => ({
-      row: Math.floor(index / project.grid.cols),
-      col: index % project.grid.cols
-    }));
-
+  const cells = project.grid.allowedCells.length > 0 ? project.grid.allowedCells : Array.from({ length: project.grid.rows * project.grid.cols }, (_, index) => ({ row: Math.floor(index / project.grid.cols), col: index % project.grid.cols }));
   for (const unit of project.spaceUnits.slice(0, 3)) {
     for (const cell of cells) {
-      const operation: LayoutOperation = {
-        id: makeLayoutOperationId("add"),
-        kind: "add",
-        placement: {
-          id: makePlacedId("candidate", unit.id),
-          spaceUnitId: unit.id,
-          row: cell.row,
-          col: cell.col,
-          rotationDeg: 0
-        }
-      };
-      const result = applyLayoutTransaction(
-        project,
-        nextLayout,
-        createLayoutTransaction("Validate demo candidate", [operation], "candidate")
-      );
+      const operation: LayoutOperation = { id: makeLayoutOperationId("add"), kind: "add", placement: { id: makePlacedId("candidate", unit.id), spaceUnitId: unit.id, row: cell.row, col: cell.col, rotationDeg: 0 } };
+      const result = applyLayoutTransaction(project, nextLayout, createLayoutTransaction("Validate demo candidate", [operation], "candidate"));
       if (!result.ok) continue;
       operations.push(operation);
       nextLayout = result.placedUnits;
@@ -79,139 +71,202 @@ function buildDemoOperations(project: Project, placedUnits: PlacedSpaceUnit[]) {
 }
 
 function markStale(candidate: CandidateLayout, write: WriteState) {
-  const stale = { ...candidate, status: "stale" as const, updatedAt: new Date().toISOString() };
+  const stale = { ...normalizeCandidate(candidate), status: "stale" as const, updatedAt: new Date().toISOString() };
   new LocalStorageDesignRepository().saveCandidate(stale);
   write({ candidate: stale, lastOperationStatus: "stale_operation" });
   return "stale_operation" as const;
 }
 
+function materializeCandidateTransaction(read: ReadState, transaction: LayoutTransaction): LayoutTransaction {
+  let hydration = hydratePlacementInstanceNumbers(read().placedUnits, { nextBySpaceUnitId: { ...(read().nextInstanceNumberBySpaceUnitId ?? {}) }, numberByPlacementId: {} }).state;
+  const operations = transaction.operations.map((operation) => {
+    if (operation.kind !== "add") return operation;
+    const result = hydratePlacementInstanceNumbers([operation.placement], hydration);
+    hydration = result.state;
+    return { ...operation, placement: result.placedUnits[0] };
+  });
+  return { ...transaction, operations };
+}
+function pendingItems(candidate: CandidateLayout) {
+  const normalized = normalizeCandidate(candidate);
+  return normalized.operations.filter((item) => {
+    const status = candidateOperationStatus(normalized, item.operation.id);
+    return status === "pending" || status === "invalid";
+  });
+}
+
+async function refreshCandidateBaseline(project: Project, candidateId: string, read: ReadState, write: WriteState) {
+  const state = read();
+  const revisionId = state.workingRevisionId;
+  if (!revisionId) return;
+  const bundle = await buildDecisionContext({
+    project,
+    placedUnits: state.placedUnits,
+    workingRevisionId: revisionId,
+    designId: state.activeLayoutId,
+    analysisState: analysisState(read)
+  });
+  const layoutFingerprint = await fingerprintLayout(bundle.context);
+  const current = read().candidate;
+  if (!current || current.id !== candidateId) return;
+  const refreshed: CandidateLayout = {
+    ...normalizeCandidate(current),
+    baseRevisionId: revisionId,
+    baseLayoutFingerprint: layoutFingerprint,
+    baseContextFingerprint: bundle.contextFingerprint,
+    lastAppliedRevisionId: revisionId,
+    updatedAt: new Date().toISOString()
+  };
+  new LocalStorageDesignRepository().saveCandidate(refreshed);
+  write({ candidate: refreshed });
+}
+function finalizeCandidate(candidate: CandidateLayout, status: CandidateLayout["status"]): CandidateLayout {
+  return { ...normalizeCandidate(candidate), status, updatedAt: new Date().toISOString() };
+}
+
 export function createDemoCandidateAction(project: Project, read: ReadState, write: WriteState): LayoutOperationStatus {
   const operations = buildDemoOperations(project, read().placedUnits);
   if (operations.length === 0) return "invalid_by_rule";
-  const baseRevision = read().workingRevisionId
-    ? { id: read().workingRevisionId as string }
-    : persistWorkingRevision(project, read, write);
+  const baseRevision = read().workingRevisionId ? { id: read().workingRevisionId as string } : persistWorkingRevision(project, read, write);
+  const candidate = revalidateCandidate(project, read().placedUnits, createCandidateLayout({ projectId: project.id, designId: read().activeLayoutId, baseRevisionId: baseRevision.id, title: "Layout adjustment proposal", operations }));
+  new LocalStorageDesignRepository().saveCandidate(candidate);
+  write({ candidate, candidatePreviewOpen: true, lastOperationStatus: "valid" });
+  return "valid";
+}
+
+export function createDecisionCandidateAction(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState): LayoutOperationStatus {
+  if (proposal.projectId !== project.id || (proposal.designId && proposal.designId !== read().activeLayoutId)) return "not_found";
+  if (proposal.operations.length === 0) return "invalid_by_rule";
+  const baseRevision = read().workingRevisionId ? { id: read().workingRevisionId as string } : persistWorkingRevision(project, read, write);
   const candidate = revalidateCandidate(project, read().placedUnits, createCandidateLayout({
     projectId: project.id,
     designId: read().activeLayoutId,
     baseRevisionId: baseRevision.id,
-    title: "Layout adjustment proposal",
-    operations
+    baseLayoutFingerprint: proposal.baseLayoutFingerprint,
+    baseContextFingerprint: proposal.baseContextFingerprint,
+    title: proposal.summary,
+    source: "ai",
+    operations: proposal.operations.map((item) => item.operation),
+    decisionProposalSnapshot: proposal
   }));
   new LocalStorageDesignRepository().saveCandidate(candidate);
   write({ candidate, candidatePreviewOpen: true, lastOperationStatus: "valid" });
   return "valid";
 }
 
-export function acceptCandidateOperationAction(
-  project: Project,
-  operationId: string,
-  read: ReadState,
-  write: WriteState
-): LayoutOperationStatus {
+export function acceptCandidateOperationAction(project: Project, operationId: string, read: ReadState, write: WriteState): LayoutOperationStatus {
   const candidate = read().candidate;
   if (!candidate) return "not_found";
-  if (candidate.status === "stale" || candidate.baseRevisionId !== read().workingRevisionId) {
-    return markStale(candidate, write);
-  }
-  const transaction = getCandidateTransaction(candidate, operationId);
+  const normalized = normalizeCandidate(candidate);
+  if (normalized.status === "stale" || normalized.baseRevisionId !== read().workingRevisionId) return markStale(normalized, write);
+  const transaction = getCandidateTransaction(normalized, operationId);
   if (transaction.operations.length !== 1) return "invalid_transaction";
-  const status = read().executeTransaction(project, transaction);
+  const materialized = materializeCandidateTransaction(read, transaction);
+  const status = read().executeTransaction(project, materialized);
   if (status !== "valid") return status;
-  const revision = persistWorkingRevision(project, read, write);
-  const accepted: CandidateLayout = {
-    ...candidate,
-    baseRevisionId: revision.id,
-    operations: candidate.operations.map((item) => item.operation.id === operationId
-      ? { ...item, state: "accepted", validationStatus: "valid" }
-      : item),
-    status: "partially_accepted",
-    updatedAt: new Date().toISOString()
-  };
+  const revision = read().workingRevisionId ? { id: read().workingRevisionId as string } : persistWorkingRevision(project, read, write);
+  let accepted = setCandidateOperationStatus(normalized, operationId, "accepted", "valid");
+  const committedOperation = materialized.operations[0];
+  accepted = { ...accepted, operations: accepted.operations.map((item) => item.operation.id === operationId && committedOperation ? { ...item, operation: committedOperation } : item) };
+  accepted = { ...accepted, baseRevisionId: revision.id, lastAppliedRevisionId: revision.id };
   const next = revalidateCandidate(project, read().placedUnits, accepted);
-  const hasPending = next.operations.some((item) => item.state === "pending" || item.state === "invalid");
-  const finalCandidate = { ...next, status: hasPending ? "partially_accepted" as const : "accepted" as const };
+  const remaining = pendingItems(next);
+  const finalCandidate = finalizeCandidate(next, remaining.length > 0 ? "partially_accepted" : "accepted");
   new LocalStorageDesignRepository().saveCandidate(finalCandidate);
-  write({ candidate: finalCandidate, candidatePreviewOpen: hasPending });
+  write({ candidate: finalCandidate, candidatePreviewOpen: remaining.length > 0, lastOperationStatus: "valid" });
   return "valid";
 }
 
-export function rejectCandidateOperationAction(
-  project: Project,
-  operationId: string,
-  read: ReadState,
-  write: WriteState
-): LayoutOperationStatus {
+export async function acceptCandidateOperationActionAsync(project: Project, operationId: string, read: ReadState, write: WriteState): Promise<LayoutOperationStatus> {
   const candidate = read().candidate;
   if (!candidate) return "not_found";
-  if (candidate.status === "stale" || candidate.baseRevisionId !== read().workingRevisionId) return markStale(candidate, write);
-  const rejected: CandidateLayout = {
-    ...candidate,
-    operations: candidate.operations.map((item) => item.operation.id === operationId && (item.state === "pending" || item.state === "invalid")
-      ? { ...item, state: "rejected", validationStatus: undefined }
-      : item),
-    status: "partially_accepted",
-    updatedAt: new Date().toISOString()
-  };
+  const state = read();
+  let validation;
+  try {
+    validation = await validateCandidateContext({ project, candidate, placedUnits: state.placedUnits, workingRevisionId: state.workingRevisionId ?? `draft-${project.id}`, designId: state.activeLayoutId, analysisState: analysisState(read) });
+  } catch {
+    write({ lastOperationStatus: "invalid_transaction" });
+    return "invalid_transaction";
+  }
+  if (!validation.ok || read().candidate?.id !== candidate.id) return markStale(candidate, write);
+  const status = acceptCandidateOperationAction(project, operationId, read, write);
+  if (status === "valid") await refreshCandidateBaseline(project, candidate.id, read, write);
+  return status;
+}
+
+export async function acceptAllCandidateOperationsActionAsync(project: Project, read: ReadState, write: WriteState): Promise<LayoutOperationStatus> {
+  const candidate = read().candidate;
+  if (!candidate) return "not_found";
+  const state = read();
+  let validation;
+  try {
+    validation = await validateCandidateContext({ project, candidate, placedUnits: state.placedUnits, workingRevisionId: state.workingRevisionId ?? `draft-${project.id}`, designId: state.activeLayoutId, analysisState: analysisState(read) });
+  } catch {
+    write({ lastOperationStatus: "invalid_transaction" });
+    return "invalid_transaction";
+  }
+  if (!validation.ok || read().candidate?.id !== candidate.id) return markStale(candidate, write);
+  const status = acceptAllCandidateOperationsAction(project, read, write);
+  if (status === "valid") await refreshCandidateBaseline(project, candidate.id, read, write);
+  return status;
+}
+export function rejectCandidateOperationAction(project: Project, operationId: string, read: ReadState, write: WriteState): LayoutOperationStatus {
+  const candidate = read().candidate;
+  if (!candidate) return "not_found";
+  const normalized = normalizeCandidate(candidate);
+  if (normalized.status === "stale" || normalized.baseRevisionId !== read().workingRevisionId) return markStale(normalized, write);
+  const rejected = setCandidateOperationStatus(normalized, operationId, "rejected");
   const next = revalidateCandidate(project, read().placedUnits, rejected);
-  const hasPending = next.operations.some((item) => item.state === "pending" || item.state === "invalid");
-  const finalCandidate = { ...next, status: hasPending ? "partially_accepted" as const : "rejected" as const };
+  const remaining = pendingItems(next);
+  const finalCandidate = finalizeCandidate(next, remaining.length > 0 ? "partially_accepted" : "rejected");
   new LocalStorageDesignRepository().saveCandidate(finalCandidate);
-  write({ candidate: finalCandidate, candidatePreviewOpen: hasPending, lastOperationStatus: "valid" });
+  write({ candidate: finalCandidate, candidatePreviewOpen: remaining.length > 0, lastOperationStatus: "valid" });
   return "valid";
 }
+
 export function acceptAllCandidateOperationsAction(project: Project, read: ReadState, write: WriteState): LayoutOperationStatus {
   const candidate = read().candidate;
   if (!candidate) return "not_found";
-  if (candidate.status === "stale" || candidate.baseRevisionId !== read().workingRevisionId) {
-    return markStale(candidate, write);
-  }
-  const validated = revalidateCandidate(project, read().placedUnits, candidate);
-  if (validated.operations.some((item) => item.state === "invalid")) {
+  const normalized = normalizeCandidate(candidate);
+  if (normalized.status === "stale" || normalized.baseRevisionId !== read().workingRevisionId) return markStale(normalized, write);
+  const validated = revalidateCandidate(project, read().placedUnits, normalized);
+  if (pendingItems(validated).some((item) => candidateOperationStatus(validated, item.operation.id) === "invalid")) {
     new LocalStorageDesignRepository().saveCandidate(validated);
     write({ candidate: validated, lastOperationStatus: "invalid_transaction" });
     return "invalid_transaction";
   }
   const transaction = getCandidateTransaction(validated);
   if (transaction.operations.length === 0) return "invalid_transaction";
-  const status = read().executeTransaction(project, transaction);
+  const materialized = materializeCandidateTransaction(read, transaction);
+  const status = read().executeTransaction(project, materialized);
   if (status !== "valid") return status;
-  const revision = persistWorkingRevision(project, read, write);
-  const accepted: CandidateLayout = {
-    ...validated,
-    baseRevisionId: revision.id,
-    operations: validated.operations.map((item) => item.state === "pending"
-      ? { ...item, state: "accepted", validationStatus: "valid" }
-      : item),
-    status: "accepted",
-    updatedAt: new Date().toISOString()
-  };
-  new LocalStorageDesignRepository().saveCandidate(accepted);
-  write({ candidate: accepted, candidatePreviewOpen: false });
+  const revision = read().workingRevisionId ? { id: read().workingRevisionId as string } : persistWorkingRevision(project, read, write);
+  let accepted = validated;
+  const committedById = new Map(materialized.operations.map((operation) => [operation.id, operation]));
+  accepted = { ...accepted, operations: accepted.operations.map((item) => committedById.get(item.operation.id) ? { ...item, operation: committedById.get(item.operation.id) as typeof item.operation } : item) };
+  for (const item of validated.operations) {
+    if (candidateOperationStatus(accepted, item.operation.id) === "pending") accepted = setCandidateOperationStatus(accepted, item.operation.id, "accepted", "valid");
+  }
+  const finalCandidate = finalizeCandidate({ ...accepted, baseRevisionId: revision.id, lastAppliedRevisionId: revision.id }, "accepted");
+  new LocalStorageDesignRepository().saveCandidate(finalCandidate);
+  write({ candidate: finalCandidate, candidatePreviewOpen: false, lastOperationStatus: "valid" });
   return "valid";
 }
 
 export function rejectCandidateAction(read: ReadState, write: WriteState) {
   const candidate = read().candidate;
   if (!candidate) return;
-  const rejected: CandidateLayout = {
-    ...candidate,
-    operations: candidate.operations.map((item) => item.state === "pending" || item.state === "invalid"
-      ? { ...item, state: "rejected" }
-      : item),
-    status: "rejected",
-    updatedAt: new Date().toISOString()
-  };
-  new LocalStorageDesignRepository().saveCandidate(rejected);
-  write({ candidate: rejected, candidatePreviewOpen: false });
+  let rejected = normalizeCandidate(candidate);
+  for (const item of rejected.operations) {
+    const status = candidateOperationStatus(rejected, item.operation.id);
+    if (status === "pending" || status === "invalid") rejected = setCandidateOperationStatus(rejected, item.operation.id, "rejected");
+  }
+  const finalCandidate = finalizeCandidate(rejected, "rejected");
+  new LocalStorageDesignRepository().saveCandidate(finalCandidate);
+  write({ candidate: finalCandidate, candidatePreviewOpen: false });
 }
 
-export function restoreDesignVersionAction(
-  project: Project,
-  version: DesignVersion,
-  read: ReadState,
-  write: WriteState
-): LayoutOperationStatus {
+export function restoreDesignVersionAction(project: Project, version: DesignVersion, read: ReadState, write: WriteState): LayoutOperationStatus {
   const designId = read().activeLayoutId;
   if (!designId || version.designId !== designId) return "not_found";
   const operations: LayoutOperation[] = [];
@@ -223,23 +278,17 @@ export function restoreDesignVersionAction(
     }
     operations.push({ id: makeLayoutOperationId("remove"), kind: "remove", placement: removable });
   });
-  version.placedUnits.forEach((placement) => {
-    operations.push({ id: makeLayoutOperationId("add"), kind: "add", placement: { ...placement } });
-  });
-  const status = operations.length === 0
-    ? "valid"
-    : read().executeTransaction(
-      project,
-      createLayoutTransaction("Restore design version", operations, "restore")
-    );
+  version.placedUnits.forEach((placement) => operations.push({ id: makeLayoutOperationId("add"), kind: "add", placement: { ...placement } }));
+  const status = operations.length === 0 ? "valid" : read().executeTransaction(project, createLayoutTransaction("Restore design version", operations, "restore"));
   if (status !== "valid") return status;
   new LocalStorageDesignRepository().restoreVersion(designId, version.id);
+  const restoredAnalysisState = version.analysisState ?? {
+    visibilityProbes: [],
+    activeProbeId: undefined,
+    spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } }
+  };
+  write({ visibilityProbes: restoredAnalysisState.visibilityProbes.map((probe) => ({ ...probe })), activeProbeId: restoredAnalysisState.activeProbeId, spatialAnalysisParameters: { sunlight: { ...restoredAnalysisState.spatialAnalysisParameters.sunlight }, wind: { ...restoredAnalysisState.spatialAnalysisParameters.wind }, visibility: { ...restoredAnalysisState.spatialAnalysisParameters.visibility } } });
   const revision = persistWorkingRevision(project, read, write);
-  write({
-    activeLayoutId: designId,
-    workingRevisionId: revision.id,
-    candidate: undefined,
-    candidatePreviewOpen: false
-  });
+  write({ activeLayoutId: designId, workingRevisionId: revision.id, candidate: undefined, candidatePreviewOpen: false });
   return "valid";
 }

@@ -38,6 +38,7 @@ export type DecisionSpaceUnitContext = {
 
 export type DecisionAnalysisSummary = {
   layerId: string;
+  analysisId?: string;
   status: string;
   formulaVersion: string;
   inputFingerprint: string;

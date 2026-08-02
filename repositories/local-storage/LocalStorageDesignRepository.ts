@@ -120,6 +120,11 @@ const candidateSchema = z.object({
   title: z.string(),
   source: z.enum(["local-demo", "ai", "collaboration"]),
   baseRevisionId: z.string().min(1),
+  baseLayoutFingerprint: z.string().optional(),
+  baseContextFingerprint: z.string().optional(),
+  lastAppliedRevisionId: z.string().optional(),
+  operationStatuses: z.record(z.string(), z.enum(["pending", "accepted", "rejected", "invalid"])).optional(),
+  decisionProposalSnapshot: z.unknown().optional(),
   operations: z.array(z.object({
     operation: operationSchema,
     state: z.enum(["pending", "accepted", "rejected", "invalid"]),
@@ -259,10 +264,14 @@ function upgradeEnvelope(parsed: ParsedEnvelope, actorId?: string): DesignStorag
     placedUnits: clonePlacements(revision.placedUnits),
     analysisState: normalizeAnalysisState(revision.analysisState)
   })) as WorkingLayoutRevision[];
-  const candidates = parsed.candidates.map((candidate) => ({
-    ...candidate,
-    operations: candidate.operations.map((entry) => ({ ...entry, operation: { ...entry.operation } }))
-  })) as CandidateLayout[];
+  const candidates = parsed.candidates.map((candidate) => {
+    const operationStatuses = Object.fromEntries(candidate.operations.map((entry) => [entry.operation.id, candidate.operationStatuses?.[entry.operation.id] ?? entry.state]));
+    return {
+      ...candidate,
+      ...(candidate.operations.length > 0 || candidate.operationStatuses ? { operationStatuses } : {}),
+      operations: candidate.operations.map((entry) => ({ ...entry, state: operationStatuses[entry.operation.id] ?? entry.state, operation: { ...entry.operation } }))
+    };
+  }) as CandidateLayout[];
   const designs = parsed.designs.map((rawDesign): Design => {
     let state: PlacementNumberHydrationState = {
       nextBySpaceUnitId: { ...(rawDesign.nextInstanceNumberBySpaceUnitId ?? {}) },

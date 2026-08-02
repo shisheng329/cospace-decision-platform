@@ -77,7 +77,7 @@ export type CandidateOperationState = "pending" | "accepted" | "rejected" | "inv
 
 export type CandidateLayoutOperation = {
   operation: LayoutOperation;
-  state: CandidateOperationState;
+  state?: CandidateOperationState;
   validationStatus?: LayoutOperationStatus;
 };
 

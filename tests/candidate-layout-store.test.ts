@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "@/domain/types";
 import { JsonProjectRepository } from "@/repositories";
+import { candidateOperationStatus } from "@/engines/candidate-layout-engine";
 import { useStudioStore } from "@/features/studio/studio-store";
 
 function createStorage() {
@@ -46,8 +47,9 @@ describe("candidate layout store", () => {
 
     const candidate = useStudioStore.getState().candidate;
     expect(candidate?.status).toBe("partially_accepted");
-    expect(candidate?.operations[0].state).toBe("accepted");
-    expect(candidate?.operations[1]).toMatchObject({ state: "pending", validationStatus: "valid" });
+    expect(candidate && candidateOperationStatus(candidate, candidate.operations[0].operation.id)).toBe("accepted");
+    expect(candidate && candidateOperationStatus(candidate, candidate.operations[1].operation.id)).toBe("pending");
+    expect(candidate?.operations[1]).toMatchObject({ validationStatus: "valid" });
     expect(candidate?.baseRevisionId).toBe(useStudioStore.getState().workingRevisionId);
   });
 
@@ -57,8 +59,8 @@ describe("candidate layout store", () => {
     expect(useStudioStore.getState().rejectCandidateOperation(project, first.operation.id)).toBe("valid");
     expect(useStudioStore.getState().placedUnits).toEqual([]);
     expect(useStudioStore.getState().historyDepth).toBe(0);
-    expect(useStudioStore.getState().candidate?.operations[0].state).toBe("rejected");
-    expect(useStudioStore.getState().candidate?.operations[1]).toMatchObject({ state: "pending", validationStatus: "valid" });
+    { const current = useStudioStore.getState().candidate; expect(current && candidateOperationStatus(current, current.operations[0].operation.id)).toBe("rejected"); }
+    { const current = useStudioStore.getState().candidate; expect(current && candidateOperationStatus(current, current.operations[1].operation.id)).toBe("pending"); expect(current?.operations[1]).toMatchObject({ validationStatus: "valid" }); }
   });
 
   it("rejects and marks stale candidates without changing the working layout", () => {

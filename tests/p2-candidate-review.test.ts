@@ -46,7 +46,8 @@ describe("P2 candidate review contracts", () => {
       updatedAt: "2026-08-02T00:00:00.000Z"
     };
     expect(candidateOperationStatus(candidate, "operation-a")).toBe("accepted");
-    expect(normalizeCandidate(candidate).operations[0].state).toBe("accepted");
+    expect(normalizeCandidate(candidate).operationStatuses?.["operation-a"]).toBe("accepted");
+    expect(normalizeCandidate(candidate).operations[0].state).toBe('pending');
   });
 
   it("persists a submitted proposal snapshot without persisting input-controller state", () => {

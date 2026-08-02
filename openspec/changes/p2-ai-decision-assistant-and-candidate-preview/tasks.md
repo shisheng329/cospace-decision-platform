@@ -21,7 +21,7 @@
 - [x] Add assistant UI, requirement input, loading/cancel/error states, and product-facing copy.
 - [x] Generate 1-3 asynchronous DecisionInsights after committed layout transactions.
 - [x] Prevent stale or out-of-order insights from replacing newer feedback or Candidate review.
-- [ ] Add component and E2E coverage for operation feedback and cancellation.
+- [x] Add component and E2E coverage for operation feedback and cancellation.
 
 ## P2.2: Candidate review
 
@@ -33,7 +33,7 @@
 
 ## P2.3: dynamic comparison and release checks
 
-- [ ] Recompute current-versus-projected analysis after each accepted operation.
-- [ ] Restore submitted requirement and Candidate explanation after refresh.
-- [ ] Run P0/P1 regression and the complete P2 quality matrix.
+- [x] Recompute current-versus-projected analysis after each accepted operation.
+- [x] Restore submitted requirement and Candidate explanation after refresh.
+- [x] Run P0/P1 regression and the complete P2 quality matrix.
 - [ ] Capture manual acceptance evidence and stop before OpenSpec archive, push, PR, or P3.

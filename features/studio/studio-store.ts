@@ -213,6 +213,24 @@ function scheduleEvaluation(project: Project, placedUnits: PlacedSpaceUnit[]) {
   }, evaluationDebounceMs);
 }
 
+function persistWorkingRevisionAnalysisState(project: Project) {
+  const state = useStudioStore.getState();
+  const repository = new LocalStorageDesignRepository();
+  const design = state.activeLayoutId ? repository.getDesignRecord(state.activeLayoutId) : undefined;
+  const revision = repository.saveWorkingRevision({
+    projectId: project.id,
+    designId: state.activeLayoutId,
+    baseVersionId: design?.currentVersionId,
+    placedUnits: state.placedUnits,
+    analysisState: {
+      visibilityProbes: state.visibilityProbes,
+      activeProbeId: state.activeProbeId,
+      spatialAnalysisParameters: state.spatialAnalysisParameters
+    }
+  });
+  useStudioStore.setState({ workingRevisionId: revision.id });
+}
+
 function persistAnalysisPreferences(project: Project) {
   const state = useStudioStore.getState();
   new LocalStorageAnalysisRepository().save({
@@ -304,9 +322,8 @@ function applyHistoryStep(direction: "undo" | "redo", project: Project) {
 
 function persistWorkingRevisionAfterOperation(project: Project, placedUnits: PlacedSpaceUnit[]) {
   const state = useStudioStore.getState();
-  if (!state.activeLayoutId) return undefined;
   const repository = new LocalStorageDesignRepository();
-  const design = repository.getDesignRecord(state.activeLayoutId);
+  const design = state.activeLayoutId ? repository.getDesignRecord(state.activeLayoutId) : undefined;
   return repository.saveWorkingRevision({
     projectId: project.id,
     designId: state.activeLayoutId,
@@ -618,6 +635,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const probes = existing ? get().visibilityProbes.map((probe) => probe.id === draft.id ? result.probe : probe) : [...get().visibilityProbes, result.probe];
     set({ visibilityProbe: result.probe, visibilityProbes: probes, activeProbeId: result.probe.id, visibilityProbeDraft: undefined, visibilityPreviewResult: undefined, probeDraftValid: undefined, visibilityProbeMode: "idle", canvasInteractionMode: "select", probeError: undefined, environmentLayers: replaceVisibilityResult(project, get().placedUnits, result.probe) });
     persistAnalysisPreferences(project);
+    persistWorkingRevisionAnalysisState(project);
   },
   editVisibilityProbe: () => {
     const probe = get().visibilityProbe;
@@ -636,9 +654,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
     set({ visibilityProbe: result.probe, activeProbeId: probeId, visibilityPreviewResult: undefined, probeDraftValid: undefined, environmentLayers: replaceVisibilityResult(project, get().placedUnits, result.probe), probeError: undefined });
     persistAnalysisPreferences(project);
+    persistWorkingRevisionAnalysisState(project);
   },
   cancelVisibilityProbeEdit: () => set({ visibilityProbeDraft: undefined, visibilityPreviewResult: undefined, probeDraftValid: undefined, visibilityProbeMode: "idle", canvasInteractionMode: "select", probeError: undefined }),
-  deleteVisibilityProbe: (project) => { const activeId = get().activeProbeId; const probes = get().visibilityProbes.filter((probe) => probe.id !== activeId); const next = probes[0]; set({ visibilityProbe: next, visibilityProbes: probes, activeProbeId: next?.id, visibilityProbeDraft: undefined, visibilityProbeMode: next ? "idle" : get().activeAnalysisLayer === "visibility" ? "selecting" : "idle", canvasInteractionMode: next ? "select" : get().activeAnalysisLayer === "visibility" ? "visibility_probe_create" : "select", probeError: undefined, visibilityPreviewResult: undefined, probeDraftValid: undefined, environmentLayers: next ? replaceVisibilityResult(project, get().placedUnits, next) : get().environmentLayers.filter((layer) => layer.layerId !== "visibility") }); persistAnalysisPreferences(project); },  setContextMenu: (contextMenu) => set({ contextMenu }),
+  deleteVisibilityProbe: (project) => { const activeId = get().activeProbeId; const probes = get().visibilityProbes.filter((probe) => probe.id !== activeId); const next = probes[0]; set({ visibilityProbe: next, visibilityProbes: probes, activeProbeId: next?.id, visibilityProbeDraft: undefined, visibilityProbeMode: next ? "idle" : get().activeAnalysisLayer === "visibility" ? "selecting" : "idle", canvasInteractionMode: next ? "select" : get().activeAnalysisLayer === "visibility" ? "visibility_probe_create" : "select", probeError: undefined, visibilityPreviewResult: undefined, probeDraftValid: undefined, environmentLayers: next ? replaceVisibilityResult(project, get().placedUnits, next) : get().environmentLayers.filter((layer) => layer.layerId !== "visibility") }); persistAnalysisPreferences(project); persistWorkingRevisionAnalysisState(project); },  setContextMenu: (contextMenu) => set({ contextMenu }),
   setHoveredCandidateOperationId: (operationId) => set({ hoveredCandidateOperationId: operationId }),
   recompute: (project) => scheduleEvaluation(project, get().placedUnits),
   createDemoCandidate: (project) => { const status = createDemoCandidateAction(project, get, set); if (status === "valid") set({ canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }); return status; },

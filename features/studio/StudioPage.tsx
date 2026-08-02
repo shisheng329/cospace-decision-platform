@@ -181,7 +181,7 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
           </div>
         </div>
       ) : null}
-      {saveMessage && !saveOpen ? <div className="fixed bottom-4 right-4 rounded-lg bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-panel">{saveMessage}</div> : null}
+      {saveMessage && !saveOpen ? <div className="pointer-events-none fixed bottom-4 right-4 rounded-lg bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-panel">{saveMessage}</div> : null}
     </>
   );
 }

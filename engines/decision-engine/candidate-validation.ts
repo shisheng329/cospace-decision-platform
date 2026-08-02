@@ -1,4 +1,5 @@
 import type { CandidateLayout } from "@/domain/design";
+import type { CandidateAnalysisComparison } from "@/domain/decision";
 import type { PlacedSpaceUnit, Project } from "@/domain/types";
 import { projectCandidateLayout } from "@/engines/candidate-layout-engine";
 import { buildDecisionContext } from "./context";
@@ -59,7 +60,6 @@ export async function compareCandidateAnalysis(input: {
     signal: input.signal
   });
   const currentByLayer = new Map(current.context.analysisResults.map((result) => [result.layerId, result]));
-  const projectedByLayer = new Map(projected.context.analysisResults.map((result) => [result.layerId, result]));
   const deltas = projected.context.analysisResults.map((result) => {
     const before = currentByLayer.get(result.layerId);
     const beforeScore = before?.summary.overallScore;
@@ -71,5 +71,5 @@ export async function compareCandidateAnalysis(input: {
       delta: typeof beforeScore === "number" && typeof afterScore === "number" ? afterScore - beforeScore : null
     };
   }).sort((left, right) => left.layerId.localeCompare(right.layerId));
-  return { current, projected, projectedPlacedUnits, deltas };
+  return { current, projected, projectedPlacedUnits, deltas } satisfies CandidateAnalysisComparison;
 }

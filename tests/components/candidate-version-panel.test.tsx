@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/components/layout/LocaleProvider";
 import type { DesignLayout, Project } from "@/domain/types";
+import { candidateOperationStatus } from "@/engines/candidate-layout-engine";
 import { CandidateVersionPanel } from "@/features/studio/CandidateVersionPanel";
 import { useStudioStore } from "@/features/studio/studio-store";
 import { JsonProjectRepository, LocalStorageDesignRepository } from "@/repositories";
@@ -57,7 +58,7 @@ describe("CandidateVersionPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "生成候选方案" }));
     fireEvent.click(screen.getAllByRole("button", { name: "拒绝" })[0]);
     expect(useStudioStore.getState().placedUnits).toEqual([]);
-    expect(useStudioStore.getState().candidate?.operations[0].state).toBe("rejected");
+    { const current = useStudioStore.getState().candidate; expect(current && candidateOperationStatus(current, current.operations[0].operation.id)).toBe("rejected"); }
     expect(screen.getAllByRole("button", { name: "接受" })).toHaveLength(1);
   });
 

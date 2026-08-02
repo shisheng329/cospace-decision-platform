@@ -127,7 +127,7 @@ const candidateSchema = z.object({
   decisionProposalSnapshot: z.unknown().optional(),
   operations: z.array(z.object({
     operation: operationSchema,
-    state: z.enum(["pending", "accepted", "rejected", "invalid"]),
+    state: z.enum(["pending", "accepted", "rejected", "invalid"]).optional(),
     validationStatus: z.enum([
       "valid", "out_of_boundary", "blocked", "collision", "invalid_by_rule",
       "locked", "not_found", "already_exists", "stale_operation", "invalid_transaction"
@@ -265,11 +265,11 @@ function upgradeEnvelope(parsed: ParsedEnvelope, actorId?: string): DesignStorag
     analysisState: normalizeAnalysisState(revision.analysisState)
   })) as WorkingLayoutRevision[];
   const candidates = parsed.candidates.map((candidate) => {
-    const operationStatuses = Object.fromEntries(candidate.operations.map((entry) => [entry.operation.id, candidate.operationStatuses?.[entry.operation.id] ?? entry.state]));
+    const operationStatuses = Object.fromEntries(candidate.operations.map((entry) => [entry.operation.id, candidate.operationStatuses?.[entry.operation.id] ?? entry.state ?? "invalid"]));
     return {
       ...candidate,
       ...(candidate.operations.length > 0 || candidate.operationStatuses ? { operationStatuses } : {}),
-      operations: candidate.operations.map((entry) => ({ ...entry, state: operationStatuses[entry.operation.id] ?? entry.state, operation: { ...entry.operation } }))
+      operations: candidate.operations.map((entry) => ({ ...entry, operation: { ...entry.operation } }))
     };
   }) as CandidateLayout[];
   const designs = parsed.designs.map((rawDesign): Design => {

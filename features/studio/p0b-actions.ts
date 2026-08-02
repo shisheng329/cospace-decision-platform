@@ -188,7 +188,8 @@ export async function acceptCandidateOperationActionAsync(project: Project, oper
     write({ lastOperationStatus: "invalid_transaction" });
     return "invalid_transaction";
   }
-  if (!validation.ok || read().candidate?.id !== candidate.id) return markStale(candidate, write);
+  const currentCandidate = read().candidate;
+  if (!validation.ok || currentCandidate?.id !== candidate.id || currentCandidate.updatedAt !== candidate.updatedAt) return markStale(candidate, write);
   const status = acceptCandidateOperationAction(project, operationId, read, write);
   if (status === "valid") await refreshCandidateBaseline(project, candidate.id, read, write);
   return status;
@@ -205,7 +206,8 @@ export async function acceptAllCandidateOperationsActionAsync(project: Project, 
     write({ lastOperationStatus: "invalid_transaction" });
     return "invalid_transaction";
   }
-  if (!validation.ok || read().candidate?.id !== candidate.id) return markStale(candidate, write);
+  const currentCandidate = read().candidate;
+  if (!validation.ok || currentCandidate?.id !== candidate.id || currentCandidate.updatedAt !== candidate.updatedAt) return markStale(candidate, write);
   const status = acceptAllCandidateOperationsAction(project, read, write);
   if (status === "valid") await refreshCandidateBaseline(project, candidate.id, read, write);
   return status;

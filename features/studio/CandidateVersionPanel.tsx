@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Check, History, Sparkles, X } from "lucide-react";
 import type { CandidateLayoutOperation } from "@/domain/design";
+import type { CandidateAnalysisComparison } from "@/domain/decision";
 import type { LayoutOperation } from "@/domain/layout";
 import type { PlacedSpaceUnit, Project } from "@/domain/types";
 import { candidateOperationLabel, candidateOperationStatus, projectCandidateLayout } from "@/engines/candidate-layout-engine";
@@ -48,13 +49,13 @@ export function CandidateVersionPanel({ project }: { project: Project }) {
   const design = activeLayoutId ? repository.getDesignRecord(activeLayoutId) : undefined;
 const pending = candidate?.operations.filter((item) => { const status = candidateOperationStatus(candidate, item.operation.id); return status === "pending" || status === "invalid"; }) ?? [];
   const projected = candidate ? projectCandidateLayout(project, placedUnits, candidate) : [];
-  const [comparison, setComparison] = useState<{ deltas: Array<{ layerId: string; before: number | null; after: number | null; delta: number | null }> }>();
+  const [comparison, setComparison] = useState<CandidateAnalysisComparison>();
   useEffect(() => {
     let active = true;
-    if (!candidate || !workingRevisionId) { setComparison(undefined); return () => { active = false; }; }
-    void compareCandidateAnalysis({ project, candidate, placedUnits, workingRevisionId, designId: activeLayoutId, analysisState: { visibilityProbes, activeProbeId, spatialAnalysisParameters } }).then((result) => { if (active) setComparison({ deltas: result.deltas }); }).catch(() => { if (active) setComparison(undefined); });
+    if (!candidate || !candidatePreviewOpen || !workingRevisionId) { setComparison(undefined); return () => { active = false; }; }
+    void compareCandidateAnalysis({ project, candidate, placedUnits, workingRevisionId, designId: activeLayoutId, analysisState: { visibilityProbes, activeProbeId, spatialAnalysisParameters } }).then((result) => { if (active) setComparison(result); }).catch(() => { if (active) setComparison(undefined); });
     return () => { active = false; };
-  }, [activeLayoutId, activeProbeId, candidate, placedUnits, project, spatialAnalysisParameters, visibilityProbes, workingRevisionId]);
+  }, [activeLayoutId, activeProbeId, candidate, candidatePreviewOpen, placedUnits, project, spatialAnalysisParameters, visibilityProbes, workingRevisionId]);
   const stale = candidate?.status === "stale" || Boolean(candidate && workingRevisionId && candidate.baseRevisionId !== workingRevisionId);
   const acceptOne = (operationId: string) => { if (candidate?.source === "ai") void acceptCandidateOperationAsync(project, operationId); else acceptCandidateOperation(project, operationId); };
   const acceptAll = () => { if (candidate?.source === "ai") void acceptAllCandidateOperationsAsync(project); else acceptAllCandidateOperations(project); };

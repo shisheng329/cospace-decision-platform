@@ -129,6 +129,20 @@ export type DecisionProposalSnapshot = {
   };
 };
 
+export type DecisionAnalysisDelta = {
+  layerId: string;
+  before: number | null;
+  after: number | null;
+  delta: number | null;
+};
+
+export type CandidateAnalysisComparison = {
+  current: DecisionContextBundle;
+  projected: DecisionContextBundle;
+  projectedPlacedUnits: import("./types").PlacedSpaceUnit[];
+  deltas: DecisionAnalysisDelta[];
+};
+
 export type DecisionProposal = DecisionProposalSnapshot & {
   proposalId: string;
   projectId: string;

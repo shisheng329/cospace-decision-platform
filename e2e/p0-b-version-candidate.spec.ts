@@ -8,6 +8,8 @@ test.beforeEach(async ({ page }) => {
   await page.goto(studioPath);
   await page.evaluate(() => window.localStorage.clear());
   await page.reload();
+  await expect(page.getByTestId("workspace-versions-tab")).toBeVisible();
+  await page.getByTestId("workspace-versions-tab").click();
   await expect(page.getByText("候选方案与版本")).toBeVisible();
 });
 
@@ -22,12 +24,14 @@ test("P0-B candidate preview supports partial acceptance and refresh persistence
   await expect(page.getByRole("button", { name: "全部接受" })).toBeEnabled();
 
   await page.reload();
+  await page.getByTestId("workspace-versions-tab").click();
   await expect(page.getByText("候选预览")).toBeVisible();
   await expect(page.locator("button[data-placement-root]")).toHaveCount(1);
   await page.getByRole("button", { name: "全部接受" }).click();
   await expect(page.locator("button[data-placement-root]")).toHaveCount(2);
 
   await page.reload({ waitUntil: "domcontentloaded" });
+  await page.getByTestId("workspace-versions-tab").click();
   await expect(page.locator("button[data-placement-root]")).toHaveCount(2);
   await expect(page.getByText("候选预览")).toHaveCount(0);
 });
@@ -55,11 +59,12 @@ test("P0-B save creates child versions and restore creates a new version", async
   await expect(page.locator("button[data-placement-root]")).toHaveCount(1);
 
   await page.reload();
+  await page.getByTestId("workspace-versions-tab").click();
   await expect(page.getByText(/v3 .* restore/)).toBeVisible();
   await expect(page.getByText(/v2 .* save/)).toBeVisible();
   await expect(page.locator("button[data-placement-root]")).toHaveCount(1);
 
   const persisted = await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.designs.v1") ?? "{}"));
-  expect(persisted.schemaVersion).toBe("1.1.0");
+  expect(persisted.schemaVersion).toBe("1.2.0");
   expect(persisted.versions).toHaveLength(3);
 });

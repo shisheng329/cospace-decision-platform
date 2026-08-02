@@ -12,15 +12,15 @@ export type CandidatePreviewPlacement = {
 };
 
 export function candidateOperationStatus(candidate: CandidateLayout, operationId: string): CandidateOperationState {
-  return candidate.operationStatuses?.[operationId] ?? candidate.operations.find((item) => item.operation.id === operationId)?.state ?? "invalid";
+  return candidate.operationStatuses?.[operationId] ?? "invalid";
 }
 
 export function normalizeCandidate(candidate: CandidateLayout): CandidateLayout {
-  const operationStatuses = Object.fromEntries(candidate.operations.map((item) => [item.operation.id, candidate.operationStatuses?.[item.operation.id] ?? item.state]));
+  const operationStatuses = Object.fromEntries(candidate.operations.map((item) => [item.operation.id, candidate.operationStatuses?.[item.operation.id] ?? item.state ?? "invalid"]));
   return {
     ...candidate,
     operationStatuses,
-    operations: candidate.operations.map((item) => ({ ...item, state: operationStatuses[item.operation.id] ?? item.state }))
+    operations: candidate.operations.map((item) => ({ ...item }))
   };
 }
 
@@ -30,7 +30,7 @@ export function setCandidateOperationStatus(candidate: CandidateLayout, operatio
   return {
     ...normalized,
     operationStatuses,
-    operations: normalized.operations.map((item) => item.operation.id === operationId ? { ...item, state: status, validationStatus } : item)
+    operations: normalized.operations.map((item) => item.operation.id === operationId ? { ...item, validationStatus } : item)
   };
 }
 
@@ -58,7 +58,7 @@ export function createCandidateLayout(input: {
     baseContextFingerprint: input.baseContextFingerprint,
     operationStatuses,
     decisionProposalSnapshot: input.decisionProposalSnapshot,
-    operations: input.operations.map((operation) => ({ operation, state: "pending" })),
+    operations: input.operations.map((operation) => ({ operation })),
     status: "pending",
     createdAt: now,
     updatedAt: now

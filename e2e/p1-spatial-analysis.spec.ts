@@ -69,8 +69,6 @@ test("P1 creates, directs, confirms, modifies, and deletes a 2D VisibilityProbe"
   await page.getByRole("radio", { name: "关闭" }).click();
   await expect(page.getByRole("radio", { name: "关闭" })).toBeChecked();
 
-  await page.getByRole("button", { name: /学习与活动空间/ }).first().click();
-  await page.getByRole("button", { name: "6-6", exact: true }).click();
   const placement = page.locator("button[data-locked]").first();
   await placement.click();
   await page.keyboard.press("r");
@@ -79,6 +77,7 @@ test("P1 creates, directs, confirms, modifies, and deletes a 2D VisibilityProbe"
   await expect(placement).toHaveAttribute("title", /0deg/);
 });
 test("P1.1 rejects one candidate operation without changing the formal layout", async ({ page }) => {
+  await page.getByTestId("workspace-versions-tab").click();
   const formalCellCount = await page.locator("button[data-locked]").count();
   await page.getByRole("button", { name: "生成候选方案" }).click();
   const candidateOperation = page.locator("[data-candidate-operation]").first();

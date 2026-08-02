@@ -88,7 +88,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
   cancelProposal: () => { proposalController?.abort(); set({ proposalStatus: "idle", proposalError: undefined }); },
   clearInsights: () => {
     insightController?.abort();
-    set({ insights: [], insightStatus: "idle", insightError: undefined, insightRequestId: undefined, insightSourceRevisionId: undefined, insightSourceContextFingerprint: undefined });
+    set({ insights: [], insightStatus: "idle", insightError: undefined, insightRequestId: undefined, insightSourceRevisionId: undefined, insightSourceContextFingerprint: undefined, insightSourceTransactionId: undefined });
   },
   requestProposal: async (input) => {
     proposalController?.abort();

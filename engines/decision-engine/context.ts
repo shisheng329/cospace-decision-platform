@@ -90,7 +90,7 @@ export async function buildDecisionContext(input: DecisionContextBuildInput): Pr
     formulaVersion: layer.formulaVersion,
     inputFingerprint: await sha256Fingerprint({
       layerId: layer.layerId,
-    analysisId: "analysisId" in layer && typeof layer.analysisId === "string" ? layer.analysisId : undefined,
+      analysisId: "analysisId" in layer && typeof layer.analysisId === "string" ? layer.analysisId : undefined,
       placements,
       parameters,
       surfaceRevision

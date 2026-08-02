@@ -3,6 +3,7 @@ import type { CandidateLayout } from "@/domain/design";
 import type { DesignLayout } from "@/domain/types";
 import {
   DESIGN_STORAGE_KEY,
+  LEGACY_ANALYSIS_STATE_V1_1,
   LEGACY_DESIGN_STORAGE_KEY,
   LocalStorageDesignRepository
 } from "@/repositories/local-storage/LocalStorageDesignRepository";
@@ -134,5 +135,61 @@ describe("LocalStorageDesignRepository v1", () => {
     expect(reloaded.getLatestWorkingRevision("dtwin-student-community", "design-v1")?.id).toBe(designRevision.id);
     expect(reloaded.getLatestWorkingRevision("dtwin-student-community", "design-v1")?.placedUnits).toHaveLength(2);
     expect(reloaded.getActiveCandidate("dtwin-student-community")).toEqual(candidate);
+  });
+
+  it("upgrades missing analysisState with a fixed snapshot and deep-copies restore state", () => {
+    const storage = createStorage();
+    const rawEnvelope = {
+      schemaVersion: "1.1.0",
+      designs: [{
+        id: "design-legacy-analysis",
+        projectId: "dtwin-student-community",
+        title: "Legacy",
+        nickname: "Tester",
+        currentVersionId: "version-legacy-analysis-1",
+        origin: "migration",
+        createdAt: "2026-07-01T00:00:00.000Z",
+        updatedAt: "2026-07-01T00:00:00.000Z"
+      }],
+      versions: [{
+        id: "version-legacy-analysis-1",
+        designId: "design-legacy-analysis",
+        versionNumber: 1,
+        source: "migration",
+        placedUnits: [],
+        createdAt: "2026-07-01T00:00:00.000Z",
+        schemaVersion: "1.1.0",
+        projectVersion: "project-1",
+        ruleSetVersion: "rules-1",
+        simulationVersion: "simulation-1"
+      }],
+      workingRevisions: [{
+        id: "revision-legacy-analysis",
+        projectId: "dtwin-student-community",
+        designId: "design-legacy-analysis",
+        revisionNumber: 1,
+        placedUnits: [],
+        createdAt: "2026-07-01T00:00:00.000Z"
+      }],
+      candidates: [],
+      migration: { attempted: true, migratedCount: 0, skippedCount: 0, issues: [] }
+    };
+    storage.setItem(DESIGN_STORAGE_KEY, JSON.stringify(rawEnvelope));
+
+    const repository = new LocalStorageDesignRepository(storage);
+    const version = repository.getVersion("version-legacy-analysis-1");
+    const revision = repository.getLatestWorkingRevision("dtwin-student-community", "design-legacy-analysis");
+    expect(version?.schemaVersion).toBe("1.2.0");
+    expect(version?.analysisState).toEqual(LEGACY_ANALYSIS_STATE_V1_1);
+    expect(revision?.analysisState).toEqual(LEGACY_ANALYSIS_STATE_V1_1);
+
+    const mutable = repository.getVersion("version-legacy-analysis-1");
+    mutable!.analysisState!.spatialAnalysisParameters.sunlight.azimuthDeg = 270;
+    expect(repository.getVersion("version-legacy-analysis-1")?.analysisState?.spatialAnalysisParameters.sunlight.azimuthDeg).toBe(135);
+
+    const restored = repository.restoreVersion("design-legacy-analysis", "version-legacy-analysis-1", "2026-07-02T00:00:00.000Z");
+    expect(restored.analysisState).toEqual(LEGACY_ANALYSIS_STATE_V1_1);
+    restored.analysisState!.spatialAnalysisParameters.wind.directionDeg = 90;
+    expect(repository.getVersion("version-legacy-analysis-1")?.analysisState?.spatialAnalysisParameters.wind.directionDeg).toBe(315);
   });
 });

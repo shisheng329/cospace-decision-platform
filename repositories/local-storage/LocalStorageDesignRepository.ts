@@ -8,7 +8,7 @@ import type {
   DesignVersionSource,
   WorkingLayoutRevision
 } from "@/domain/design";
-import type { DesignActor } from "@/domain/design";
+import type { DesignActor, SpatialAnalysisState } from "@/domain/design";
 import type { DesignLayout, EvaluationResult, PlacedSpaceUnit } from "@/domain/types";
 import {
   hydratePlacementInstanceNumbers,
@@ -21,7 +21,16 @@ import { LocalStorageDesignActorRepository } from "./LocalStorageDesignActorRepo
 
 export const LEGACY_DESIGN_STORAGE_KEY = "cospace.design-layouts.v0";
 export const DESIGN_STORAGE_KEY = "cospace.designs.v1";
-export const DESIGN_SCHEMA_VERSION = "1.1.0";
+export const DESIGN_SCHEMA_VERSION = "1.2.0";
+export const LEGACY_ANALYSIS_STATE_V1_1: SpatialAnalysisState = {
+  visibilityProbes: [],
+  activeProbeId: undefined,
+  spatialAnalysisParameters: {
+    sunlight: { azimuthDeg: 135, elevationDeg: 42 },
+    wind: { directionDeg: 315, referenceSpeed: 4 },
+    visibility: { defaultEyeHeightM: 1.6 }
+  }
+};
 
 const placementSchema = z.object({
   id: z.string().min(1),
@@ -75,10 +84,11 @@ const versionSchema = z.object({
   source: z.enum(["save", "migration", "restore", "candidate"]),
   restoredFromVersionId: z.string().optional(),
   placedUnits: z.array(placementSchema),
+  analysisState: z.unknown().optional(),
   evaluationResult: z.unknown().optional(),
   environmentLayers: z.unknown().optional(),
   createdAt: z.string(),
-  schemaVersion: z.enum(["1.0.0", "1.1.0"]),
+  schemaVersion: z.enum(["1.0.0", "1.1.0", "1.2.0"]),
   projectVersion: z.string(),
   ruleSetVersion: z.string(),
   simulationVersion: z.string()
@@ -91,6 +101,7 @@ const revisionSchema = z.object({
   baseVersionId: z.string().optional(),
   revisionNumber: z.number().int().positive(),
   placedUnits: z.array(placementSchema),
+  analysisState: z.unknown().optional(),
   createdAt: z.string()
 });
 
@@ -132,7 +143,7 @@ const cleanupSchema = z.object({
 });
 
 const envelopeSchema = z.object({
-  schemaVersion: z.enum(["1.0.0", "1.1.0"]),
+  schemaVersion: z.enum(["1.0.0", "1.1.0", "1.2.0"]),
   designs: z.array(designSchema),
   versions: z.array(versionSchema),
   workingRevisions: z.array(revisionSchema),
@@ -160,6 +171,42 @@ function emptyEnvelope(): DesignStorageEnvelopeV1 {
   };
 }
 
+const analysisStateSchema = z.object({
+  visibilityProbes: z.array(z.object({
+    id: z.string().min(1),
+    name: z.string().min(1).optional(),
+    row: z.number().int(),
+    col: z.number().int(),
+    eyeHeightM: z.number().finite(),
+    headingDeg: z.number().finite(),
+    horizontalFovDeg: z.number().finite(),
+    maxDistanceM: z.number().finite(),
+    status: z.enum(["valid", "invalid_occupied", "invalid_restricted", "invalid_outside"]).optional()
+  })).max(10),
+  activeProbeId: z.string().min(1).optional(),
+  spatialAnalysisParameters: z.object({
+    sunlight: z.object({ azimuthDeg: z.number().finite(), elevationDeg: z.number().finite() }),
+    wind: z.object({ directionDeg: z.number().finite(), referenceSpeed: z.number().positive() }),
+    visibility: z.object({ defaultEyeHeightM: z.number().positive() })
+  })
+});
+
+function cloneAnalysisState(value: SpatialAnalysisState): SpatialAnalysisState {
+  return {
+    visibilityProbes: value.visibilityProbes.map((probe) => ({ ...probe })),
+    activeProbeId: value.activeProbeId,
+    spatialAnalysisParameters: {
+      sunlight: { ...value.spatialAnalysisParameters.sunlight },
+      wind: { ...value.spatialAnalysisParameters.wind },
+      visibility: { ...value.spatialAnalysisParameters.visibility }
+    }
+  };
+}
+
+function normalizeAnalysisState(value: unknown): SpatialAnalysisState {
+  const parsed = analysisStateSchema.safeParse(value);
+  return cloneAnalysisState(parsed.success ? parsed.data : LEGACY_ANALYSIS_STATE_V1_1);
+}
 function clonePlacements(placedUnits: PlacedSpaceUnit[]) {
   return placedUnits.map((placement) => ({ ...placement }));
 }
@@ -204,11 +251,13 @@ function hydrateCandidate(
 function upgradeEnvelope(parsed: ParsedEnvelope, actorId?: string): DesignStorageEnvelopeV1 {
   const versions = parsed.versions.map((version) => ({
     ...version,
-    placedUnits: clonePlacements(version.placedUnits)
+    placedUnits: clonePlacements(version.placedUnits),
+    analysisState: normalizeAnalysisState(version.analysisState)
   })) as DesignVersion[];
   const workingRevisions = parsed.workingRevisions.map((revision) => ({
     ...revision,
-    placedUnits: clonePlacements(revision.placedUnits)
+    placedUnits: clonePlacements(revision.placedUnits),
+    analysisState: normalizeAnalysisState(revision.analysisState)
   })) as WorkingLayoutRevision[];
   const candidates = parsed.candidates.map((candidate) => ({
     ...candidate,
@@ -403,6 +452,7 @@ export class LocalStorageDesignRepository {
         placedUnits: hydrated.placedUnits,
         evaluationResult: isPlatformV2Evaluation(legacy.evaluationResult) ? legacy.evaluationResult : undefined,
         environmentLayers: isPlatformV2Evaluation(legacy.evaluationResult) ? legacy.environmentLayers : undefined,
+        analysisState: cloneAnalysisState(LEGACY_ANALYSIS_STATE_V1_1),
         createdAt: legacy.updatedAt,
         schemaVersion: DESIGN_SCHEMA_VERSION,
         projectVersion: legacy.projectVersion,
@@ -435,12 +485,12 @@ export class LocalStorageDesignRepository {
     return this.readEnvelope().versions
       .filter((version) => version.designId === designId)
       .sort((left, right) => right.versionNumber - left.versionNumber)
-      .map((version) => ({ ...version, placedUnits: clonePlacements(version.placedUnits) }));
+      .map((version) => ({ ...version, placedUnits: clonePlacements(version.placedUnits), analysisState: cloneAnalysisState(version.analysisState ?? LEGACY_ANALYSIS_STATE_V1_1) }));
   }
 
   getVersion(versionId: string) {
     const version = this.readEnvelope().versions.find((candidate) => candidate.id === versionId);
-    return version ? { ...version, placedUnits: clonePlacements(version.placedUnits) } : undefined;
+    return version ? { ...version, placedUnits: clonePlacements(version.placedUnits), analysisState: cloneAnalysisState(version.analysisState ?? LEGACY_ANALYSIS_STATE_V1_1) } : undefined;
   }
 
   listDesigns(projectId?: string): DesignLayout[] {
@@ -467,7 +517,7 @@ export class LocalStorageDesignRepository {
       placedUnits: clonePlacements(version.placedUnits),
       evaluationResult: version.evaluationResult,
       environmentLayers: version.environmentLayers,
-      analysisState: version.analysisState,
+      analysisState: cloneAnalysisState(version.analysisState ?? LEGACY_ANALYSIS_STATE_V1_1),
       createdAt: design.createdAt,
       updatedAt: design.updatedAt,
       schemaVersion: version.schemaVersion,
@@ -510,7 +560,7 @@ export class LocalStorageDesignRepository {
       placedUnits: hydrated.placedUnits,
       evaluationResult: design.evaluationResult,
       environmentLayers: design.environmentLayers,
-      analysisState: design.analysisState,
+      analysisState: cloneAnalysisState(design.analysisState ?? LEGACY_ANALYSIS_STATE_V1_1),
       createdAt: design.updatedAt,
       schemaVersion: DESIGN_SCHEMA_VERSION,
       projectVersion: design.projectVersion,
@@ -554,6 +604,7 @@ export class LocalStorageDesignRepository {
       nextInstanceNumberBySpaceUnitId: design.nextInstanceNumberBySpaceUnitId,
       evaluationResult: source.evaluationResult,
       environmentLayers: source.environmentLayers,
+      analysisState: cloneAnalysisState(source.analysisState ?? LEGACY_ANALYSIS_STATE_V1_1),
       createdAt: design.createdAt,
       updatedAt,
       schemaVersion: DESIGN_SCHEMA_VERSION,
@@ -609,6 +660,7 @@ export class LocalStorageDesignRepository {
       id: `revision-${input.projectId}-${input.designId ?? "draft"}-${revisionNumber}-${Date.now()}`,
       revisionNumber,
       placedUnits: clonePlacements(input.placedUnits),
+      analysisState: cloneAnalysisState(input.analysisState ?? LEGACY_ANALYSIS_STATE_V1_1),
       createdAt: input.createdAt ?? new Date().toISOString()
     };
     this.writeEnvelope({ ...envelope, workingRevisions: [...envelope.workingRevisions, revision] });
@@ -622,7 +674,7 @@ export class LocalStorageDesignRepository {
       : revisions
         .filter((item) => item.projectId === projectId && item.designId === designId)
         .sort((left, right) => right.revisionNumber - left.revisionNumber)[0];
-    return revision ? { ...revision, placedUnits: clonePlacements(revision.placedUnits) } : undefined;
+    return revision ? { ...revision, placedUnits: clonePlacements(revision.placedUnits), analysisState: cloneAnalysisState(revision.analysisState ?? LEGACY_ANALYSIS_STATE_V1_1) } : undefined;
   }
 
   saveCandidate(candidate: CandidateLayout) {

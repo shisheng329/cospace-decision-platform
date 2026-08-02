@@ -55,7 +55,7 @@ export type DesignVersion = {
   environmentLayers?: EvaluationLayerResult[];
   analysisState?: SpatialAnalysisState;
   createdAt: string;
-  schemaVersion: "1.0.0" | "1.1.0";
+  schemaVersion: "1.0.0" | "1.1.0" | "1.2.0";
   projectVersion: string;
   ruleSetVersion: string;
   simulationVersion: string;
@@ -112,7 +112,7 @@ export type PendingDesignCleanup = {
 };
 
 export type DesignStorageEnvelopeV1 = {
-  schemaVersion: "1.1.0";
+  schemaVersion: "1.2.0";
   designs: Design[];
   versions: DesignVersion[];
   workingRevisions: WorkingLayoutRevision[];

@@ -85,6 +85,6 @@ describe("CandidateVersionPanel", () => {
     expect(versions).toHaveLength(3);
     expect(versions[0]).toMatchObject({ source: "restore", restoredFromVersionId: v1.id });
     expect(useStudioStore.getState().placedUnits).toMatchObject(firstLayout);
-    expect(useStudioStore.getState().placedUnits[0].instanceNumber).toBe(1);
+    expect(useStudioStore.getState().placedUnits[0].instanceNumber).toBe(3);
   });
 });

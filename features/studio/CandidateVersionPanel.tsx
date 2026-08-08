@@ -24,6 +24,26 @@ function operationDetails(project: Project, item: CandidateLayoutOperation) {
   return `${unit.name.zh} · ${unit.category} · ${unit.footprint.h}×${unit.footprint.w} · ${placement.rotationDeg}°`;
 }
 
+function comparisonText(locale: string, placedCount: number, projectedCount: number, comparison: CandidateAnalysisComparison | undefined) {
+  const prefix = locale === "zh" ? `\u5f53\u524d\u5e03\u5c40 ${placedCount} \u4e2a\u5355\u5143\uff1b\u9884\u6d4b\u5e03\u5c40 ${projectedCount} \u4e2a\u5355\u5143\u3002` : `Current layout ${placedCount} units; projected layout ${projectedCount} units.`;
+  if (!comparison) return prefix;
+  const labels: Record<string, { zh: string; en: string; unit: string }> = {
+    "green-ratio": { zh: "\u7eff\u5316\u7387", en: "Green ratio", unit: "%" },
+    sunlight: { zh: "\u65e5\u7167", en: "Sunlight", unit: "h" },
+    wind: { zh: "\u76f8\u5bf9\u98ce\u5f3a", en: "Relative wind strength", unit: "" },
+    visibility: { zh: "\u53ef\u89c1\u6027", en: "Visibility", unit: "" }
+  };
+  const deltas = comparison.deltas.filter((item) => item.delta !== null).map((item) => {
+    const label = labels[item.layerId] ?? { zh: item.layerId, en: item.layerId, unit: item.unit ?? "" };
+    const unit = label.unit || item.unit || "";
+    const before = item.before === null ? "--" : item.before.toFixed(1);
+    const after = item.after === null ? "--" : item.after.toFixed(1);
+    const delta = item.delta! >= 0 ? `+${item.delta!.toFixed(1)}` : item.delta!.toFixed(1);
+    return `${locale === "zh" ? label.zh : label.en} ${before} \u2192 ${after} (${delta}${unit ? ` ${unit}` : ""})`;
+  }).join(locale === "zh" ? "?" : "; ");
+  return deltas ? `${prefix} ${locale === "zh" ? "\u56fe\u5c42\u5b9e\u9645\u53d8\u5316" : "Layer changes"}: ${deltas}` : prefix;
+}
+
 export function CandidateVersionPanel({ project }: { project: Project }) {
   const { locale } = useLocale();
   const activeLayoutId = useStudioStore((state) => state.activeLayoutId);
@@ -79,7 +99,7 @@ const pending = candidate?.operations.filter((item) => { const status = candidat
             <button type="button" onClick={exitCandidatePreview} className="rounded p-1 text-slate-400 hover:bg-slate-100" aria-label={locale === "zh" ? "退出候选预览" : "Exit candidate preview"}><X size={13} /></button>
           </div>
           {stale ? <p className="mt-2 rounded bg-amber-50 p-2 text-[11px] font-semibold text-amber-700">{locale === "zh" ? "候选预览已过期；工作版本已变化，请重新生成。" : "The candidate preview is out of date because the working revision changed."}</p> : null}
-          <div className="mt-2 rounded bg-cyan-50 px-2 py-1 text-[10px] text-cyan-800" data-testid="candidate-dynamic-comparison">{`Current layout ${placedUnits.length} units; projected layout ${projected.length} units.`}{comparison ? ` · ${comparison.deltas.filter((item) => item.delta !== null).map((item) => `${item.layerId} ${item.delta! >= 0 ? "+" : ""}${item.delta!.toFixed(1)}`).join(", ")}` : null}</div>
+          <div className="mt-2 rounded bg-cyan-50 px-2 py-1 text-[10px] text-cyan-800" data-testid="candidate-dynamic-comparison">{comparisonText(locale, placedUnits.length, projected.length, comparison)}</div>
           <div className="mt-2 space-y-1.5">
             {pending.map((item, index) => (
               <div key={item.operation.id} data-candidate-operation={item.operation.id} onMouseEnter={() => setHoveredCandidateOperationId(item.operation.id)} onMouseLeave={() => setHoveredCandidateOperationId(undefined)} className="flex items-center justify-between gap-2 rounded bg-slate-50 px-2 py-1.5 text-[11px] hover:bg-cyan-50">

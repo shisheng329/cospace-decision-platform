@@ -43,7 +43,7 @@ export function IndicatorAccordion({ project, evaluationResult }: { project: Pro
                       </div>
                       <div className="mt-1 flex flex-wrap gap-x-2 gap-y-1 text-[10px] text-slate-500">
                         <span>{t(statusLabels[status])}</span>
-                        <span>{indicator.formulaId}</span>
+
                         <span>{locale === "zh" ? "权重" : "Weight"} {indicator.weight}</span>
                       </div>
                       <p className="mt-1 text-slate-500">{t(indicator.description)}</p>

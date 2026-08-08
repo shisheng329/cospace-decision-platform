@@ -36,4 +36,26 @@
 - [x] Recompute current-versus-projected analysis after each accepted operation.
 - [x] Restore submitted requirement and Candidate explanation after refresh.
 - [x] Run P0/P1 regression and the complete P2 quality matrix.
-- [ ] Capture manual acceptance evidence and stop before OpenSpec archive, push, PR, or P3.
+
+## P2.4: revised runtime reliability
+
+- [x] Enforce Design-only formal allocator authority and independent draft allocator migration.
+- [x] Coordinate revision, Candidate, allocator, and Store/history progression after a successful Envelope write.
+- [x] Add Decision schemas, canonical boundary checks, Web Crypto readiness diagnostics, and deliberate no-fallback policy.
+- [x] Add target-region aggregate resolution, target-first ranking, display-code deletion, and bounded candidate evaluation.
+- [x] Add historical Registry reconciliation and DTwin-only conflict-checked P-T migration.
+- [x] Add runtime regression coverage for allocator, migration, target ranking, schemas, and fingerprint parity.
+
+## P2.5: revised Studio workspace
+
+- [x] Share stable AnalysisColorScale domains across Viewport, Legend, and Candidate comparison.
+- [x] Persist normalized right-rail ratios, collapse state, order, pointer/keyboard resize, and short-window constraints.
+- [x] Add keyboard, touch, focus, and Escape radar navigation without changing chart semantics.
+- [x] Separate Toast and save errors, clean timers, and keep the legend/control overlay fixed and non-overlapping.
+- [x] Add component coverage for radar, Candidate comparison, legend, and workspace behavior.
+
+## P2.6: evidence and stop boundary
+
+- [x] Run typecheck, lint, unit, component, E2E, independent build, strict OpenSpec validation, and diff checks with Node 22.23.1.
+- [x] Record local Console/Network readiness diagnostics and browser evidence in an external temporary directory.
+- [ ] Complete manual P2 acceptance and obtain the exact user confirmation before archive, governance commit, push, PR, or P3.

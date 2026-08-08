@@ -38,6 +38,15 @@ export class LegacySnapshotHistory implements LayoutHistoryAdapter {
     this.future = [];
   }
 
+  snapshot() {
+    return { past: [...this.past], future: [...this.future] };
+  }
+
+  restore(snapshot: { past: SnapshotEntry[]; future: SnapshotEntry[] }) {
+    this.past = [...snapshot.past];
+    this.future = [...snapshot.future];
+  }
+
   record(before: PlacedSpaceUnit[], after: PlacedSpaceUnit[], transaction: LayoutTransaction) {
     this.past = [...this.past, {
       before: cloneLayout(before),
@@ -88,6 +97,15 @@ export class OperationHistory implements LayoutHistoryAdapter {
   record(_before: PlacedSpaceUnit[], _after: PlacedSpaceUnit[], transaction: LayoutTransaction) {
     this.past = [...this.past, transaction].slice(-this.limit);
     this.future = [];
+  }
+
+  snapshot() {
+    return { past: [...this.past], future: [...this.future] };
+  }
+
+  restore(snapshot: { past: LayoutTransaction[]; future: LayoutTransaction[] }) {
+    this.past = [...snapshot.past];
+    this.future = [...snapshot.future];
   }
 
   undo(current: PlacedSpaceUnit[]) {

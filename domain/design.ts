@@ -69,8 +69,16 @@ export type WorkingLayoutRevision = {
   baseVersionId?: string;
   revisionNumber: number;
   placedUnits: PlacedSpaceUnit[];
+  instanceNumberSnapshot?: Record<string, number>;
   analysisState?: SpatialAnalysisState;
   createdAt: string;
+};
+
+export type DraftInstanceAllocator = {
+  projectId: string;
+  draftId: string;
+  nextInstanceNumberBySpaceUnitId: Record<string, number>;
+  updatedAt: string;
 };
 
 export type CandidateOperationState = "pending" | "accepted" | "rejected" | "invalid";
@@ -122,6 +130,7 @@ export type DesignStorageEnvelopeV1 = {
   designs: Design[];
   versions: DesignVersion[];
   workingRevisions: WorkingLayoutRevision[];
+  draftInstanceAllocators: DraftInstanceAllocator[];
   candidates: CandidateLayout[];
   pendingCleanup: PendingDesignCleanup[];
   migration: DesignMigrationDiagnostics;

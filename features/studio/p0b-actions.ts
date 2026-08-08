@@ -21,7 +21,7 @@ type P0BEditorState = {
   visibilityProbes?: SpatialAnalysisState["visibilityProbes"];
   activeProbeId?: string;
   spatialAnalysisParameters?: SpatialAnalysisState["spatialAnalysisParameters"];
-  executeTransaction: (project: Project, transaction: LayoutTransaction, selectedPlacedId?: string) => LayoutOperationStatus;
+  executeTransaction: (project: Project, transaction: LayoutTransaction, selectedPlacedId?: string, candidate?: CandidateLayout, revisionId?: string) => LayoutOperationStatus;
 };
 
 type ReadState = () => P0BEditorState;
@@ -95,31 +95,6 @@ function pendingItems(candidate: CandidateLayout) {
   });
 }
 
-async function refreshCandidateBaseline(project: Project, candidateId: string, read: ReadState, write: WriteState) {
-  const state = read();
-  const revisionId = state.workingRevisionId;
-  if (!revisionId) return;
-  const bundle = await buildDecisionContext({
-    project,
-    placedUnits: state.placedUnits,
-    workingRevisionId: revisionId,
-    designId: state.activeLayoutId,
-    analysisState: analysisState(read)
-  });
-  const layoutFingerprint = await fingerprintLayout(bundle.context);
-  const current = read().candidate;
-  if (!current || current.id !== candidateId) return;
-  const refreshed: CandidateLayout = {
-    ...normalizeCandidate(current),
-    baseRevisionId: revisionId,
-    baseLayoutFingerprint: layoutFingerprint,
-    baseContextFingerprint: bundle.contextFingerprint,
-    lastAppliedRevisionId: revisionId,
-    updatedAt: new Date().toISOString()
-  };
-  new LocalStorageDesignRepository().saveCandidate(refreshed);
-  write({ candidate: refreshed });
-}
 function finalizeCandidate(candidate: CandidateLayout, status: CandidateLayout["status"]): CandidateLayout {
   return { ...normalizeCandidate(candidate), status, updatedAt: new Date().toISOString() };
 }
@@ -154,63 +129,163 @@ export function createDecisionCandidateAction(project: Project, proposal: Decisi
   return "valid";
 }
 
+type PreparedCandidateCommit = {
+  ok: true;
+  candidate: CandidateLayout;
+  materialized: LayoutTransaction;
+  nextLayout: PlacedSpaceUnit[];
+  revisionId: string;
+  sourceCandidateId: string;
+  sourceCandidateUpdatedAt: string;
+  sourceWorkingRevisionId?: string;
+} | {
+  ok: false;
+  status: LayoutOperationStatus;
+  candidate?: CandidateLayout;
+};
+
+function makeCandidateRevisionId(project: Project, read: ReadState) {
+  const state = read();
+  return `revision-${project.id}-${state.activeLayoutId ?? "draft"}-${Date.now()}-${Math.round(Math.random() * 10000)}`;
+}
+
+function prepareSingleCandidateCommit(project: Project, operationId: string, read: ReadState): PreparedCandidateCommit {
+  const candidate = read().candidate;
+  if (!candidate) return { ok: false, status: "not_found" };
+  const normalized = normalizeCandidate(candidate);
+  const transaction = getCandidateTransaction(normalized, operationId);
+  if (transaction.operations.length !== 1) return { ok: false, status: "invalid_transaction" };
+  const materialized = materializeCandidateTransaction(read, transaction);
+  const result = applyLayoutTransaction(project, read().placedUnits, materialized);
+  if (!result.ok) return { ok: false, status: result.status };
+  const revisionId = makeCandidateRevisionId(project, read);
+  let accepted = setCandidateOperationStatus(normalized, operationId, "accepted", "valid");
+  const committedOperation = materialized.operations[0];
+  accepted = {
+    ...accepted,
+    operations: accepted.operations.map((item) => item.operation.id === operationId && committedOperation ? { ...item, operation: committedOperation } : item),
+    baseRevisionId: revisionId,
+    lastAppliedRevisionId: revisionId
+  };
+  const next = revalidateCandidate(project, result.placedUnits, accepted);
+  const remaining = pendingItems(next);
+  return {
+    ok: true,
+    candidate: finalizeCandidate(next, remaining.length > 0 ? "partially_accepted" : "accepted"),
+    materialized,
+    nextLayout: result.placedUnits,
+    revisionId,
+    sourceCandidateId: normalized.id,
+    sourceCandidateUpdatedAt: normalized.updatedAt,
+    sourceWorkingRevisionId: read().workingRevisionId
+  };
+}
+
+function prepareAllCandidateCommit(project: Project, read: ReadState): PreparedCandidateCommit {
+  const candidate = read().candidate;
+  if (!candidate) return { ok: false, status: "not_found" };
+  const normalized = normalizeCandidate(candidate);
+  const validated = revalidateCandidate(project, read().placedUnits, normalized);
+  if (pendingItems(validated).some((item) => candidateOperationStatus(validated, item.operation.id) === "invalid")) return { ok: false, status: "invalid_transaction", candidate: validated };
+  const transaction = getCandidateTransaction(validated);
+  if (transaction.operations.length === 0) return { ok: false, status: "invalid_transaction" };
+  const materialized = materializeCandidateTransaction(read, transaction);
+  const result = applyLayoutTransaction(project, read().placedUnits, materialized);
+  if (!result.ok) return { ok: false, status: result.status };
+  const revisionId = makeCandidateRevisionId(project, read);
+  let accepted = validated;
+  const committedById = new Map(materialized.operations.map((operation) => [operation.id, operation]));
+  accepted = {
+    ...accepted,
+    operations: accepted.operations.map((item) => committedById.get(item.operation.id) ? { ...item, operation: committedById.get(item.operation.id) as typeof item.operation } : item),
+    baseRevisionId: revisionId,
+    lastAppliedRevisionId: revisionId
+  };
+  for (const item of validated.operations) {
+    if (candidateOperationStatus(accepted, item.operation.id) === "pending") accepted = setCandidateOperationStatus(accepted, item.operation.id, "accepted", "valid");
+  }
+  return {
+    ok: true,
+    candidate: finalizeCandidate(accepted, "accepted"),
+    materialized,
+    nextLayout: result.placedUnits,
+    revisionId,
+    sourceCandidateId: normalized.id,
+    sourceCandidateUpdatedAt: normalized.updatedAt,
+    sourceWorkingRevisionId: read().workingRevisionId
+  };
+}
+
+function writeCommittedCandidate(prepared: PreparedCandidateCommit & { ok: true }, _read: ReadState, write: WriteState) {
+  write({ candidate: prepared.candidate, candidatePreviewOpen: prepared.candidate.status === "partially_accepted", lastOperationStatus: "valid" });
+}
+
+async function commitPreparedCandidateWithFingerprint(project: Project, prepared: PreparedCandidateCommit & { ok: true }, read: ReadState, write: WriteState): Promise<LayoutOperationStatus> {
+  const state = read();
+  try {
+    const bundle = await buildDecisionContext({ project, placedUnits: prepared.nextLayout, workingRevisionId: prepared.revisionId, designId: state.activeLayoutId, analysisState: analysisState(read) });
+    const layoutFingerprint = await fingerprintLayout(bundle.context);
+    const current = read();
+    if (current.candidate?.id !== prepared.sourceCandidateId || current.candidate.updatedAt !== prepared.sourceCandidateUpdatedAt || current.workingRevisionId !== prepared.sourceWorkingRevisionId) return markStale(current.candidate ?? { ...prepared.candidate, updatedAt: prepared.sourceCandidateUpdatedAt }, write);
+    const candidate = { ...prepared.candidate, baseLayoutFingerprint: layoutFingerprint, baseContextFingerprint: bundle.contextFingerprint, updatedAt: new Date().toISOString() };
+    const status = read().executeTransaction(project, prepared.materialized, undefined, candidate, prepared.revisionId);
+    if (status === "valid") writeCommittedCandidate({ ...prepared, candidate }, read, write);
+    return status;
+  } catch {
+    write({ lastOperationStatus: "invalid_transaction" });
+    return "invalid_transaction";
+  }
+}
 export function acceptCandidateOperationAction(project: Project, operationId: string, read: ReadState, write: WriteState): LayoutOperationStatus {
   const candidate = read().candidate;
   if (!candidate) return "not_found";
   const normalized = normalizeCandidate(candidate);
   if (normalized.status === "stale" || normalized.baseRevisionId !== read().workingRevisionId) return markStale(normalized, write);
-  const transaction = getCandidateTransaction(normalized, operationId);
-  if (transaction.operations.length !== 1) return "invalid_transaction";
-  const materialized = materializeCandidateTransaction(read, transaction);
-  const status = read().executeTransaction(project, materialized);
-  if (status !== "valid") return status;
-  const revision = read().workingRevisionId ? { id: read().workingRevisionId as string } : persistWorkingRevision(project, read, write);
-  let accepted = setCandidateOperationStatus(normalized, operationId, "accepted", "valid");
-  const committedOperation = materialized.operations[0];
-  accepted = { ...accepted, operations: accepted.operations.map((item) => item.operation.id === operationId && committedOperation ? { ...item, operation: committedOperation } : item) };
-  accepted = { ...accepted, baseRevisionId: revision.id, lastAppliedRevisionId: revision.id };
-  const next = revalidateCandidate(project, read().placedUnits, accepted);
-  const remaining = pendingItems(next);
-  const finalCandidate = finalizeCandidate(next, remaining.length > 0 ? "partially_accepted" : "accepted");
-  new LocalStorageDesignRepository().saveCandidate(finalCandidate);
-  write({ candidate: finalCandidate, candidatePreviewOpen: remaining.length > 0, lastOperationStatus: "valid" });
-  return "valid";
+  const prepared = prepareSingleCandidateCommit(project, operationId, read);
+  if (!prepared.ok) return prepared.status;
+  const status = read().executeTransaction(project, prepared.materialized, undefined, prepared.candidate, prepared.revisionId);
+  if (status === "valid") writeCommittedCandidate(prepared, read, write);
+  return status;
 }
 
 export async function acceptCandidateOperationActionAsync(project: Project, operationId: string, read: ReadState, write: WriteState): Promise<LayoutOperationStatus> {
   const candidate = read().candidate;
   if (!candidate) return "not_found";
   const state = read();
-  let validation;
   try {
-    validation = await validateCandidateContext({ project, candidate, placedUnits: state.placedUnits, workingRevisionId: state.workingRevisionId ?? `draft-${project.id}`, designId: state.activeLayoutId, analysisState: analysisState(read) });
+    const validation = await validateCandidateContext({ project, candidate, placedUnits: state.placedUnits, workingRevisionId: state.workingRevisionId ?? `draft-${project.id}`, designId: state.activeLayoutId, analysisState: analysisState(read) });
+    const currentCandidate = read().candidate;
+    if (!validation.ok || currentCandidate?.id !== candidate.id || currentCandidate.updatedAt !== candidate.updatedAt) return markStale(candidate, write);
   } catch {
     write({ lastOperationStatus: "invalid_transaction" });
     return "invalid_transaction";
   }
-  const currentCandidate = read().candidate;
-  if (!validation.ok || currentCandidate?.id !== candidate.id || currentCandidate.updatedAt !== candidate.updatedAt) return markStale(candidate, write);
-  const status = acceptCandidateOperationAction(project, operationId, read, write);
-  if (status === "valid") await refreshCandidateBaseline(project, candidate.id, read, write);
-  return status;
+  const prepared = prepareSingleCandidateCommit(project, operationId, read);
+  if (!prepared.ok) return prepared.status;
+  return commitPreparedCandidateWithFingerprint(project, prepared, read, write);
 }
 
 export async function acceptAllCandidateOperationsActionAsync(project: Project, read: ReadState, write: WriteState): Promise<LayoutOperationStatus> {
   const candidate = read().candidate;
   if (!candidate) return "not_found";
   const state = read();
-  let validation;
   try {
-    validation = await validateCandidateContext({ project, candidate, placedUnits: state.placedUnits, workingRevisionId: state.workingRevisionId ?? `draft-${project.id}`, designId: state.activeLayoutId, analysisState: analysisState(read) });
+    const validation = await validateCandidateContext({ project, candidate, placedUnits: state.placedUnits, workingRevisionId: state.workingRevisionId ?? `draft-${project.id}`, designId: state.activeLayoutId, analysisState: analysisState(read) });
+    const currentCandidate = read().candidate;
+    if (!validation.ok || currentCandidate?.id !== candidate.id || currentCandidate.updatedAt !== candidate.updatedAt) return markStale(candidate, write);
   } catch {
     write({ lastOperationStatus: "invalid_transaction" });
     return "invalid_transaction";
   }
-  const currentCandidate = read().candidate;
-  if (!validation.ok || currentCandidate?.id !== candidate.id || currentCandidate.updatedAt !== candidate.updatedAt) return markStale(candidate, write);
-  const status = acceptAllCandidateOperationsAction(project, read, write);
-  if (status === "valid") await refreshCandidateBaseline(project, candidate.id, read, write);
-  return status;
+  const prepared = prepareAllCandidateCommit(project, read);
+  if (!prepared.ok) {
+    if (prepared.candidate) {
+      new LocalStorageDesignRepository().saveCandidate(prepared.candidate);
+      write({ candidate: prepared.candidate, lastOperationStatus: prepared.status });
+    }
+    return prepared.status;
+  }
+  return commitPreparedCandidateWithFingerprint(project, prepared, read, write);
 }
 export function rejectCandidateOperationAction(project: Project, operationId: string, read: ReadState, write: WriteState): LayoutOperationStatus {
   const candidate = read().candidate;
@@ -231,28 +306,17 @@ export function acceptAllCandidateOperationsAction(project: Project, read: ReadS
   if (!candidate) return "not_found";
   const normalized = normalizeCandidate(candidate);
   if (normalized.status === "stale" || normalized.baseRevisionId !== read().workingRevisionId) return markStale(normalized, write);
-  const validated = revalidateCandidate(project, read().placedUnits, normalized);
-  if (pendingItems(validated).some((item) => candidateOperationStatus(validated, item.operation.id) === "invalid")) {
-    new LocalStorageDesignRepository().saveCandidate(validated);
-    write({ candidate: validated, lastOperationStatus: "invalid_transaction" });
-    return "invalid_transaction";
+  const prepared = prepareAllCandidateCommit(project, read);
+  if (!prepared.ok) {
+    if (prepared.candidate) {
+      new LocalStorageDesignRepository().saveCandidate(prepared.candidate);
+      write({ candidate: prepared.candidate, lastOperationStatus: prepared.status });
+    }
+    return prepared.status;
   }
-  const transaction = getCandidateTransaction(validated);
-  if (transaction.operations.length === 0) return "invalid_transaction";
-  const materialized = materializeCandidateTransaction(read, transaction);
-  const status = read().executeTransaction(project, materialized);
-  if (status !== "valid") return status;
-  const revision = read().workingRevisionId ? { id: read().workingRevisionId as string } : persistWorkingRevision(project, read, write);
-  let accepted = validated;
-  const committedById = new Map(materialized.operations.map((operation) => [operation.id, operation]));
-  accepted = { ...accepted, operations: accepted.operations.map((item) => committedById.get(item.operation.id) ? { ...item, operation: committedById.get(item.operation.id) as typeof item.operation } : item) };
-  for (const item of validated.operations) {
-    if (candidateOperationStatus(accepted, item.operation.id) === "pending") accepted = setCandidateOperationStatus(accepted, item.operation.id, "accepted", "valid");
-  }
-  const finalCandidate = finalizeCandidate({ ...accepted, baseRevisionId: revision.id, lastAppliedRevisionId: revision.id }, "accepted");
-  new LocalStorageDesignRepository().saveCandidate(finalCandidate);
-  write({ candidate: finalCandidate, candidatePreviewOpen: false, lastOperationStatus: "valid" });
-  return "valid";
+  const status = read().executeTransaction(project, prepared.materialized, undefined, prepared.candidate, prepared.revisionId);
+  if (status === "valid") writeCommittedCandidate(prepared, read, write);
+  return status;
 }
 
 export function rejectCandidateAction(read: ReadState, write: WriteState) {

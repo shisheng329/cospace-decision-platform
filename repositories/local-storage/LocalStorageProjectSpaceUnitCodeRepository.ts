@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ProjectSpaceUnitCodeRegistry } from "@/domain/types";
-import { allocateProjectSpaceUnitCodes } from "@/engines/placement-code-engine";
+import { resolveProjectSpaceUnitCodes } from "@/engines/placement-code-engine";
 
 export const PROJECT_SPACE_UNIT_CODES_STORAGE_KEY = "cospace.project-space-unit-codes.v1";
 const SCHEMA_VERSION = "1.0.0";
@@ -62,8 +62,8 @@ export class LocalStorageProjectSpaceUnitCodeRepository {
     const mergedBase: ProjectSpaceUnitCodeRegistry = {
       projectId: initial.projectId,
       codeBySpaceUnitId: {
-        ...(stored?.codeBySpaceUnitId ?? {}),
-        ...initial.codeBySpaceUnitId
+        ...initial.codeBySpaceUnitId,
+        ...(stored?.codeBySpaceUnitId ?? {})
       },
       reservedCodes: [...new Set([
         ...initial.reservedCodes,
@@ -72,7 +72,7 @@ export class LocalStorageProjectSpaceUnitCodeRepository {
         ...Object.values(stored?.codeBySpaceUnitId ?? {})
       ])]
     };
-    const resolved = allocateProjectSpaceUnitCodes(mergedBase, [...customUnits, ...referencedUnits]);
+    const resolved = resolveProjectSpaceUnitCodes(mergedBase, [...customUnits, ...referencedUnits]);
     if (stored && sameRegistry(stored, resolved)) return resolved;
     const storage = resolveStorage(this.explicitStorage);
     if (!storage) return resolved;

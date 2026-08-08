@@ -52,6 +52,33 @@ export function allocateProjectSpaceUnitCodes(
     })
   };
 }
+const DTWIN_TEMPLATE_MIGRATION: Record<string, string> = {
+  "arch-health-sport": "P",
+  "arch-business-catering": "Q",
+  "arch-innovation-entrepreneurship": "R",
+  "land-health-sport": "S",
+  "land-business-catering": "T"
+};
+
+export function resolveProjectSpaceUnitCodes(
+  registry: ProjectSpaceUnitCodeRegistry,
+  units: Array<{ id: string; createdAt?: string }>
+): ProjectSpaceUnitCodeRegistry {
+  if (registry.projectId !== "dtwin-student-community") return allocateProjectSpaceUnitCodes(registry, units);
+  const codeBySpaceUnitId = { ...registry.codeBySpaceUnitId };
+  const reserved = new Set([...registry.reservedCodes, ...Object.values(codeBySpaceUnitId)]);
+  for (const unit of units) {
+    const migratedCode = DTWIN_TEMPLATE_MIGRATION[unit.id];
+    if (!migratedCode || codeBySpaceUnitId[unit.id] || reserved.has(migratedCode)) continue;
+    codeBySpaceUnitId[unit.id] = migratedCode;
+    reserved.add(migratedCode);
+  }
+  return allocateProjectSpaceUnitCodes({
+    projectId: registry.projectId,
+    codeBySpaceUnitId,
+    reservedCodes: [...reserved]
+  }, units);
+}
 
 export function hydratePlacementInstanceNumbers(
   placements: PlacedSpaceUnit[],

@@ -94,11 +94,11 @@ type StudioState = {
   historyDepth: number;
   lastOperationStatus: LayoutOperationStatus;
   setInitialLayout: (project: Project, initialPlacedUnits?: PlacedSpaceUnit[], activeLayoutId?: string, workingRevisionId?: string, candidate?: CandidateLayout, nextInstanceNumberBySpaceUnitId?: Record<string, number>, analysisState?: SpatialAnalysisState) => void;
-  setVersionContext: (activeLayoutId: string, workingRevisionId: string) => void;
+  setVersionContext: (activeLayoutId: string, workingRevisionId: string, placedUnits?: PlacedSpaceUnit[], nextInstanceNumberBySpaceUnitId?: Record<string, number>) => void;
   selectSpaceUnit: (spaceUnitId?: string) => void;
   selectPlacedUnit: (placedId?: string) => void;
   setCanvasInteractionMode: (mode: CanvasInteractionMode) => void;
-  executeTransaction: (project: Project, transaction: LayoutTransaction, selectedPlacedId?: string) => LayoutOperationStatus;
+  executeTransaction: (project: Project, transaction: LayoutTransaction, selectedPlacedId?: string, candidate?: CandidateLayout, revisionId?: string) => LayoutOperationStatus;
   placeSpaceUnit: (project: Project, row: number, col: number) => LayoutOperationStatus;
   movePlacedSpaceUnit: (project: Project, placedId: string, row: number, col: number) => LayoutOperationStatus;
   rotateSelectedSpaceUnit: (project: Project) => LayoutOperationStatus;
@@ -288,23 +288,41 @@ function layoutsEqual(left: PlacedSpaceUnit[], right: PlacedSpaceUnit[]) {
 
 function markCandidateStaleForExternalChange(candidate: CandidateLayout | undefined) {
   if (!candidate || !["pending", "partially_accepted"].includes(candidate.status)) return candidate;
-  const stale = { ...normalizeCandidate(candidate), status: "stale" as const, updatedAt: new Date().toISOString() };
-  new LocalStorageDesignRepository().saveCandidate(stale);
-  return stale;
+  return { ...normalizeCandidate(candidate), status: "stale" as const, updatedAt: new Date().toISOString() };
 }
 function applyHistoryStep(direction: "undo" | "redo", project: Project) {
   const beforeState = useStudioStore.getState();
   const current = beforeState.placedUnits;
+  const operationSnapshot = operationHistory.snapshot();
+  const legacySnapshot = legacySnapshotHistory.snapshot();
   const operationStep = direction === "undo" ? operationHistory.undo(current) : operationHistory.redo(current);
   const legacyStep = direction === "undo" ? legacySnapshotHistory.undo(current) : legacySnapshotHistory.redo(current);
-  if (!operationStep || !legacyStep) return;
+  if (!operationStep || !legacyStep) {
+    operationHistory.restore(operationSnapshot);
+    legacySnapshotHistory.restore(legacySnapshot);
+    return;
+  }
   const placedUnits = layoutsEqual(operationStep.placedUnits, legacyStep.placedUnits)
     ? operationStep.placedUnits
     : legacyStep.placedUnits;
   const staleCandidate = markCandidateStaleForExternalChange(beforeState.candidate);
+  let committed: ReturnType<typeof persistWorkingRevisionAfterOperation>;
+  try {
+    committed = persistWorkingRevisionAfterOperation(project, placedUnits, { candidate: staleCandidate });
+  } catch {
+    operationHistory.restore(operationSnapshot);
+    legacySnapshotHistory.restore(legacySnapshot);
+    useStudioStore.setState({ lastOperationStatus: "invalid_transaction" });
+    return;
+  }
+  const committedPlacedUnits = committed.revision.placedUnits;
+  const committedCandidate = committed.candidate ?? staleCandidate;
+  useDecisionAssistantStore.getState().invalidateForLayoutChange();
   useStudioStore.setState({
-    placedUnits,
-    candidate: staleCandidate,
+    placedUnits: committedPlacedUnits,
+    candidate: committedCandidate,
+    nextInstanceNumberBySpaceUnitId: committed.nextInstanceNumberBySpaceUnitId,
+    workingRevisionId: committed.revision.id,
     selectedPlacedId: undefined,
     selectedSpaceUnitId: undefined,
     canvasInteractionMode: "select",
@@ -312,19 +330,22 @@ function applyHistoryStep(direction: "undo" | "redo", project: Project) {
     lastOperationStatus: layoutsEqual(operationStep.placedUnits, legacyStep.placedUnits) ? "valid" : "invalid_transaction",
     ...historyState()
   });
-  scheduleEvaluation(project, placedUnits);
-  const revision = persistWorkingRevisionAfterOperation(project, placedUnits);
-  if (revision) useStudioStore.setState({ workingRevisionId: revision.id });
+  scheduleEvaluation(project, committedPlacedUnits);
   if (operationStep.transaction.operations.some((operation) => operation.kind !== "set-locked")) {
-    triggerDecisionInsight(project, current, placedUnits, { ...operationStep.transaction, id: `${operationStep.transaction.id}-${direction}` }, beforeState.workingRevisionId, revision?.id ?? beforeState.workingRevisionId);
+    triggerDecisionInsight(project, current, committedPlacedUnits, { ...operationStep.transaction, id: `${operationStep.transaction.id}-${direction}` }, beforeState.workingRevisionId, committed.revision.id);
   }
 }
 
-function persistWorkingRevisionAfterOperation(project: Project, placedUnits: PlacedSpaceUnit[]) {
+function persistWorkingRevisionAfterOperation(
+  project: Project,
+  placedUnits: PlacedSpaceUnit[],
+  options: { candidate?: CandidateLayout; revisionId?: string } = {}
+) {
   const state = useStudioStore.getState();
   const repository = new LocalStorageDesignRepository();
   const design = state.activeLayoutId ? repository.getDesignRecord(state.activeLayoutId) : undefined;
-  return repository.saveWorkingRevision({
+  const revision = {
+    id: options.revisionId ?? `revision-${project.id}-${state.activeLayoutId ?? "draft"}-${Date.now()}-${Math.round(Math.random() * 10000)}`,
     projectId: project.id,
     designId: state.activeLayoutId,
     baseVersionId: design?.currentVersionId,
@@ -333,7 +354,18 @@ function persistWorkingRevisionAfterOperation(project: Project, placedUnits: Pla
       visibilityProbes: state.visibilityProbes,
       activeProbeId: state.activeProbeId,
       spatialAnalysisParameters: state.spatialAnalysisParameters
-    }
+    },
+    createdAt: new Date().toISOString()
+  };
+  return repository.commitWorkingLayout({
+    projectId: project.id,
+    designId: state.activeLayoutId,
+    expectedRevisionId: state.workingRevisionId,
+    revision,
+    nextInstanceNumberBySpaceUnitId: state.nextInstanceNumberBySpaceUnitId,
+    draftId: state.activeLayoutId ?? project.id,
+    candidate: options.candidate ?? state.candidate,
+    expectedCandidateUpdatedAt: state.candidate?.updatedAt
   });
 }
 
@@ -365,7 +397,9 @@ function commitTransaction(
   project: Project,
   transaction: LayoutTransaction,
   selectedPlacedId?: string,
-  selectedSpaceUnitId?: string
+  selectedSpaceUnitId?: string,
+  candidateOverride?: CandidateLayout,
+  revisionId?: string
 ): LayoutOperationStatus {
   const beforeState = useStudioStore.getState();
   const before = beforeState.placedUnits;
@@ -374,26 +408,35 @@ function commitTransaction(
     useStudioStore.setState({ lastOperationStatus: result.status });
     return result.status;
   }
-  operationHistory.record(before, result.placedUnits, transaction);
-  legacySnapshotHistory.record(before, result.placedUnits, transaction);
-  const staleCandidate = transaction.source === "candidate"
+  const staleCandidate = candidateOverride ?? (transaction.source === "candidate"
     ? beforeState.candidate
-    : markCandidateStaleForExternalChange(beforeState.candidate);
+    : markCandidateStaleForExternalChange(beforeState.candidate));
+  let committed: ReturnType<typeof persistWorkingRevisionAfterOperation>;
+  try {
+    committed = persistWorkingRevisionAfterOperation(project, result.placedUnits, { candidate: staleCandidate, revisionId });
+  } catch {
+    useStudioStore.setState({ lastOperationStatus: "invalid_transaction" });
+    return "invalid_transaction";
+  }
+  const committedPlacedUnits = committed.revision.placedUnits;
+  const committedCandidate = committed.candidate ?? staleCandidate;
+  useDecisionAssistantStore.getState().invalidateForLayoutChange();
+  operationHistory.record(before, committedPlacedUnits, transaction);
+  legacySnapshotHistory.record(before, committedPlacedUnits, transaction);
   useStudioStore.setState({
-    placedUnits: result.placedUnits,
-    candidate: staleCandidate,
-    nextInstanceNumberBySpaceUnitId: mergePlacementCounters(useStudioStore.getState().nextInstanceNumberBySpaceUnitId, result.placedUnits),
+    placedUnits: committedPlacedUnits,
+    candidate: committedCandidate,
+    nextInstanceNumberBySpaceUnitId: committed.nextInstanceNumberBySpaceUnitId,
+    workingRevisionId: committed.revision.id,
     selectedPlacedId,
     selectedSpaceUnitId,
     contextMenu: { visible: false },
     lastOperationStatus: "valid",
     ...historyState()
   });
-  scheduleEvaluation(project, result.placedUnits);
-  const revision = persistWorkingRevisionAfterOperation(project, result.placedUnits);
-  if (revision) useStudioStore.setState({ workingRevisionId: revision.id });
+  scheduleEvaluation(project, committedPlacedUnits);
   if (transaction.operations.some((operation) => operation.kind !== "set-locked")) {
-    triggerDecisionInsight(project, before, result.placedUnits, transaction, beforeState.workingRevisionId, revision?.id ?? beforeState.workingRevisionId);
+    triggerDecisionInsight(project, before, committedPlacedUnits, transaction, beforeState.workingRevisionId, committed.revision.id);
   }
   return "valid";
 }
@@ -432,10 +475,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const hydratedCandidate = candidate
       ? candidate.baseRevisionId === workingRevisionId
         ? revalidateCandidate(project, placedUnits, candidate)
-        : { ...candidate, status: "stale" as const }
+        : markCandidateStaleForExternalChange(candidate)
       : undefined;
+    if (hydratedCandidate?.status === "stale" && candidate?.status !== "stale") {
+      try {
+        new LocalStorageDesignRepository().saveCandidate(hydratedCandidate);
+      } catch (error) {
+        if (process.env.NODE_ENV !== "production") console.warn("[studio-candidate] could not persist external stale marker", error);
+      }
+    }
     operationHistory.clear();
     legacySnapshotHistory.clear();
+    useDecisionAssistantStore.getState().invalidateForLayoutChange();
     set({
       nextInstanceNumberBySpaceUnitId: hydrated.state.nextBySpaceUnitId,
       placedUnits,
@@ -468,11 +519,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     });
     scheduleEvaluation(project, placedUnits);
   },
-  setVersionContext: (activeLayoutId, workingRevisionId) => set({ activeLayoutId, workingRevisionId }),
+  setVersionContext: (activeLayoutId, workingRevisionId, placedUnits, nextInstanceNumberBySpaceUnitId) => set({ activeLayoutId, workingRevisionId, ...(placedUnits ? { placedUnits } : {}), ...(nextInstanceNumberBySpaceUnitId ? { nextInstanceNumberBySpaceUnitId } : {}) }),
   selectSpaceUnit: (spaceUnitId) => set({ selectedSpaceUnitId: spaceUnitId, selectedPlacedId: undefined, canvasInteractionMode: spaceUnitId ? "place_unit" : "select", visibilityProbeDraft: undefined, visibilityProbeMode: "idle", contextMenu: { visible: false } }),
   selectPlacedUnit: (placedId) => set({ selectedPlacedId: placedId, selectedSpaceUnitId: undefined, canvasInteractionMode: "select", visibilityProbeDraft: undefined, visibilityProbeMode: "idle", contextMenu: { visible: false } }),
   setCanvasInteractionMode: (mode) => set({ canvasInteractionMode: mode, selectedSpaceUnitId: mode === "place_unit" ? get().selectedSpaceUnitId : undefined, visibilityProbeDraft: mode === "visibility_probe_edit" ? get().visibilityProbeDraft : undefined, visibilityProbeMode: mode === "visibility_probe_create" ? "selecting" : mode === "visibility_probe_edit" ? "editing" : "idle", contextMenu: { visible: false } }),
-  executeTransaction: (project, transaction, selectedPlacedId) => commitTransaction(project, transaction, selectedPlacedId),
+  executeTransaction: (project, transaction, selectedPlacedId, candidate, revisionId) => commitTransaction(project, transaction, selectedPlacedId, undefined, candidate, revisionId),
   placeSpaceUnit: (project, row, col) => {
     const selectedSpaceUnitId = get().selectedSpaceUnitId;
     const selectedUnit = project.spaceUnits.find((unit) => unit.id === selectedSpaceUnitId);

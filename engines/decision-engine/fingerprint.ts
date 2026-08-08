@@ -1,29 +1,76 @@
 import type { DecisionContext } from "@/domain/decision";
 
-function canonicalize(value: unknown): string {
+export type DecisionCryptoReadiness = {
+  isSecureContext: boolean | undefined;
+  hasCrypto: boolean;
+  hasSubtle: boolean;
+};
+
+function canonicalize(value: unknown, path = "$", ancestors = new WeakSet<object>()): string | undefined {
   if (value === null) return "null";
-  if (value === undefined) return "undefined";
+  if (value === undefined) return undefined;
   if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new Error("DECISION_FINGERPRINT_NON_FINITE_NUMBER");
+    if (!Number.isFinite(value)) throw new Error(`DECISION_FINGERPRINT_NON_FINITE_NUMBER:${path}`);
     return JSON.stringify(value);
   }
   if (typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
-  if (typeof value === "bigint") return JSON.stringify(`${value}n`);
-  if (Array.isArray(value)) return `[${value.map(canonicalize).join(",")}]`;
-  if (typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonicalize(record[key])}`).join(",")}}`;
+  if (Array.isArray(value)) {
+    if (ancestors.has(value)) throw new Error("DECISION_FINGERPRINT_CIRCULAR_VALUE:" + path);
+    ancestors.add(value);
+    try {
+      const serializedItems: string[] = [];
+      for (let index = 0; index < value.length; index += 1) {
+        if (!(index in value)) throw new Error("DECISION_FINGERPRINT_UNDEFINED_ARRAY_VALUE:" + path + "[" + index + "]");
+        const serialized = canonicalize(value[index], path + "[" + index + "]", ancestors);
+        if (serialized === undefined) throw new Error("DECISION_FINGERPRINT_UNDEFINED_ARRAY_VALUE:" + path + "[" + index + "]");
+        serializedItems.push(serialized);
+      }
+      return "[" + serializedItems.join(",") + "]";
+    } finally {
+      ancestors.delete(value);
+    }
   }
-  throw new Error("DECISION_FINGERPRINT_UNSUPPORTED_VALUE");
+  if (typeof value === "object") {
+    if (ancestors.has(value)) throw new Error("DECISION_FINGERPRINT_CIRCULAR_VALUE:" + path);
+    const record = value as Record<string, unknown>;
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) throw new Error("DECISION_FINGERPRINT_UNSUPPORTED_VALUE:" + path);
+    ancestors.add(value);
+    try {
+      const entries = Object.keys(record).sort().flatMap((key) => {
+        const serialized = canonicalize(record[key], path + "." + key, ancestors);
+        return serialized === undefined ? [] : [[JSON.stringify(key), serialized] as const];
+      });
+      return "{" + entries.map(([key, serialized]) => key + ":" + serialized).join(",") + "}";
+    } finally {
+      ancestors.delete(value);
+    }
+  }
+  if (typeof value === "bigint") throw new Error(`DECISION_FINGERPRINT_UNSUPPORTED_VALUE:${path}`);
+  throw new Error(`DECISION_FINGERPRINT_UNSUPPORTED_VALUE:${path}`);
 }
 
 export function canonicalSerialize(value: unknown): string {
-  return canonicalize(value);
+  const serialized = canonicalize(value);
+  if (serialized === undefined) throw new Error("DECISION_FINGERPRINT_UNDEFINED_ROOT");
+  return serialized;
+}
+
+export function getDecisionCryptoReadiness(): DecisionCryptoReadiness {
+  const cryptoApi = globalThis.crypto;
+  return {
+    isSecureContext: typeof window === "undefined" ? undefined : window.isSecureContext,
+    hasCrypto: Boolean(cryptoApi),
+    hasSubtle: Boolean(cryptoApi?.subtle)
+  };
 }
 
 export async function sha256Fingerprint(value: unknown): Promise<string> {
   const cryptoApi = globalThis.crypto;
-  if (!cryptoApi?.subtle) throw new Error("DECISION_FINGERPRINT_UNAVAILABLE");
+  if (!cryptoApi?.subtle) {
+    const readiness = getDecisionCryptoReadiness();
+    throw new Error(`DECISION_FINGERPRINT_UNAVAILABLE:${JSON.stringify(readiness)}`);
+  }
   const bytes = new TextEncoder().encode(canonicalSerialize(value));
   const digest = await cryptoApi.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");

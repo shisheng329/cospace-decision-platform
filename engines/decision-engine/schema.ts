@@ -1,0 +1,205 @@
+import { z } from "zod";
+import type { DecisionContext, DecisionProposal, DecisionProposalSnapshot } from "@/domain/decision";
+
+const finiteNumber = z.number().finite();
+const localizedTextSchema = z.object({ zh: z.string(), en: z.string() });
+const gridCellSchema = z.object({ row: z.number().int(), col: z.number().int() });
+const placementSchema = z.object({
+  id: z.string().min(1),
+  spaceUnitId: z.string().min(1),
+  row: z.number().int(),
+  col: z.number().int(),
+  rotationDeg: finiteNumber,
+  locked: z.boolean().optional(),
+  instanceNumber: z.number().int().positive().optional()
+});
+const evidenceSchema = z.object({
+  kind: z.enum(["computed", "heuristic", "constraint"]),
+  label: z.string().min(1),
+  value: z.union([z.string(), finiteNumber, z.null()]).optional(),
+  unit: z.string().optional(),
+  before: finiteNumber.nullable().optional(),
+  after: finiteNumber.nullable().optional(),
+  note: z.string().optional()
+});
+const operationSchema = z.discriminatedUnion("kind", [
+  z.object({ id: z.string().min(1), kind: z.literal("add"), placement: placementSchema }),
+  z.object({ id: z.string().min(1), kind: z.literal("remove"), placement: placementSchema }),
+  z.object({ id: z.string().min(1), kind: z.literal("move"), before: placementSchema, after: placementSchema }),
+  z.object({ id: z.string().min(1), kind: z.literal("rotate"), before: placementSchema, after: placementSchema }),
+  z.object({ id: z.string().min(1), kind: z.literal("set-locked"), before: placementSchema, after: placementSchema })
+]);
+const aggregateSchema = z.object({
+  value: finiteNumber.nullable(),
+  unit: z.string(),
+  cellCount: z.number().int().nonnegative()
+});
+const targetAggregateSchema = z.object({
+  targetType: z.enum(["central", "direction", "entrance", "selected-placement", "space-unit"]),
+  label: z.string().min(1),
+  cells: z.array(gridCellSchema),
+  layers: z.record(z.string(), aggregateSchema),
+  global: z.record(z.string(), aggregateSchema),
+  evidence: z.array(evidenceSchema)
+});
+const analysisSummarySchema = z.object({
+  layerId: z.string().min(1),
+  analysisId: z.string().optional(),
+  status: z.string().min(1),
+  formulaVersion: z.string().min(1),
+  inputFingerprint: z.string().min(1),
+  summary: z.record(z.string(), z.union([finiteNumber, z.string(), z.null()])),
+  aggregate: aggregateSchema.optional(),
+  cells: z.array(z.object({ row: z.number().int(), col: z.number().int(), value: finiteNumber })).optional(),
+  intentTargetAggregate: targetAggregateSchema.optional()
+});
+const requestBaselineSchema = z.object({
+  contextFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  layoutFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  analysisSummary: z.array(analysisSummarySchema)
+});
+const legacyRequestBaselineSchema = z.object({
+  contextFingerprint: z.string().min(1),
+  layoutFingerprint: z.string().min(1),
+  analysisSummary: z.array(analysisSummarySchema)
+});
+const visibilityProbeSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().optional(),
+  row: z.number().int(),
+  col: z.number().int(),
+  eyeHeightM: finiteNumber,
+  headingDeg: finiteNumber,
+  horizontalFovDeg: finiteNumber,
+  maxDistanceM: finiteNumber,
+  status: z.enum(["valid", "invalid_occupied", "invalid_restricted", "invalid_outside"]).optional()
+});
+
+export const DecisionContextSchema = z.object({
+  projectId: z.string().min(1),
+  designId: z.string().optional(),
+  workingRevisionId: z.string().min(1),
+  projectVersion: z.string().min(1),
+  placements: z.array(z.object({
+    id: z.string().min(1),
+    spaceUnitId: z.string().min(1),
+    row: z.number().int(),
+    col: z.number().int(),
+    rotationDeg: finiteNumber,
+    locked: z.boolean(),
+    instanceNumber: z.number().int().positive().optional(),
+    displayCode: z.string().regex(/^[A-Z]+(?:[1-9][0-9]*)?$/).optional(),
+    footprint: z.array(gridCellSchema)
+  })),
+  availableSpaceUnits: z.array(z.object({
+    id: z.string().min(1),
+    displayCode: z.string().regex(/^[A-Z]+$/).optional(),
+    name: localizedTextSchema,
+    category: z.string().min(1),
+    footprint: z.object({ w: z.number().int().positive(), h: z.number().int().positive() }),
+    heightM: finiteNumber,
+    rotatable: z.boolean(),
+    metrics: z.record(z.string(), finiteNumber),
+    supportedSimulationLayers: z.array(z.string())
+  })),
+  selectedPlacementId: z.string().optional(),
+  selectedSpaceUnitId: z.string().optional(),
+  grid: z.object({
+    rows: z.number().int().positive(),
+    cols: z.number().int().positive(),
+    cellSizeM: finiteNumber.positive(),
+    northAngleDeg: finiteNumber.optional(),
+    surfaceRevision: z.string().min(1),
+    surfaces: z.array(z.object({
+      row: z.number().int(),
+      col: z.number().int(),
+      surface: z.string(),
+      analysisEnabled: z.boolean(),
+      probeAllowed: z.boolean(),
+      visibilityTraversable: z.boolean()
+    }))
+  }),
+  spatialAnalysisParameters: z.object({
+    sunlight: z.object({ azimuthDeg: finiteNumber, elevationDeg: finiteNumber }),
+    wind: z.object({ directionDeg: finiteNumber, referenceSpeed: finiteNumber }),
+    visibility: z.object({ defaultEyeHeightM: finiteNumber })
+  }),
+  activeVisibilityProbe: visibilityProbeSchema.optional(),
+  allowedOperations: z.array(z.enum(["add", "move", "rotate", "remove", "set-locked"])),
+  constraints: z.object({
+    maxPlacedUnits: z.number().int().nonnegative(),
+    allowedCellCount: z.number().int().nonnegative(),
+    lockedPlacementIds: z.array(z.string().min(1))
+  }),
+  scoringRuleVersion: z.string().min(1),
+  analysisResults: z.array(analysisSummarySchema),
+  intentTargetAggregate: targetAggregateSchema.optional()
+});
+
+export const DecisionProposalSnapshotSchema = z.object({
+  userRequirement: z.string().min(1),
+  summary: z.string(),
+  rationale: z.string(),
+  expectedImpacts: z.array(z.string()),
+  warnings: z.array(z.string()),
+  assumptions: z.array(z.string()),
+  unresolvedConstraints: z.array(z.string()),
+  operations: z.array(z.object({
+    operation: operationSchema,
+    reason: z.string(),
+    expectedImpact: z.string(),
+    risk: z.string(),
+    evidence: z.array(evidenceSchema),
+    assumptions: z.array(z.string())
+  })),
+  intentTargetAggregate: targetAggregateSchema.optional(),
+  schemaVersion: z.literal("1.0.0").optional(),
+  requestBaseline: requestBaselineSchema
+});
+
+const LegacyDecisionProposalSnapshotSchema = DecisionProposalSnapshotSchema.extend({
+  requestBaseline: legacyRequestBaselineSchema
+});
+
+export const DecisionProposalSchema = DecisionProposalSnapshotSchema.extend({
+  schemaVersion: z.literal("1.0.0"),
+  proposalId: z.string().min(1),
+  projectId: z.string().min(1),
+  designId: z.string().optional(),
+  baseRevisionId: z.string().min(1),
+  baseLayoutFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  baseContextFingerprint: z.string().regex(/^[0-9a-f]{64}$/)
+});
+
+export class DecisionSchemaValidationError extends Error {
+  readonly code = "DECISION_SCHEMA_INVALID" as const;
+  constructor(message: string) {
+    super(message);
+    this.name = "DecisionSchemaValidationError";
+  }
+}
+
+function validationMessage(result: { error: z.ZodError }) {
+  return result.error.issues.map((issue) => issue.path.join(".") + ": " + issue.message).join("; ");
+}
+
+export function parseDecisionContext(value: unknown): DecisionContext {
+  const result = DecisionContextSchema.safeParse(value);
+  if (!result.success) throw new DecisionSchemaValidationError(validationMessage(result));
+  return result.data;
+}
+export function parseDecisionProposal(value: unknown): DecisionProposal {
+  const result = DecisionProposalSchema.safeParse(value);
+  if (!result.success) throw new DecisionSchemaValidationError(validationMessage(result));
+  const formalAdd = result.data.operations.find((item) => item.operation.kind === "add" && item.operation.placement.instanceNumber !== undefined);
+  if (formalAdd) throw new DecisionSchemaValidationError("operations.add.placement.instanceNumber: provider proposals cannot allocate formal instance numbers");
+  return result.data;
+}
+
+export function normalizeDecisionProposalSnapshot(value: unknown): DecisionProposalSnapshot {
+  const result = DecisionProposalSnapshotSchema.safeParse(value);
+  if (result.success) return { ...result.data, schemaVersion: "1.0.0" };
+  const legacy = LegacyDecisionProposalSnapshotSchema.safeParse(value);
+  if (legacy.success) return { ...legacy.data, schemaVersion: "1.0.0" };
+  throw new DecisionSchemaValidationError(validationMessage(result));
+}

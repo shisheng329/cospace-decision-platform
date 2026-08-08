@@ -3,12 +3,14 @@ import type {
   DecisionProposal,
   DecisionRequestEnvelope,
   ProposedOperation,
-  LocalDecisionBudget
+  LocalDecisionBudget,
 } from "@/domain/decision";
 import type { LayoutOperation } from "@/domain/layout";
 import type { PlacedSpaceUnit } from "@/domain/types";
 import { fingerprintDecisionContext, fingerprintLayout, sha256Fingerprint } from "./fingerprint";
 import { LOCAL_DECISION_BUDGET } from "@/domain/decision";
+import { parseDecisionContext, parseDecisionProposal } from "./schema";
+import { resolveIntentTarget } from "./intent-target";
 
 export function normalizeRequirement(value: string) {
   return value.trim().replace(/\s+/g, " ");
@@ -56,28 +58,59 @@ export class LocalDecisionProvider implements DecisionProvider {
     const requirement = normalizeRequirement(request.input.normalizedRequirement);
     if (!requirement) throw new Error("DECISION_REQUIREMENT_EMPTY");
     abortIfNeeded(request);
-    const context = request.input.context;
+    const context = parseDecisionContext(request.input.context);
     const layoutFingerprint = await fingerprintLayout(context);
     abortIfNeeded(request);
     const operations: ProposedOperation[] = [];
     const unresolvedConstraints: string[] = [];
     const warnings: string[] = [];
-    let evaluations = 0;
     let inspected = 0;
 
     const occupied = new Set(context.placements.flatMap((placement) => placement.footprint.map((cell) => cellKey(cell.row, cell.col))));
     const legalCells = context.grid.surfaces
-      .filter((cell) => cell.analysisEnabled && (cell.surface === "ground" || cell.surface === "road" || cell.surface === "restricted"))
+      .filter((cell) => cell.analysisEnabled && (cell.surface === "ground" || cell.surface === "road"))
       .sort((a, b) => a.row - b.row || a.col - b.col);
-
+    const intentTarget = resolveIntentTarget(context, requirement);
+    const targetKeys = new Set(intentTarget.cells.map((cell) => cellKey(cell.row, cell.col)));
+    const wantsGreen = includesAny(requirement, ["\u7eff\u5316", "\u7eff\u8272", "\u690d\u7269"]);
+    const greenSummary = context.analysisResults.find((summary) => summary.layerId === "green-ratio");
+    const greenValues = new Map((greenSummary?.cells ?? []).map((cell) => [cellKey(cell.row, cell.col), cell.value]));
+    const greenCellCount = Math.max(1, greenSummary?.aggregate?.cellCount ?? greenSummary?.cells?.length ?? legalCells.length);
+    const footprintCellsFor = (cell: { row: number; col: number }, footprint: { w: number; h: number }) => Array.from({ length: footprint.h }, (_, row) => Array.from({ length: footprint.w }, (_, col) => ({ row: cell.row + row, col: cell.col + col }))).flat();
+    const rankedCells = (unit: { footprint: { w: number; h: number }; metrics?: Record<string, number> }) => legalCells
+      .filter((cell) => !targetKeys.size || targetKeys.has(cellKey(cell.row, cell.col)))
+      .map((cell) => ({ cell, footprintCells: footprintCellsFor(cell, unit.footprint) }))
+      .filter(({ footprintCells }) => footprintCells.every((target) => {
+        const surface = context.grid.surfaces.find((candidate) => candidate.row === target.row && candidate.col === target.col);
+        return Boolean(surface?.analysisEnabled && (surface.surface === "ground" || surface.surface === "road") && !occupied.has(cellKey(target.row, target.col)));
+      }))
+      .slice(0, this.budget.maxPlacementCandidates)
+      .map(({ cell, footprintCells }, index) => {
+        const expectedValue = (unit.metrics?.greenRatio ?? 0) <= 1 ? (unit.metrics?.greenRatio ?? 0) * 100 : unit.metrics?.greenRatio ?? 0;
+        const deltaFor = (cells: Array<{ row: number; col: number }>) => cells.reduce((sum, target) => {
+          const currentValue = greenValues.get(cellKey(target.row, target.col));
+          return typeof currentValue === "number" ? sum + (expectedValue - currentValue) / 100 : sum;
+        }, 0);
+        const targetFootprint = footprintCells.filter((target) => targetKeys.has(cellKey(target.row, target.col)));
+        const targetDelta = wantsGreen
+          ? deltaFor(targetKeys.size ? targetFootprint : footprintCells) / Math.max(1, targetKeys.size ? targetKeys.size : greenCellCount)
+          : 0;
+        const globalDelta = wantsGreen ? deltaFor(footprintCells) / greenCellCount : 0;
+        return { cell, targetDelta, globalDelta, index };
+      })
+      .sort((left, right) => right.targetDelta - left.targetDelta || right.globalDelta - left.globalDelta || left.cell.row - right.cell.row || left.cell.col - right.cell.col || left.index - right.index);
     const explicitRemove = includesAny(requirement, ["删除", "移除", "去掉", "清除"]);
     if (explicitRemove) {
-      const target = context.placements.find((placement) => requirement.includes(placement.id))
-        ?? (context.selectedPlacementId ? context.placements.find((placement) => placement.id === context.selectedPlacementId) : undefined);
+      const requestedCode = requirement.match(/\b[A-Z]+[1-9][0-9]*\b/)?.[0];
+      const codeMatches = requestedCode ? context.placements.filter((placement) => placement.displayCode === requestedCode) : [];
+      const target = requestedCode
+        ? codeMatches.length === 1 ? codeMatches[0] : undefined
+        : context.placements.find((placement) => requirement.includes(placement.id))
+          ?? (context.selectedPlacementId ? context.placements.find((placement) => placement.id === context.selectedPlacementId) : undefined);
       if (!target) {
-        unresolvedConstraints.push("请明确要删除的空间单元。");
+        unresolvedConstraints.push(intentTarget.clarification ?? "\u8bf7\u660e\u786e\u8981\u5220\u9664\u7684\u7a7a\u95f4\u5355\u5143\u3002");
       } else if (target.locked) {
-        warnings.push("选中的空间单元已锁定，不能删除。");
+        unresolvedConstraints.push("\u76ee\u6807\u7a7a\u95f4\u5355\u5143\u5df2\u9501\u5b9a\uff0c\u4e0d\u80fd\u5220\u9664\u3002");
       } else {
         const operationWithoutId: OperationWithoutId = { kind: "remove", placement: {
           id: target.id,
@@ -98,21 +131,21 @@ export class LocalDecisionProvider implements DecisionProvider {
         });
       }
     } else {
-      const wantsGreen = includesAny(requirement, ["绿化", "绿色", "植物"]);
-      const wantsMove = includesAny(requirement, ["优化", "改善", "调整", "日照", "风", "入口", "通行", "效率"]);
+      const wantsMove = includesAny(requirement, ["\u4f18\u5316", "\u6539\u5584", "\u8c03\u6574", "\u65e5\u7167", "\u98ce", "\u5165\u53e3", "\u901a\u884c", "\u6548\u7387"]);
+      if (intentTarget.clarification) unresolvedConstraints.push(intentTarget.clarification);
+      const requestedCode = requirement.match(/\b[A-Z]+[1-9][0-9]*\b/)?.[0];
+      const requestedPlacement = requestedCode ? context.placements.find((placement) => placement.displayCode === requestedCode) : undefined;
+      if (requestedPlacement?.locked) unresolvedConstraints.push("\u76ee\u6807\u7a7a\u95f4\u5355\u5143\u5df2\u9501\u5b9a\uff0c\u8bf7\u9009\u62e9\u5176\u4ed6\u5bf9\u8c61\u6216\u533a\u57df\u3002");
       const landscape = context.availableSpaceUnits.find((unit) => unit.category === "landscape");
       const firstUnlocked = context.placements.find((placement) => !placement.locked);
-      let candidateCell: { row: number; col: number } | undefined;
-      for (const cell of legalCells) {
+      const candidateCells = landscape ? rankedCells(landscape) : [];
+      const evaluatedCandidates = candidateCells.slice(0, this.budget.maxFullAnalysisEvaluations);
+      for (let candidateIndex = 0; candidateIndex < evaluatedCandidates.length; candidateIndex += 1) {
         abortIfNeeded(request);
         inspected += 1;
-        if (inspected > this.budget.maxPlacementCandidates) break;
-        if (!occupied.has(cellKey(cell.row, cell.col))) {
-          candidateCell = { row: cell.row, col: cell.col };
-          break;
-        }
         if (inspected % this.budget.yieldEveryCandidates === 0) await yieldToMainThread();
       }
+      const candidateCell = unresolvedConstraints.length === 0 ? evaluatedCandidates[0]?.cell : undefined;
       if (wantsGreen && landscape && candidateCell && context.allowedOperations.includes("add") && context.placements.length < context.constraints.maxPlacedUnits) {
         const placement = {
           id: await makePlacementId(requirement, landscape.id, candidateCell.row, candidateCell.col),
@@ -152,8 +185,7 @@ export class LocalDecisionProvider implements DecisionProvider {
             instanceNumber: firstUnlocked.instanceNumber
           }
         };
-        evaluations += 1;
-        if (evaluations <= this.budget.maxFullAnalysisEvaluations) {
+
           operations.push({
             operation: await withOperationId(operationWithoutId, requirement),
             reason: "将第一个未锁定单元移动到确定性筛选出的可用网格。",
@@ -162,7 +194,6 @@ export class LocalDecisionProvider implements DecisionProvider {
             evidence: [{ kind: "heuristic", label: "候选网格", value: `${candidateCell.row + 1}-${candidateCell.col + 1}` }],
             assumptions: ["目标网格通过当前布局约束校验。"]
           });
-        }
       } else if (!landscape && wantsGreen) {
         unresolvedConstraints.push("当前项目没有可用的景观单元。");
       } else if (!firstUnlocked && wantsMove) {
@@ -184,7 +215,7 @@ export class LocalDecisionProvider implements DecisionProvider {
     };
     const proposalId = `decision-proposal-${(await sha256Fingerprint(proposalBody)).slice(0, 20)}`;
     abortIfNeeded(request);
-    return {
+    const proposal = {
       proposalId,
       projectId: context.projectId,
       designId: context.designId,
@@ -199,11 +230,14 @@ export class LocalDecisionProvider implements DecisionProvider {
       assumptions: operations.flatMap((item) => item.assumptions),
       unresolvedConstraints,
       operations,
+      intentTargetAggregate: intentTarget.aggregate,
+      schemaVersion: "1.0.0",
       requestBaseline: {
         contextFingerprint: proposalBody.baseContextFingerprint,
         layoutFingerprint,
         analysisSummary: context.analysisResults
       }
     };
+    return parseDecisionProposal(proposal);
   }
 }

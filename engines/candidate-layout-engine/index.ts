@@ -69,18 +69,23 @@ export function revalidateCandidate(project: Project, placedUnits: PlacedSpaceUn
   const normalized = normalizeCandidate(candidate);
   let nextLayout = placedUnits;
   let next = normalized;
+  let changed = false;
   for (const item of normalized.operations) {
     const status = candidateOperationStatus(next, item.operation.id);
     if (status !== "pending" && status !== "invalid") continue;
     const result = applyLayoutTransaction(project, nextLayout, createLayoutTransaction("Validate candidate operation", [item.operation], "candidate"));
     if (!result.ok) {
+      const current = next.operations.find((entry) => entry.operation.id === item.operation.id);
+      changed ||= status !== "invalid" || current?.validationStatus !== result.status;
       next = setCandidateOperationStatus(next, item.operation.id, "invalid", result.status);
       continue;
     }
     nextLayout = result.placedUnits;
+    const current = next.operations.find((entry) => entry.operation.id === item.operation.id);
+    changed ||= status !== "pending" || current?.validationStatus !== "valid";
     next = setCandidateOperationStatus(next, item.operation.id, "pending", "valid");
   }
-  return { ...next, updatedAt: new Date().toISOString() };
+  return { ...next, updatedAt: changed ? new Date().toISOString() : candidate.updatedAt };
 }
 
 export function getCandidateTransaction(candidate: CandidateLayout, operationId?: string) {

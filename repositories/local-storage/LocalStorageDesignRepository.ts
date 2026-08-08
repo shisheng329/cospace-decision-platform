@@ -6,16 +6,17 @@ import type {
   DesignStorageEnvelopeV1,
   DesignVersion,
   DesignVersionSource,
+  DraftInstanceAllocator,
   WorkingLayoutRevision
 } from "@/domain/design";
 import type { DesignActor, SpatialAnalysisState } from "@/domain/design";
 import type { DesignLayout, EvaluationResult, PlacedSpaceUnit } from "@/domain/types";
 import {
   hydratePlacementInstanceNumbers,
-  mergePlacementCounters,
   type PlacementNumberHydrationState
 } from "@/engines/placement-code-engine";
 import { canDeleteDesign } from "@/domain/design-permissions";
+import { normalizeDecisionProposalSnapshot } from "@/engines/decision-engine/schema";
 import { LocalStorageDesignActorRepository } from "./LocalStorageDesignActorRepository";
 
 
@@ -69,6 +70,7 @@ const designSchema = z.object({
   nickname: z.string(),
   role: z.enum(["student", "designer", "manager", "public", "other"]).optional(),
   currentVersionId: z.string().min(1),
+  currentWorkingRevisionId: z.string().optional(),
   origin: z.enum(["local", "migration", "example", "system"]).optional(),
   ownerActorId: z.string().optional(),
   nextInstanceNumberBySpaceUnitId: z.record(z.string(), z.number().int().positive()).optional(),
@@ -101,6 +103,7 @@ const revisionSchema = z.object({
   baseVersionId: z.string().optional(),
   revisionNumber: z.number().int().positive(),
   placedUnits: z.array(placementSchema),
+  instanceNumberSnapshot: z.record(z.string(), z.number().int().positive()).optional(),
   analysisState: z.unknown().optional(),
   createdAt: z.string()
 });
@@ -152,6 +155,12 @@ const envelopeSchema = z.object({
   designs: z.array(designSchema),
   versions: z.array(versionSchema),
   workingRevisions: z.array(revisionSchema),
+  draftInstanceAllocators: z.array(z.object({
+    projectId: z.string().min(1),
+    draftId: z.string().min(1),
+    nextInstanceNumberBySpaceUnitId: z.record(z.string(), z.number().int().positive()),
+    updatedAt: z.string()
+  })).optional(),
   candidates: z.array(candidateSchema),
   pendingCleanup: z.array(cleanupSchema).optional(),
   migration: z.object({
@@ -170,6 +179,7 @@ function emptyEnvelope(): DesignStorageEnvelopeV1 {
     designs: [],
     versions: [],
     workingRevisions: [],
+    draftInstanceAllocators: [],
     candidates: [],
     pendingCleanup: [],
     migration: { attempted: false, migratedCount: 0, skippedCount: 0, issues: [] }
@@ -216,7 +226,64 @@ function clonePlacements(placedUnits: PlacedSpaceUnit[]) {
   return placedUnits.map((placement) => ({ ...placement }));
 }
 
+function normalizeProposalSnapshot(value: unknown): CandidateLayout["decisionProposalSnapshot"] {
+  if (value === undefined) return undefined;
+  try {
+    return normalizeDecisionProposalSnapshot(value);
+  } catch {
+    return undefined;
+  }
+}
 
+function validInstanceNumber(value: number | undefined): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0;
+}
+
+function mergeInstanceCounters(base: Record<string, number>, hint: Record<string, number> | undefined) {
+  const merged = { ...base };
+  Object.entries(hint ?? {}).forEach(([spaceUnitId, value]) => {
+    if (validInstanceNumber(value)) merged[spaceUnitId] = Math.max(merged[spaceUnitId] ?? 1, value);
+  });
+  return merged;
+}
+
+function reconcileAuthoritativePlacements(
+  placedUnits: PlacedSpaceUnit[],
+  previousPlacedUnits: PlacedSpaceUnit[],
+  baseCounter: Record<string, number>
+) {
+  const nextCounter = { ...baseCounter };
+  const previousById = new Map(previousPlacedUnits.map((placement) => [placement.id, placement]));
+  const reconciled = placedUnits.map((placement) => {
+    const previous = previousById.get(placement.id);
+    if (previous?.spaceUnitId === placement.spaceUnitId && validInstanceNumber(previous.instanceNumber)) {
+      nextCounter[placement.spaceUnitId] = Math.max(nextCounter[placement.spaceUnitId] ?? 1, previous.instanceNumber + 1);
+      return { ...placement, instanceNumber: previous.instanceNumber };
+    }
+    const instanceNumber = Math.max(1, nextCounter[placement.spaceUnitId] ?? 1);
+    nextCounter[placement.spaceUnitId] = instanceNumber + 1;
+    return { ...placement, instanceNumber };
+  });
+  return { placedUnits: reconciled, nextCounter };
+}
+
+function synchronizeAcceptedCandidateNumbers(candidate: CandidateLayout, placedUnits: PlacedSpaceUnit[]): CandidateLayout {
+  const placements = new Map(placedUnits.map((placement) => [placement.id, placement]));
+  return {
+    ...candidate,
+    operations: candidate.operations.map((entry) => {
+      const status = candidate.operationStatuses?.[entry.operation.id] ?? entry.state;
+      if (status !== "accepted") return entry;
+      const operation = entry.operation;
+      if (operation.kind === "add" || operation.kind === "remove") {
+        const committed = placements.get(operation.placement.id);
+        return committed ? { ...entry, operation: { ...operation, placement: { ...operation.placement, instanceNumber: committed.instanceNumber } } } : entry;
+      }
+      const committed = placements.get(operation.after.id);
+      return committed ? { ...entry, operation: { ...operation, before: { ...operation.before, instanceNumber: committed.instanceNumber }, after: { ...operation.after, instanceNumber: committed.instanceNumber } } } : entry;
+    })
+  };
+}
 function normalizeTitle(title: string) {
   return title === "Untitled CoSpace layout" || /^\?{3,}$/.test(title) ? "\u672a\u547d\u540d\u65b9\u6848" : title;
 }
@@ -262,6 +329,7 @@ function upgradeEnvelope(parsed: ParsedEnvelope, actorId?: string): DesignStorag
   const workingRevisions = parsed.workingRevisions.map((revision) => ({
     ...revision,
     placedUnits: clonePlacements(revision.placedUnits),
+    instanceNumberSnapshot: revision.instanceNumberSnapshot ? { ...revision.instanceNumberSnapshot } : undefined,
     analysisState: normalizeAnalysisState(revision.analysisState)
   })) as WorkingLayoutRevision[];
   const candidates = parsed.candidates.map((candidate) => {
@@ -269,6 +337,7 @@ function upgradeEnvelope(parsed: ParsedEnvelope, actorId?: string): DesignStorag
     return {
       ...candidate,
       ...(candidate.operations.length > 0 || candidate.operationStatuses ? { operationStatuses } : {}),
+      decisionProposalSnapshot: normalizeProposalSnapshot(candidate.decisionProposalSnapshot),
       operations: candidate.operations.map((entry) => ({ ...entry, operation: { ...entry.operation } }))
     };
   }) as CandidateLayout[];
@@ -305,14 +374,52 @@ function upgradeEnvelope(parsed: ParsedEnvelope, actorId?: string): DesignStorag
       nextInstanceNumberBySpaceUnitId: state.nextBySpaceUnitId
     };
   });
+  const migration: DesignMigrationDiagnostics = {
+    ...parsed.migration,
+    issues: [...parsed.migration.issues]
+  };
+  const recoveryMarkerPrefix = "Recovered allocator authority for design ";
+  const alreadyRecovered = new Set(migration.issues.filter((issue) => issue.startsWith(recoveryMarkerPrefix)).map((issue) => issue.slice(recoveryMarkerPrefix.length)));
+  const recoveredCounters = new Map<string, Record<string, number>>();
+  const recoveredDesigns = designs.map((design) => {
+    if (alreadyRecovered.has(design.id)) {
+      recoveredCounters.set(design.id, { ...design.nextInstanceNumberBySpaceUnitId });
+      return design;
+    }
+    const safeCounter = { ...design.nextInstanceNumberBySpaceUnitId };
+    const mergeNumber = (spaceUnitId: string, value: number | undefined) => {
+      if (typeof value === "number" && Number.isInteger(value) && value > 0) safeCounter[spaceUnitId] = Math.max(safeCounter[spaceUnitId] ?? 1, value);
+    };
+    versions.filter((version) => version.designId === design.id).forEach((version) => version.placedUnits.forEach((placement) => mergeNumber(placement.spaceUnitId, placement.instanceNumber === undefined ? undefined : placement.instanceNumber + 1)));
+    workingRevisions.filter((revision) => revision.designId === design.id).forEach((revision) => {
+      Object.entries(revision.instanceNumberSnapshot ?? {}).forEach(([spaceUnitId, value]) => mergeNumber(spaceUnitId, value));
+      revision.placedUnits.forEach((placement) => mergeNumber(placement.spaceUnitId, placement.instanceNumber === undefined ? undefined : placement.instanceNumber + 1));
+    });
+    candidates.filter((candidate) => candidate.designId === design.id).forEach((candidate) => candidate.operations.forEach((entry) => {
+      const placement = entry.operation.kind === "move" || entry.operation.kind === "rotate" || entry.operation.kind === "set-locked" ? entry.operation.after : entry.operation.placement;
+      mergeNumber(placement.spaceUnitId, placement.instanceNumber === undefined ? undefined : placement.instanceNumber + 1);
+    }));
+    const changed = JSON.stringify(safeCounter) !== JSON.stringify(design.nextInstanceNumberBySpaceUnitId);
+    if (changed) {
+      migration.migratedCount += 1;
+      migration.issues.push(`${recoveryMarkerPrefix}${design.id}`);
+    }
+    recoveredCounters.set(design.id, safeCounter);
+    return changed ? { ...design, nextInstanceNumberBySpaceUnitId: safeCounter } : design;
+  });
+  const recoveredWorkingRevisions = workingRevisions.map((revision) => {
+    const counter = revision.designId ? recoveredCounters.get(revision.designId) : undefined;
+    return counter ? { ...revision, instanceNumberSnapshot: { ...counter } } : revision;
+  });
   return {
     schemaVersion: DESIGN_SCHEMA_VERSION,
-    designs,
+    designs: recoveredDesigns,
     versions,
-    workingRevisions,
+    workingRevisions: recoveredWorkingRevisions,
+    draftInstanceAllocators: (parsed.draftInstanceAllocators ?? []).map((allocator) => ({ ...allocator, nextInstanceNumberBySpaceUnitId: { ...allocator.nextInstanceNumberBySpaceUnitId } })),
     candidates,
     pendingCleanup: parsed.pendingCleanup ?? [],
-    migration: { ...parsed.migration, issues: [...parsed.migration.issues] }
+    migration
   };
 }
 function isPlatformV2Evaluation(value: unknown): value is EvaluationResult {
@@ -327,6 +434,31 @@ function resolveStorage(explicit?: Storage) {
   if (explicit) return explicit;
   return typeof window === "undefined" ? undefined : window.localStorage;
 }
+
+export class DesignRevisionConflictError extends Error {
+  readonly code = "DESIGN_REVISION_CONFLICT" as const;
+  constructor(message = "The working revision changed in another Studio tab.") {
+    super(message);
+    this.name = "DesignRevisionConflictError";
+  }
+}
+
+export type CoordinatedWorkingCommitInput = {
+  projectId: string;
+  designId?: string;
+  expectedRevisionId?: string;
+  revision: Omit<WorkingLayoutRevision, "revisionNumber">;
+  nextInstanceNumberBySpaceUnitId: Record<string, number>;
+  draftId?: string;
+  candidate?: CandidateLayout;
+  expectedCandidateUpdatedAt?: string;
+};
+
+export type CoordinatedWorkingCommitResult = {
+  revision: WorkingLayoutRevision;
+  candidate?: CandidateLayout;
+  nextInstanceNumberBySpaceUnitId: Record<string, number>;
+};
 
 export class LocalStorageDesignRepository {
   private cachedEnvelope?: DesignStorageEnvelopeV1;
@@ -552,12 +684,20 @@ export class LocalStorageDesignRepository {
     const versions = envelope.versions.filter((version) => version.designId === design.designId);
     const versionNumber = versions.reduce((max, version) => Math.max(max, version.versionNumber), 0) + 1;
     const versionId = `version-${design.designId}-${versionNumber}-${Date.now()}`;
-    const currentCounter = {
-      ...(existing?.nextInstanceNumberBySpaceUnitId ?? {}),
-      ...(design.nextInstanceNumberBySpaceUnitId ?? {})
-    };
-    const hydrated = hydratePlacementInstanceNumbers(design.placedUnits, { nextBySpaceUnitId: currentCounter });
-    const nextCounter = mergePlacementCounters(currentCounter, hydrated.placedUnits);
+    const draftAllocator = existing
+      ? undefined
+      : envelope.draftInstanceAllocators.find((allocator) => allocator.projectId === design.projectId && (allocator.draftId === design.designId || allocator.draftId === design.projectId));
+    const currentCounter = existing
+      ? { ...(existing?.nextInstanceNumberBySpaceUnitId ?? {}) }
+      : mergeInstanceCounters(draftAllocator?.nextInstanceNumberBySpaceUnitId ?? {}, design.nextInstanceNumberBySpaceUnitId);
+    const previousRevision = existing
+      ? this.getLatestWorkingRevision(design.projectId, design.designId)
+      : envelope.workingRevisions
+        .filter((revision) => revision.projectId === design.projectId && revision.designId === undefined)
+        .sort((left, right) => right.revisionNumber - left.revisionNumber || right.createdAt.localeCompare(left.createdAt))[0];
+    const reconciled = reconcileAuthoritativePlacements(design.placedUnits, previousRevision?.placedUnits ?? [], currentCounter);
+    const hydrated = { placedUnits: reconciled.placedUnits };
+    const nextCounter = reconciled.nextCounter;
 
     const version: DesignVersion = {
       id: versionId,
@@ -583,6 +723,7 @@ export class LocalStorageDesignRepository {
       nickname: design.nickname,
       role: design.role,
       currentVersionId: versionId,
+      currentWorkingRevisionId: existing?.currentWorkingRevisionId,
       origin: existing?.origin ?? "local",
       ownerActorId: existing?.ownerActorId,
       nextInstanceNumberBySpaceUnitId: nextCounter,
@@ -594,9 +735,95 @@ export class LocalStorageDesignRepository {
       designs: existing
         ? envelope.designs.map((item) => item.id === record.id ? record : item)
         : [record, ...envelope.designs],
-      versions: [...envelope.versions, version]
+      versions: [...envelope.versions, version],
+      draftInstanceAllocators: existing
+        ? envelope.draftInstanceAllocators
+        : envelope.draftInstanceAllocators.filter((allocator) => allocator !== draftAllocator)
     });
     return version;
+  }
+
+  saveDesignWithWorkingRevision(
+    design: DesignLayout,
+    revisionInput: Omit<WorkingLayoutRevision, "id" | "revisionNumber" | "createdAt"> & { id?: string; createdAt?: string },
+    source: DesignVersionSource = "save"
+  ) {
+    const envelope = this.readEnvelope();
+    const existing = envelope.designs.find((item) => item.id === design.designId);
+    if (existing && existing.projectId !== design.projectId) throw new Error("Design belongs to another project.");
+    const versions = envelope.versions.filter((version) => version.designId === design.designId);
+    const versionNumber = versions.reduce((max, version) => Math.max(max, version.versionNumber), 0) + 1;
+    const versionId = `version-${design.designId}-${versionNumber}-${Date.now()}`;
+    const draftAllocator = existing
+      ? undefined
+      : envelope.draftInstanceAllocators.find((allocator) => allocator.projectId === design.projectId && (allocator.draftId === design.designId || allocator.draftId === design.projectId));
+    const currentCounter = existing
+      ? { ...existing.nextInstanceNumberBySpaceUnitId }
+      : mergeInstanceCounters(draftAllocator?.nextInstanceNumberBySpaceUnitId ?? {}, design.nextInstanceNumberBySpaceUnitId);
+    const previousRevision = existing
+      ? this.getLatestWorkingRevision(design.projectId, design.designId)
+      : envelope.workingRevisions
+        .filter((revision) => revision.projectId === design.projectId && revision.designId === undefined)
+        .sort((left, right) => right.revisionNumber - left.revisionNumber || right.createdAt.localeCompare(left.createdAt))[0];
+    const reconciled = reconcileAuthoritativePlacements(design.placedUnits, previousRevision?.placedUnits ?? [], currentCounter);
+    const hydrated = { placedUnits: reconciled.placedUnits };
+    const nextCounter = reconciled.nextCounter;
+    const now = revisionInput.createdAt ?? design.updatedAt;
+    const version: DesignVersion = {
+      id: versionId,
+      designId: design.designId,
+      versionNumber,
+      parentVersionId: existing?.currentVersionId,
+      source,
+      placedUnits: hydrated.placedUnits,
+      evaluationResult: design.evaluationResult,
+      environmentLayers: design.environmentLayers,
+      analysisState: cloneAnalysisState(design.analysisState ?? LEGACY_ANALYSIS_STATE_V1_1),
+      createdAt: design.updatedAt,
+      schemaVersion: DESIGN_SCHEMA_VERSION,
+      projectVersion: design.projectVersion,
+      ruleSetVersion: design.ruleSetVersion,
+      simulationVersion: design.simulationVersion
+    };
+    const matchingRevisions = envelope.workingRevisions.filter((revision) => revision.projectId === design.projectId && revision.designId === design.designId);
+    const revision: WorkingLayoutRevision = {
+      ...revisionInput,
+      id: revisionInput.id ?? `revision-${design.projectId}-${design.designId}-${Date.now()}-${Math.round(Math.random() * 10000)}`,
+      projectId: design.projectId,
+      designId: design.designId,
+      baseVersionId: version.id,
+      revisionNumber: matchingRevisions.reduce((max, item) => Math.max(max, item.revisionNumber), 0) + 1,
+      placedUnits: clonePlacements(hydrated.placedUnits),
+      instanceNumberSnapshot: { ...nextCounter },
+      analysisState: cloneAnalysisState(revisionInput.analysisState ?? design.analysisState ?? LEGACY_ANALYSIS_STATE_V1_1),
+      createdAt: now
+    };
+    const record: Design = {
+      id: design.designId,
+      projectId: design.projectId,
+      title: normalizeTitle(design.title),
+      nickname: design.nickname,
+      role: design.role,
+      currentVersionId: version.id,
+      currentWorkingRevisionId: revision.id,
+      origin: existing?.origin ?? "local",
+      ownerActorId: existing?.ownerActorId,
+      nextInstanceNumberBySpaceUnitId: nextCounter,
+      createdAt: existing?.createdAt ?? design.createdAt,
+      updatedAt: design.updatedAt
+    };
+    this.writeEnvelope({
+      ...envelope,
+      designs: existing
+        ? envelope.designs.map((item) => item.id === record.id ? record : item)
+        : [record, ...envelope.designs],
+      versions: [...envelope.versions, version],
+      workingRevisions: [...envelope.workingRevisions, revision],
+      draftInstanceAllocators: existing
+        ? envelope.draftInstanceAllocators
+        : envelope.draftInstanceAllocators.filter((allocator) => allocator !== draftAllocator)
+    });
+    return { version, revision };
   }
 
   restoreVersion(designId: string, versionId: string, updatedAt = new Date().toISOString()) {
@@ -658,22 +885,62 @@ export class LocalStorageDesignRepository {
     }
   }
 
-  saveWorkingRevision(input: Omit<WorkingLayoutRevision, "id" | "revisionNumber" | "createdAt"> & { createdAt?: string }) {
+  commitWorkingLayout(input: CoordinatedWorkingCommitInput): CoordinatedWorkingCommitResult {
+    const storage = resolveStorage(this.explicitStorage);
     const envelope = this.readEnvelope();
-    const matching = envelope.workingRevisions.filter((revision) =>
-      revision.projectId === input.projectId && revision.designId === input.designId
-    );
+    const matching = envelope.workingRevisions.filter((revision) => revision.projectId === input.projectId && revision.designId === input.designId);
+    const latest = [...matching].sort((left, right) => right.revisionNumber - left.revisionNumber || right.createdAt.localeCompare(left.createdAt))[0];
+    if (storage && input.expectedRevisionId !== undefined && latest?.id !== input.expectedRevisionId) throw new DesignRevisionConflictError();
+    if (envelope.workingRevisions.some((revision) => revision.id === input.revision.id)) throw new DesignRevisionConflictError("The working revision identity is already in use.");
+    const existingDesign = input.designId ? envelope.designs.find((design) => design.id === input.designId) : undefined;
+    const draftId = input.draftId ?? input.projectId;
+    const existingDraft = envelope.draftInstanceAllocators.find((allocator) => allocator.projectId === input.projectId && allocator.draftId === draftId);
+    if (storage && input.expectedCandidateUpdatedAt !== undefined) {
+      const candidate = envelope.candidates.find((item) => item.id === input.candidate?.id);
+      if (!candidate || candidate.updatedAt !== input.expectedCandidateUpdatedAt) throw new DesignRevisionConflictError("The candidate changed in another Studio tab.");
+    }
+    const storedCounter = existingDesign?.nextInstanceNumberBySpaceUnitId ?? existingDraft?.nextInstanceNumberBySpaceUnitId ?? {};
+    const hintedCounter = existingDesign ? { ...storedCounter } : mergeInstanceCounters(storedCounter, input.nextInstanceNumberBySpaceUnitId);
+    const reconciled = reconcileAuthoritativePlacements(input.revision.placedUnits, latest?.placedUnits ?? [], hintedCounter);
     const revisionNumber = matching.reduce((max, revision) => Math.max(max, revision.revisionNumber), 0) + 1;
     const revision: WorkingLayoutRevision = {
-      ...input,
-      id: `revision-${input.projectId}-${input.designId ?? "draft"}-${revisionNumber}-${Date.now()}`,
+      ...input.revision,
       revisionNumber,
-      placedUnits: clonePlacements(input.placedUnits),
-      analysisState: cloneAnalysisState(input.analysisState ?? LEGACY_ANALYSIS_STATE_V1_1),
+      placedUnits: clonePlacements(reconciled.placedUnits),
+      instanceNumberSnapshot: { ...reconciled.nextCounter },
+      analysisState: cloneAnalysisState(input.revision.analysisState ?? LEGACY_ANALYSIS_STATE_V1_1)
+    };
+    const designs = existingDesign
+      ? envelope.designs.map((design) => design.id === existingDesign.id ? { ...design, currentWorkingRevisionId: revision.id, nextInstanceNumberBySpaceUnitId: { ...reconciled.nextCounter }, updatedAt: revision.createdAt } : design)
+      : envelope.designs;
+    const draftInstanceAllocators: DraftInstanceAllocator[] = existingDesign
+      ? envelope.draftInstanceAllocators
+      : [...envelope.draftInstanceAllocators.filter((allocator) => !(allocator.projectId === input.projectId && allocator.draftId === draftId)), { projectId: input.projectId, draftId, nextInstanceNumberBySpaceUnitId: { ...reconciled.nextCounter }, updatedAt: revision.createdAt }];
+    const persistedCandidate = input.candidate ? synchronizeAcceptedCandidateNumbers(input.candidate, reconciled.placedUnits) : undefined;
+    const candidates = persistedCandidate
+      ? envelope.candidates.some((candidate) => candidate.id === persistedCandidate.id)
+        ? envelope.candidates.map((candidate) => candidate.id === persistedCandidate.id ? persistedCandidate : candidate)
+        : [...envelope.candidates, persistedCandidate]
+      : envelope.candidates;
+    this.writeEnvelope({ ...envelope, designs, workingRevisions: [...envelope.workingRevisions, revision], draftInstanceAllocators, candidates });
+    return { revision, candidate: persistedCandidate, nextInstanceNumberBySpaceUnitId: reconciled.nextCounter };
+  }
+  saveWorkingRevision(input: Omit<WorkingLayoutRevision, "id" | "revisionNumber" | "createdAt"> & { createdAt?: string }) {
+    const existingDesign = input.designId ? this.getDesignRecord(input.designId) : undefined;
+    const existingDraft = this.getDraftInstanceAllocator(input.projectId, input.designId ?? input.projectId);
+    const revision: Omit<WorkingLayoutRevision, "revisionNumber"> = {
+      ...input,
+      id: `revision-${input.projectId}-${input.designId ?? "draft"}-${Date.now()}-${Math.round(Math.random() * 10000)}`,
       createdAt: input.createdAt ?? new Date().toISOString()
     };
-    this.writeEnvelope({ ...envelope, workingRevisions: [...envelope.workingRevisions, revision] });
-    return revision;
+    return this.commitWorkingLayout({
+      projectId: input.projectId,
+      designId: input.designId,
+      expectedRevisionId: this.getLatestWorkingRevision(input.projectId, input.designId)?.id,
+      revision,
+      nextInstanceNumberBySpaceUnitId: input.instanceNumberSnapshot ?? existingDesign?.nextInstanceNumberBySpaceUnitId ?? existingDraft?.nextInstanceNumberBySpaceUnitId ?? {},
+      draftId: input.designId ?? input.projectId
+    }).revision;
   }
 
   getLatestWorkingRevision(projectId: string, designId?: string) {
@@ -683,7 +950,12 @@ export class LocalStorageDesignRepository {
       : revisions
         .filter((item) => item.projectId === projectId && item.designId === designId)
         .sort((left, right) => right.revisionNumber - left.revisionNumber)[0];
-    return revision ? { ...revision, placedUnits: clonePlacements(revision.placedUnits), analysisState: cloneAnalysisState(revision.analysisState ?? LEGACY_ANALYSIS_STATE_V1_1) } : undefined;
+    return revision ? { ...revision, placedUnits: clonePlacements(revision.placedUnits), instanceNumberSnapshot: revision.instanceNumberSnapshot ? { ...revision.instanceNumberSnapshot } : undefined, analysisState: cloneAnalysisState(revision.analysisState ?? LEGACY_ANALYSIS_STATE_V1_1) } : undefined;
+  }
+
+  getDraftInstanceAllocator(projectId: string, draftId = projectId) {
+    const allocator = this.readEnvelope().draftInstanceAllocators.find((item) => item.projectId === projectId && item.draftId === draftId);
+    return allocator ? { ...allocator, nextInstanceNumberBySpaceUnitId: { ...allocator.nextInstanceNumberBySpaceUnitId } } : undefined;
   }
 
   saveCandidate(candidate: CandidateLayout) {

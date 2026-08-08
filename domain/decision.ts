@@ -22,11 +22,13 @@ export type DecisionPlacementContext = {
   rotationDeg: number;
   locked: boolean;
   instanceNumber?: number;
+  displayCode?: string;
   footprint: Array<{ row: number; col: number }>;
 };
 
 export type DecisionSpaceUnitContext = {
   id: string;
+  displayCode?: string;
   name: { zh: string; en: string };
   category: string;
   footprint: { w: number; h: number };
@@ -36,6 +38,12 @@ export type DecisionSpaceUnitContext = {
   supportedSimulationLayers: string[];
 };
 
+export type DecisionAnalysisAggregate = {
+  value: number | null;
+  unit: string;
+  cellCount: number;
+};
+
 export type DecisionAnalysisSummary = {
   layerId: string;
   analysisId?: string;
@@ -43,6 +51,18 @@ export type DecisionAnalysisSummary = {
   formulaVersion: string;
   inputFingerprint: string;
   summary: Record<string, number | string | null>;
+  aggregate?: DecisionAnalysisAggregate;
+  intentTargetAggregate?: IntentTargetAggregate;
+  cells?: Array<{ row: number; col: number; value: number }>;
+};
+
+export type IntentTargetAggregate = {
+  targetType: "central" | "direction" | "entrance" | "selected-placement" | "space-unit";
+  label: string;
+  cells: Array<{ row: number; col: number }>;
+  layers: Record<string, DecisionAnalysisAggregate>;
+  global: Record<string, DecisionAnalysisAggregate>;
+  evidence: DecisionEvidence[];
 };
 
 export type DecisionContext = {
@@ -58,6 +78,7 @@ export type DecisionContext = {
     rows: number;
     cols: number;
     cellSizeM: number;
+    northAngleDeg?: number;
     surfaceRevision: string;
     surfaces: Array<{
       row: number;
@@ -78,6 +99,7 @@ export type DecisionContext = {
   };
   scoringRuleVersion: string;
   analysisResults: DecisionAnalysisSummary[];
+  intentTargetAggregate?: IntentTargetAggregate;
 };
 
 export type DecisionContextBundle = {
@@ -122,6 +144,8 @@ export type DecisionProposalSnapshot = {
   assumptions: string[];
   unresolvedConstraints: string[];
   operations: ProposedOperation[];
+  intentTargetAggregate?: IntentTargetAggregate;
+  schemaVersion?: "1.0.0";
   requestBaseline: {
     contextFingerprint: string;
     layoutFingerprint: string;
@@ -134,6 +158,8 @@ export type DecisionAnalysisDelta = {
   before: number | null;
   after: number | null;
   delta: number | null;
+  unit?: string;
+  domain?: readonly [number, number];
 };
 
 export type CandidateAnalysisComparison = {
@@ -141,6 +167,7 @@ export type CandidateAnalysisComparison = {
   projected: DecisionContextBundle;
   projectedPlacedUnits: import("./types").PlacedSpaceUnit[];
   deltas: DecisionAnalysisDelta[];
+  colorDomains: Record<string, readonly [number, number]>;
 };
 
 export type DecisionProposal = DecisionProposalSnapshot & {

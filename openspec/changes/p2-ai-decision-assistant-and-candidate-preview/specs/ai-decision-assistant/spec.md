@@ -1,70 +1,107 @@
+# AI Decision Assistant Specification
+
 ## ADDED Requirements
 
-### Requirement: Deterministic local decision generation
+### Requirement: Formal numbering has one Design authority
 
-The Studio SHALL generate a structured decision proposal from a normalized requirement and the current DecisionContext using a deterministic local provider. Request identifiers and timestamps SHALL be used only for cancellation and audit metadata and SHALL NOT affect proposal business content.
+A saved Design SHALL allocate formal instance numbers only from Design.nextInstanceNumberBySpaceUnitId. A WorkingLayoutRevision SHALL expose number information only as a read-only snapshot. A draft SHALL use an independent persisted DraftInstanceAllocator.
 
-#### Scenario: Equivalent requests produce equivalent proposals
+#### Scenario: A saved Design commits a placement
 
-- **WHEN** the normalized requirement and DecisionContext are equal but request ID or requested time differs
-- **THEN** operation types, targets, coordinates, ordering, rationale, and impact classifications are equal
+- **WHEN** a layout or Candidate is committed for an existing Design
+- **THEN** the repository reads and advances only the Design allocator
+- **AND** the WorkingRevision snapshot and placement numbers agree with that allocator
+- **AND** removing or undoing a placement never decreases the allocator.
 
-#### Scenario: Bounded generation can be cancelled
+#### Scenario: A draft becomes a Design
 
-- **WHEN** a request is cancelled or superseded during candidate search
-- **THEN** the provider stops at a bounded cancellation point
-- **AND** no obsolete proposal is written to the Studio store
+- **WHEN** a draft with used or reserved numbers is first saved
+- **THEN** one Envelope write safely merges the draft allocator and placed-number maximum into the new Design allocator
+- **AND** the draft allocator is removed
+- **AND** later allocations use only the Design allocator.
 
-### Requirement: Asynchronous decision context fingerprint
+#### Scenario: Historical counters disagree
 
-The DecisionContextBuilder SHALL asynchronously produce a canonical SHA-256 context fingerprint using the same Web Crypto and canonical serialization contract in Node and browsers. The fingerprint SHALL include every field that can affect provider output, including selected objects, active probe state, effective analysis parameters, allowed operations, and analysis input/version information.
+- **WHEN** an old Envelope contains inconsistent Design, revision-snapshot, or placement maxima
+- **THEN** one monotonic recovery migration records a diagnostic and safe upper bound
+- **AND** later commits do not treat the snapshot as a second allocator.
 
-#### Scenario: Business context changes invalidate a proposal
+### Requirement: Layout and Candidate persistence is coordinated
 
-- **WHEN** a decision-relevant context field changes
-- **THEN** the context fingerprint changes before a provider call or Candidate commit proceeds
+A formal layout operation SHALL prepare its revision, placement numbers, Candidate state, and allocator update before a single validated Envelope write. Store state, Undo/Redo history, and analysis tasks SHALL advance only after that write succeeds.
 
-#### Scenario: Request metadata and presentation state do not invalidate business context
+#### Scenario: Repository persistence fails
 
-- **WHEN** only request ID, request time, or UI presentation preferences change
-- **THEN** the context fingerprint remains equal
+- **WHEN** the coordinated Envelope write fails
+- **THEN** the previous revision, Candidate, allocator, Store, and history remain unchanged.
 
-### Requirement: Post-operation decision insights
+#### Scenario: Candidate acceptance succeeds
 
-The Studio SHALL show at most three concise DecisionInsights after a committed add, move, rotate, remove, undo, redo, or Candidate acceptance. Insights SHALL use the latest official analysis, SHALL NOT mutate layout or history, and SHALL be discarded when their source revision, fingerprint, transaction, task, or design no longer matches.
+- **WHEN** the user accepts one or all valid Candidate operations
+- **THEN** formal numbers, remaining-operation validation, the new revision context, fingerprints, and Candidate baseline are written together
+- **AND** the Candidate does not become stale merely because its own accepted operation changed the layout.
 
-#### Scenario: New layout work supersedes old insight work
+### Requirement: Decision data is validated and fingerprinted safely
 
-- **WHEN** a new formal transaction is committed while an insight task is pending
-- **THEN** the older task is cancelled or discarded
-- **AND** its result cannot replace feedback for the newer revision
+The runtime SHALL validate DecisionContext, DecisionProposal, and DecisionProposalSnapshot with explicit schemas. Canonical serialization SHALL be deterministic, omit undefined object fields, and reject undefined array fields, non-finite numbers, and unsupported values. Fingerprinting SHALL use the asynchronous Web Crypto SHA-256 contract.
 
-#### Scenario: Candidate review remains visible
+#### Scenario: Invalid provider data is rejected
 
-- **WHEN** a Candidate is being reviewed and an insight completes
-- **THEN** the insight updates only the independent feedback area
-- **AND** the Candidate review remains open and unchanged
+- **WHEN** context or proposal data fails schema or fingerprint validation
+- **THEN** the Provider does not run or persist the result
+- **AND** development diagnostics identify the failing phase without exposing implementation errors in normal UI.
 
-### Requirement: Candidate transaction and status consistency
+#### Scenario: Supported runtime is crypto-ready
 
-Candidate operationStatuses SHALL be the sole persisted operation-state authority. Candidate acceptance SHALL update the layout revision, formal numbering, Candidate baseline, remaining validation, and history through one coordinated repository transaction. Candidate-created revision changes SHALL NOT make the same Candidate stale.
+- **WHEN** Node 22 or the supported local browser is checked
+- **THEN** readiness reports the secure-context, crypto, and subtle states
+- **AND** no alternate hash implementation is used unless a supported environment demonstrably lacks crypto.subtle.
 
-#### Scenario: Accept one operation
+### Requirement: Target-aware deterministic candidate ranking
 
-- **WHEN** the user accepts one valid Candidate operation
-- **THEN** only that operation is committed in one layout transaction
-- **AND** the remaining operations are revalidated against the new current layout and context
+The Provider SHALL preserve global aggregate data and SHALL add a target aggregate whenever a user supplies a clear spatial target. Candidate ranking SHALL compare target-region delta first, then global delta, then deterministic operation and coordinate order.
 
-#### Scenario: External change makes Candidate stale
+#### Scenario: Central green request
 
-- **WHEN** a manual edit, undo/redo, restore, design switch, definition/parameter change, or external-tab update changes the current context
-- **THEN** unfinished Candidate operations are marked stale
+- **WHEN** the user asks to improve green coverage in the central region
+- **THEN** the target cell set is the middle third of eligible analysis cells
+- **AND** a candidate is selected because its target aggregate improves, not only because its whole-site aggregate improves.
 
-### Requirement: Immutable analysis-state migration
+#### Scenario: Unsupported or unsafe target
 
-Historical DesignVersions without analysisState SHALL be upgraded with a fixed versioned legacy snapshot. Migration SHALL create deep-copied normalized objects, preserve historical identity and meaning, and leave the original Envelope and cache unchanged when validation or persistence fails.
+- **WHEN** entrance data is unavailable, a formal display code is unknown or ambiguous, or a target placement is locked
+- **THEN** the Provider returns a clarification and no unsafe operation.
 
-#### Scenario: Template defaults change after migration
+### Requirement: Project display codes are historical and template aware
 
-- **WHEN** project template analysis defaults change after a historical version is migrated
-- **THEN** restoring that historical version still uses its persisted legacy snapshot
+The registry SHALL preserve codes referenced by historical Designs, reserve those codes, and reconcile built-in and custom units deterministically. DTwin P-T SHALL be an explicit checked migration for the current template only; other Projects SHALL use the generic next-available allocator.
+
+#### Scenario: DTwin migration conflicts
+
+- **WHEN** a proposed P-T code is already present in a stored mapping or reserved code
+- **THEN** the historical mapping remains unchanged
+- **AND** the missing unit receives the next safe generic code.
+
+#### Scenario: A historical unit is missing
+
+- **WHEN** a Design references a SpaceUnit no longer in the current library
+- **THEN** its old project code remains reserved and is not assigned to a new unit.
+
+### Requirement: Insight and cross-tab guards preserve user control
+
+Insight, Provider, and Candidate tasks SHALL be cancelled or discarded when their request, revision, context, fingerprint, Candidate baseline, or design no longer matches. External revision and Candidate storage changes SHALL reload the latest layout and stale an unfinished mismatching Candidate.
+
+#### Scenario: A newer tab commits first
+
+- **WHEN** another Studio tab writes a newer revision or Candidate
+- **THEN** the local task cannot overwrite it
+- **AND** the local Store reloads the latest persisted state and clears incompatible history.
+
+### Requirement: Candidate adds do not allocate formal numbers
+
+A Provider add operation SHALL omit a formal instance number. Preview-only number materialization SHALL be separated from successful repository allocation and transaction commit.
+
+#### Scenario: A proposal is parsed
+
+- **WHEN** a proposal contains an add operation with a formal instance number
+- **THEN** schema validation rejects the proposal before Candidate creation.

@@ -3,10 +3,12 @@ import type { SpatialAnalysisState } from "@/domain/design";
 import type { PlacedSpaceUnit, Project } from "@/domain/types";
 import { buildEvaluationContext } from "@/engines/evaluation-context";
 import { getPlacedCells } from "@/engines/geometry-engine";
+import { getPlacementDisplayCode } from "@/engines/placement-code-engine";
 import { evaluateLayoutBundle } from "@/engines/scoring-engine/platform-v2";
 import { resolveGridSurface } from "@/engines/grid-surface-engine";
 import { defaultSpatialAnalysisParameters } from "@/repositories/local-storage/LocalStorageAnalysisRepository";
 import { fingerprintDecisionContext, sha256Fingerprint } from "./fingerprint";
+import { parseDecisionContext } from "./schema";
 
 export type DecisionContextBuildInput = {
   project: Project;
@@ -31,6 +33,18 @@ function heightForUnit(project: Project, unitId: string) {
     return Math.max(max, (item.z ?? 0) + (base?.heightM ?? 0));
   }, 0);
   return Math.max(unit.heightM ?? 0, compositionHeight);
+}
+
+function numericLayerValues(layer: { cells: Array<{ value?: number; magnitude?: number }> }) {
+  return layer.cells.flatMap((cell) => {
+    const value = typeof cell.value === "number" ? cell.value : cell.magnitude;
+    return typeof value === "number" && Number.isFinite(value) ? [value] : [];
+  });
+}
+
+function layerAggregate(layer: { unit: string; cells: Array<{ value?: number; magnitude?: number }> }) {
+  const values = numericLayerValues(layer);
+  return { value: values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null, unit: layer.unit, cellCount: values.length };
 }
 
 export async function buildDecisionContext(input: DecisionContextBuildInput): Promise<DecisionContextBundle> {
@@ -63,6 +77,7 @@ export async function buildDecisionContext(input: DecisionContextBuildInput): Pr
       col: placement.col,
       rotationDeg: placement.rotationDeg,
       locked: placement.locked === true,
+      displayCode: getPlacementDisplayCode(input.project, placement),
       instanceNumber: placement.instanceNumber,
       footprint: unit ? getPlacedCells(unit, placement) : []
     };
@@ -70,6 +85,7 @@ export async function buildDecisionContext(input: DecisionContextBuildInput): Pr
 
   const availableSpaceUnits = input.project.spaceUnits.map((unit) => ({
     id: unit.id,
+    displayCode: input.project.spaceUnitCodeRegistry.codeBySpaceUnitId[unit.id],
     name: unit.name,
     category: unit.category,
     footprint: unit.footprint,
@@ -101,7 +117,12 @@ export async function buildDecisionContext(input: DecisionContextBuildInput): Pr
       unit: layer.unit,
       cellCount: layer.cells.length,
       overallScore: bundle.evaluationResult.overallScore
-    }
+    },
+    aggregate: layerAggregate(layer),
+    cells: layer.cells.flatMap((cell) => {
+      const value = "value" in cell ? cell.value : "magnitude" in cell ? cell.magnitude : undefined;
+      return typeof value === "number" && Number.isFinite(value) ? [{ row: cell.row, col: cell.col, value }] : [];
+    })
   })));
 
   const context: DecisionContext = {
@@ -117,6 +138,7 @@ export async function buildDecisionContext(input: DecisionContextBuildInput): Pr
       rows: input.project.grid.rows,
       cols: input.project.grid.cols,
       cellSizeM: input.project.grid.cellSizeM,
+      northAngleDeg: input.project.site.northAngleDeg,
       surfaceRevision,
       surfaces: surfaces.map((cell) => ({
         row: cell.row,
@@ -139,5 +161,6 @@ export async function buildDecisionContext(input: DecisionContextBuildInput): Pr
     analysisResults: analysisResults.sort((a, b) => a.layerId.localeCompare(b.layerId))
   };
 
-  return { context, contextFingerprint: await fingerprintDecisionContext(context) };
+  const validatedContext = parseDecisionContext(context);
+  return { context: validatedContext, contextFingerprint: await fingerprintDecisionContext(validatedContext) };
 }

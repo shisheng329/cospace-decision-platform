@@ -8,6 +8,7 @@ import type { PlacedSpaceUnit, Project } from "@/domain/types";
 import { buildDecisionContext } from "@/engines/decision-engine/context";
 import { generateDecisionInsights } from "@/engines/decision-engine/insights";
 import { LocalDecisionProvider, normalizeRequirement } from "@/engines/decision-engine/local-provider";
+import { getDecisionCryptoReadiness } from "@/engines/decision-engine/fingerprint";
 
 export type InsightRequestInput = {
   beforePlacedUnits: PlacedSpaceUnit[];
@@ -52,6 +53,7 @@ type AssistantState = {
   clearProposal: () => void;
   restoreProposal: (proposal: DecisionProposal) => void;
   cancelProposal: () => void;
+  invalidateForLayoutChange: () => void;
   requestProposal: (input: ProposalRequestInput) => Promise<void>;
   requestInsight: (project: Project, input: InsightRequestInput) => Promise<void>;
   clearInsights: () => void;
@@ -71,6 +73,22 @@ function isAbortError(error: unknown) {
   return error instanceof DOMException && error.name === "AbortError";
 }
 
+function reportDecisionRuntimeFailure(phase: "context" | "proposal" | "insight", error: unknown) {
+  if (process.env.NODE_ENV === "production") return;
+  console.warn("[decision-runtime]", {
+    phase,
+    readiness: getDecisionCryptoReadiness(),
+    errorName: error instanceof Error ? error.name : "UnknownError",
+    errorMessage: error instanceof Error ? error.message : String(error)
+  });
+}
+
+function productFailureMessage(phase: "proposal" | "insight") {
+  return phase === "proposal"
+    ? "\u6682\u65f6\u65e0\u6cd5\u751f\u6210\u53ef\u6267\u884c\u5efa\u8bae\uff0c\u8bf7\u68c0\u67e5\u5f53\u524d\u5e03\u5c40\u540e\u91cd\u8bd5\u3002"
+    : "\u5f53\u524d\u5e03\u5c40\u7684\u53cd\u9988\u6682\u65f6\u4e0d\u53ef\u7528\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002";
+}
+
 export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
   insights: [],
   insightStatus: "idle",
@@ -85,7 +103,14 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
   setProposalInput: (value) => set({ proposalInput: value }),
   clearProposal: () => set({ proposal: undefined, proposalStatus: "idle", proposalError: undefined }),
   restoreProposal: (proposal) => set({ proposal, proposalStatus: "ready", proposalError: undefined }),
-  cancelProposal: () => { proposalController?.abort(); set({ proposalStatus: "idle", proposalError: undefined }); },
+  cancelProposal: () => { proposalController?.abort(); proposalController = undefined; set({ proposalStatus: "idle", proposalError: undefined, proposal: undefined }); },
+  invalidateForLayoutChange: () => {
+    proposalController?.abort();
+    insightController?.abort();
+    proposalController = undefined;
+    insightController = undefined;
+    set({ insights: [], insightStatus: "idle", insightError: undefined, insightRequestId: undefined, insightSourceRevisionId: undefined, insightSourceContextFingerprint: undefined, insightSourceTransactionId: undefined, proposal: undefined, proposalStatus: "idle", proposalError: undefined });
+  },
   clearInsights: () => {
     insightController?.abort();
     set({ insights: [], insightStatus: "idle", insightError: undefined, insightRequestId: undefined, insightSourceRevisionId: undefined, insightSourceContextFingerprint: undefined, insightSourceTransactionId: undefined });
@@ -98,7 +123,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
     const requestedAt = new Date().toISOString();
     const normalizedRequirement = normalizeRequirement(get().proposalInput);
     if (!normalizedRequirement) {
-      set({ proposal: undefined, proposalStatus: "error", proposalError: "请输入希望改善的空间目标。" });
+      set({ proposal: undefined, proposalStatus: "error", proposalError: "\u8bf7\u8f93\u5165\u5e0c\u671b\u6539\u5584\u7684\u7a7a\u95f4\u76ee\u6807\u3002" });
       return;
     }
     set({ proposalStatus: "calculating", proposalError: undefined, proposal: undefined });
@@ -126,7 +151,8 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       set({ proposal, proposalStatus: "ready", proposalError: undefined });
     } catch (error) {
       if (isAbortError(error)) return;
-      set({ proposal: undefined, proposalStatus: "error", proposalError: error instanceof Error ? error.message : "暂时无法生成建议，请稍后重试。" });
+      reportDecisionRuntimeFailure("proposal", error);
+      set({ proposal: undefined, proposalStatus: "error", proposalError: productFailureMessage("proposal") });
     }
   },
   requestInsight: async (project, input) => {
@@ -185,7 +211,8 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
     } catch (error) {
       if (isAbortError(error)) return;
       if (get().insightRequestId !== requestId) return;
-      set({ insightStatus: "error", insightError: error instanceof Error ? error.message : "空间反馈暂时无法生成。" });
+      reportDecisionRuntimeFailure("insight", error);
+      set({ insightStatus: "error", insightError: productFailureMessage("insight") });
     }
   }
 }));

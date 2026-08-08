@@ -33,6 +33,13 @@ export async function validateCandidateContext(input: {
     reason: !baseRevisionMatches ? "revision" : !layoutMatches ? "layout" : !contextMatches ? "context" : undefined
   } as const;
 }
+function stableAnalysisDomain(project: Project, layerId: string): readonly [number, number] {
+  if (layerId === "green-ratio") return [0, 100];
+  if (layerId === "wind") return [0, 1];
+  if (layerId === "visibility") return [0, 1];
+  const configured = project.simulationRuleSet.layers.find((layer) => layer.id === "sunlight")?.valueRange;
+  return configured && configured.length >= 2 && Number.isFinite(configured[0]) && Number.isFinite(configured[1]) && configured[1] > configured[0] ? [configured[0], configured[1]] : [0, 6];
+}
 export async function compareCandidateAnalysis(input: {
   project: Project;
   candidate: CandidateLayout;
@@ -62,14 +69,17 @@ export async function compareCandidateAnalysis(input: {
   const currentByLayer = new Map(current.context.analysisResults.map((result) => [result.layerId, result]));
   const deltas = projected.context.analysisResults.map((result) => {
     const before = currentByLayer.get(result.layerId);
-    const beforeScore = before?.summary.overallScore;
-    const afterScore = result.summary.overallScore;
+    const beforeScore = before?.aggregate?.value ?? null;
+    const afterScore = result.aggregate?.value ?? null;
     return {
       layerId: result.layerId,
       before: typeof beforeScore === "number" ? beforeScore : null,
       after: typeof afterScore === "number" ? afterScore : null,
-      delta: typeof beforeScore === "number" && typeof afterScore === "number" ? afterScore - beforeScore : null
+      delta: typeof beforeScore === "number" && typeof afterScore === "number" ? afterScore - beforeScore : null,
+      unit: result.aggregate?.unit,
+      domain: stableAnalysisDomain(input.project, result.layerId)
     };
   }).sort((left, right) => left.layerId.localeCompare(right.layerId));
-  return { current, projected, projectedPlacedUnits, deltas } satisfies CandidateAnalysisComparison;
+  const colorDomains = Object.fromEntries(current.context.analysisResults.map((result) => [result.layerId, stableAnalysisDomain(input.project, result.layerId)]));
+  return { current, projected, projectedPlacedUnits, deltas, colorDomains } satisfies CandidateAnalysisComparison;
 }

@@ -73,7 +73,7 @@ describe("P2 candidate review contracts", () => {
     });
     const repository = new LocalStorageDesignRepository();
     repository.saveCandidate(candidate);
-    expect(repository.getActiveCandidate("project-1", "design-1")?.decisionProposalSnapshot).toEqual(proposal);
+    expect(repository.getActiveCandidate("project-1", "design-1")?.decisionProposalSnapshot).toEqual({ ...proposal, schemaVersion: "1.0.0" });
   });
 
   it("allocates a formal number only when an add candidate is accepted and refreshes its fingerprints", async () => {

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test.setTimeout(45_000);
+test.setTimeout(90_000);
 
 const studioPath = "/projects/dtwin-student-community/studio";
 

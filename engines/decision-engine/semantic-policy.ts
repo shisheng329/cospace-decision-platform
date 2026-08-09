@@ -21,10 +21,10 @@ function inferredGoal(request: DecisionAssistantRequestEnvelope): DecisionIntent
 
 function inferSafeRegion(request: DecisionAssistantRequestEnvelope) {
   if (/中间|中央|中心|middle|central|center/i.test(request.message) && hasRegion(request, "central")) {
-    return { regionId: "central", description: "“中间”按当前场地的中央区域理解。" };
+    return { regionId: "central", description: request.semanticContext.locale === "zh" ? "“中间”按当前场地的中央区域理解。" : "“Middle” means the current site's central region." };
   }
   if (/这里|附近|周边|\bhere\b|nearby/i.test(request.message) && request.semanticContext.selection && hasRegion(request, "selected-neighborhood")) {
-    return { regionId: "selected-neighborhood", description: `“这里”按当前选中对象 ${request.semanticContext.selection.displayCode} 附近理解。` };
+    return { regionId: "selected-neighborhood", description: request.semanticContext.locale === "zh" ? `“这里”按当前选中对象 ${request.semanticContext.selection.displayCode} 附近理解。` : `“Here” means the area near the selected object ${request.semanticContext.selection.displayCode}.` };
   }
   return undefined;
 }
@@ -48,7 +48,9 @@ export function applyMinimalClarificationPolicy(response: AssistantDecisionRespo
   const goals = draft.goals.length > 0 ? draft.goals.map((item, index) => index === 0 && !item.regionId ? { ...item, regionId: inferredRegion.regionId } : item) : goal ? [{ ...goal, regionId: inferredRegion.regionId }] : [];
   return {
     type: "intent",
-    message: response.message,
+    message: request.semanticContext.locale === "zh"
+      ? `我将采用一个安全的当前语境解释：${inferredRegion.description}`
+      : `I will use a safe interpretation from the current context: ${inferredRegion.description}`,
     executableRequested: explicitAdjustmentRequest(request.message),
     evidenceRefs: [],
     claims: [],

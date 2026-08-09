@@ -21,15 +21,15 @@
 
 ## P2.4-3: Studio conversation experience
 
-- [ ] Render answer, clarification, non-executable intent, Candidate, failure, retry, cancel, and explicit basic-parser states without duplicate messages.
-- [ ] Add the compact remote-AI data explanation and product-safe unavailable wording.
-- [ ] Add locally generated dynamic examples and natural-language placeholder; example selection fills but does not submit.
-- [ ] Answer capability questions from the local catalog and expose unsupported geometry/form boundaries.
-- [ ] Add component and same-origin mocked E2E coverage for conversational interpretation, CTA planning, stale results, destructive confirmation, network boundaries, and Console/page errors.
+- [x] Render answer, clarification, non-executable intent, Candidate, failure, retry, cancel, and explicit basic-parser states without duplicate messages.
+- [x] Add the compact remote-AI data explanation and product-safe unavailable wording.
+- [x] Add locally generated dynamic examples and natural-language placeholder; example selection fills but does not submit.
+- [x] Answer capability questions from the local catalog and expose unsupported geometry/form boundaries.
+- [x] Add component and same-origin mocked E2E coverage for conversational interpretation, CTA planning, stale results, destructive confirmation, network boundaries, and Console/page errors.
 
 ## P2.4-4: verification and manual gate
 
-- [ ] Run Node 22.23.1 typecheck, lint, unit, component, Fallow, E2E, independent build, strict OpenSpec validation, and diff/status checks.
-- [ ] Create the three planned local implementation commits without archiving, pushing, opening a PR, or starting P3/P4.
+- [x] Run Node 22.23.1 typecheck, lint, unit, component, Fallow, E2E, independent build, strict OpenSpec validation, and diff/status checks.
+- [x] Create the three planned local implementation commits without archiving, pushing, opening a PR, or starting P3/P4.
 - [ ] If a local ignored key exists, run the bounded real-model acceptance matrix; otherwise ask the user to configure `.env.local` without sharing the key.
 - [ ] Complete P2.4 manual acceptance only after the user explicitly says `P2.4人工验收通过，可以归档OpenSpec`.

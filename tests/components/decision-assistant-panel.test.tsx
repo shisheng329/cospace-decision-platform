@@ -19,7 +19,14 @@ describe("DecisionAssistantPanel", () => {
     project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
     window.localStorage.clear();
     useStudioStore.setState({ placedUnits: [], activeLayoutId: undefined, workingRevisionId: undefined, candidate: undefined, candidatePreviewOpen: false, hoveredCandidateOperationId: undefined, acceptCandidateOperationAsync: originalAcceptCandidateOperationAsync, visibilityProbes: [], activeProbeId: undefined, spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } } });
-    useDecisionAssistantStore.setState({ insights: [], insightStatus: "idle", insightError: undefined, proposalInput: "", proposal: undefined, proposalStatus: "idle", proposalError: undefined });
+    useDecisionAssistantStore.setState({
+      insights: [], insightStatus: "idle", insightError: undefined,
+      proposalInput: "", proposal: undefined, proposalStatus: "idle", proposalError: undefined,
+      interpreterMode: "natural", interactionStatus: "idle", assistantResponse: undefined,
+      assistantEvidenceCatalog: [], conversation: [], retainedIntent: undefined,
+      retainedIntentBaseline: undefined, retainedIntentRequirement: undefined,
+      destructiveIntentState: undefined, modelUnavailable: false
+    });
   });
   afterEach(cleanup);
 
@@ -49,7 +56,7 @@ describe("DecisionAssistantPanel", () => {
     fireEvent.change(input, { target: { value: "提高中央区域绿化" } });
     expect(useDecisionAssistantStore.getState().proposalInput).toBe("提高中央区域绿化");
     expect(screen.getByTestId("decision-insights")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "生成建议" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "发送给助手" })).toBeEnabled();
   });
 
   it("renders analysis and clarification as distinct non-Candidate states without duplicate fallback text", () => {
@@ -75,6 +82,43 @@ describe("DecisionAssistantPanel", () => {
     useDecisionAssistantStore.setState({ insights: [{ insightId: "adjustment-insight", severity: "attention", title: "布局已移动", description: "已刷新", evidence: [], suggestedIntent: "改善移动后位置", suggestedIntentMode: "adjustment", relatedPlacementIds: [] }] });
     render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
     expect(screen.getByRole("button", { name: "查看调整建议" })).toBeInTheDocument();
+  });
+
+  it("renders natural-language answer, clarification, retained-intent CTA, evidence, and local examples", () => {
+    useDecisionAssistantStore.setState({
+      assistantResponse: { type: "answer", message: "环境品质是当前较弱的维度。", evidenceRefs: ["ev_dimension_environment"], claims: [{ evidenceId: "ev_dimension_environment", claimType: "weakness" }] },
+      assistantEvidenceCatalog: [{ evidenceId: "ev_dimension_environment", kind: "dimension", label: "环境品质", value: 61.2 }]
+    });
+    const view = render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    expect(screen.getByTestId("assistant-response-answer")).toHaveTextContent("环境品质是当前较弱的维度");
+    expect(screen.getByTestId("assistant-evidence")).toHaveTextContent("61.2");
+    expect(screen.getByTestId("assistant-local-examples").querySelectorAll("button")).toHaveLength(4);
+    fireEvent.click(screen.getAllByTestId("assistant-local-examples")[0].querySelectorAll("button")[0]);
+    expect(useDecisionAssistantStore.getState().proposalInput).not.toBe("");
+
+    useDecisionAssistantStore.setState({ assistantResponse: { type: "clarification", message: "你想移动哪个单元？", missingFields: ["displayCode"], assumptions: [] } });
+    view.rerender(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    expect(screen.getByTestId("assistant-response-clarification")).toHaveTextContent("你想移动哪个单元");
+
+    useDecisionAssistantStore.setState({
+      assistantResponse: {
+        type: "intent", message: "我将中间理解为中央区域。", executableRequested: false,
+        evidenceRefs: [], claims: [], assumptions: [{ description: "中间指中央区域", requiresConfirmation: false }],
+        intent: { mode: "optimize", goals: [], regionIds: ["central"], referencedDisplayCodes: [], protectedDisplayCodes: [], forbiddenOperations: ["remove"], preferredOperations: ["move"], spaceUnitReferences: [] }
+      },
+      retainedIntent: { mode: "optimize", goals: [], regionIds: ["central"], referencedDisplayCodes: [], protectedDisplayCodes: [], forbiddenOperations: ["remove"], preferredOperations: ["move"], spaceUnitReferences: [] }
+    });
+    view.rerender(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    expect(screen.getByTestId("assistant-response-intent")).toHaveTextContent("中央区域");
+    expect(screen.getByTestId("assistant-plan-intent")).toBeEnabled();
+  });
+
+  it("shows the compact data notice and requires an explicit basic-parser action", () => {
+    useDecisionAssistantStore.setState({ modelUnavailable: true, proposalError: "自然语言助手暂时不可用。" });
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "查看AI数据说明" }));
+    expect(screen.getByTestId("assistant-data-notice")).toHaveTextContent("仅发送理解需求所需的方案摘要");
+    expect(screen.getByTestId("assistant-use-basic")).toHaveTextContent("使用基础解析");
   });
 
   it("releases Candidate busy state after an unexpected rejection and links keyboard focus to its Ghost", async () => {

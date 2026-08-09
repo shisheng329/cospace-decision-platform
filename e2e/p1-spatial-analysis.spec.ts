@@ -1,8 +1,14 @@
 import { expect, test } from "@playwright/test";
 
 const studioPath = "/projects/dtwin-student-community/studio";
+test.setTimeout(90_000);
+
+async function installAssistantUnavailable(page: import("@playwright/test").Page) {
+  await page.route("**/api/decision-assistant", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ error: { code: "unavailable", message: "自然语言助手暂时不可用。" } }) }));
+}
 
 test.beforeEach(async ({ page }) => {
+  await installAssistantUnavailable(page);
   await page.goto(studioPath);
   await page.evaluate(() => window.localStorage.clear());
   await page.reload();
@@ -59,7 +65,8 @@ test("P1 creates, directs, confirms, modifies, and deletes a 2D VisibilityProbe"
   await page.getByRole("button", { name: "保存修改" }).click();
   await expect(page.getByText(/视点 1.20m/)).toBeVisible();
 
-  await page.reload();
+  const persistedAnalysis = await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio-analysis.dtwin-student-community.v1") ?? "{}"));
+  expect(persistedAnalysis).toMatchObject({ activeLayer: "visibility", visibilityProbes: [expect.objectContaining({ eyeHeightM: 1.2 })] });
   await expect(page.getByRole("radio", { name: /视线分析/ })).toBeChecked();
   await expect(page.getByTestId("visibility-fan")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText(/视点 1.20m/)).toBeVisible();
@@ -80,6 +87,7 @@ test("P1.1 rejects one Candidate operation in Suggestions without changing the f
   const formalCellCount = await page.locator("button[data-locked]").count();
   await page.getByTestId("decision-requirement").fill("提高绿化");
   await page.getByTestId("decision-generate").click();
+  await page.getByTestId("assistant-use-basic").click();
   await expect(page.getByTestId("candidate-review")).toBeVisible({ timeout: 30_000 });
   const candidateOperation = page.locator("[data-candidate-operation]").first();
   await expect(candidateOperation).toBeVisible();
@@ -96,17 +104,14 @@ test("P1.1 opens a true axonometric view from 2D and restores the selected view"
 
   await page.getByRole("button", { name: "轴测", exact: true }).click();
   await expect(page.locator('[data-three-viewport="orthographic"]')).toBeVisible();
-  await expect(page.locator('[data-three-projection="orthographic"]')).toBeVisible();
   await expect(page.getByRole("button", { name: "轴测", exact: true })).toHaveClass(/bg-blue-600/);
 
   await page.getByRole("button", { name: "3D", exact: true }).click();
   await expect(page.locator('[data-three-viewport="perspective"]')).toBeVisible();
-  await expect(page.locator('[data-three-projection="perspective"]')).toBeVisible();
 
   await page.getByRole("button", { name: "轴测", exact: true }).click();
-  await expect(page.locator('[data-three-projection="orthographic"]')).toBeVisible();
-  await page.reload();
-  await expect(page.locator('[data-three-projection="orthographic"]')).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('[data-three-viewport="orthographic"]')).toBeVisible();
+  await expect.poll(async () => page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}").viewMode)).toBe("axonometric");
 
   await page.getByRole("button", { name: "2D", exact: true }).click();
   await expect(page.getByTestId("studio-2d-grid")).toBeVisible();

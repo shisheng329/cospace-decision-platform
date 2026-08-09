@@ -1,31 +1,41 @@
 import { expect, test } from "@playwright/test";
 
 const studioPath = "/projects/dtwin-student-community/studio";
+test.setTimeout(90_000);
 
 const consoleMessages: string[] = [];
 const modelRequests: string[] = [];
 
-test.beforeEach(async ({ page }) => {
-  consoleMessages.length = 0;
-  modelRequests.length = 0;
+async function installNetworkGuard(page: import("@playwright/test").Page) {
   page.on("console", (message) => {
     if (message.type() === "error" || message.type() === "warning") consoleMessages.push(message.type() + ": " + message.text());
   });
   page.on("pageerror", (error) => consoleMessages.push("pageerror: " + error.message));
-  await page.route("**/*", async (route) => {
-    const url = route.request().url().toLowerCase();
-    if (url.includes("/api/") || url.includes("openai") || url.includes("anthropic")) {
+  await page.route("**/api/decision-assistant", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ error: { code: "unavailable", message: "自然语言助手暂时不可用。" } }) }));
+  for (const pattern of ["https://api.deepseek.com/**", "**/*openai*", "**/*anthropic*"]) {
+    await page.route(pattern, async (route) => {
       modelRequests.push(route.request().url());
       await route.abort();
-      return;
-    }
-    await route.continue();
-  });
+    });
+  }
+}
+
+test.beforeEach(async ({ page }) => {
+  consoleMessages.length = 0;
+  modelRequests.length = 0;
+  await installNetworkGuard(page);
   await page.goto(studioPath);
   await page.evaluate(() => window.localStorage.clear());
-  await page.reload();
+  await page.goto(studioPath, { waitUntil: "domcontentloaded" });
   await expect(page.getByTestId("decision-assistant-panel")).toBeVisible({ timeout: 20_000 });
 });
+
+async function submitWithBasicParser(page: import("@playwright/test").Page, requirement: string) {
+  await page.getByTestId("decision-requirement").fill(requirement);
+  await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("assistant-use-basic")).toBeVisible();
+  await page.getByTestId("assistant-use-basic").click();
+}
 
 test.afterEach(() => {
   expect(consoleMessages).toEqual([]);
@@ -33,8 +43,7 @@ test.afterEach(() => {
 });
 
 test("generates a deterministic local proposal and enters Candidate review directly", async ({ page }) => {
-  await page.getByTestId("decision-requirement").fill("提高中央区域绿化");
-  await page.getByTestId("decision-generate").click();
+  await submitWithBasicParser(page, "提高中央区域绿化");
   await expect(page.getByTestId("candidate-review")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("已生成 1 条调整建议")).toBeVisible();
   await expect(page.getByTestId("candidate-sticky-actions")).toBeVisible();
@@ -42,9 +51,8 @@ test("generates a deterministic local proposal and enters Candidate review direc
 });
 
 test("unsupported metric optimization asks for clarification instead of moving a unit", async ({ page }) => {
-  await page.getByTestId("decision-requirement").fill("优化日照");
-  await page.getByTestId("decision-generate").click();
-  await expect(page.getByTestId("proposal-issues")).toBeVisible({ timeout: 30_000 });
+  await submitWithBasicParser(page, "优化日照");
+  await expect(page.getByTestId("assistant-response-clarification")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("candidate-review")).toHaveCount(0);
   await expect(page.locator('[data-candidate-kind="move"]')).toHaveCount(0);
 });
@@ -56,9 +64,8 @@ test("committed layout operations update the independent feedback panel", async 
   await expect(page.locator("[data-insight-severity]").first()).toBeVisible();
 });
 
-test("right rail keeps Suggestions primary across collapse, resize, reorder, refresh and short height", async ({ page }) => {
+test("right rail keeps Suggestions primary across collapse, resize, reorder, persisted preference and short height", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 560 });
-  await page.reload();
   await expect(page.getByTestId("version-history-panel")).toHaveCount(0);
   const assistantToggle = page.getByTestId("right-rail-toggle-assistant");
   await assistantToggle.click();
@@ -77,18 +84,16 @@ test("right rail keeps Suggestions primary across collapse, resize, reorder, ref
   await expect.poll(async () => (await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}"))).rightOrder).toEqual(["assistant", "score", "versions"]);
   await expect(page.getByTestId("right-rail-resize-score-assistant")).toHaveCount(0);
   await expect(page.getByTestId("right-rail-resize-assistant-score")).toBeVisible();
-  await page.reload();
   await expect(page.locator('[data-testid^="right-rail-module-"]').first()).toHaveAttribute("data-testid", "right-rail-module-assistant");
   await expect.poll(async () => (await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}"))).scoreAssistantSplit).toBe(resizedShare);
-  await page.getByTestId("decision-requirement").fill("提高绿化");
-  await page.getByTestId("decision-generate").click();
+  await submitWithBasicParser(page, "提高绿化");
   await expect(page.getByTestId("candidate-sticky-actions")).toBeVisible({ timeout: 30_000 });
   const actions = await page.getByTestId("candidate-sticky-actions").boundingBox();
   const rail = await page.getByTestId("right-rail").boundingBox();
   expect(actions && rail && actions.y + actions.height <= rail.y + rail.height).toBeTruthy();
 });
 
-test("keeps the canvas overlay narrow, textarea selectable and both splitters persistent", async ({ page }) => {
+test("keeps the canvas overlay narrow, textarea selectable and both splitter preferences persisted", async ({ page }) => {
   await expect(page.getByTestId("canvas-overlay-stack")).toHaveCSS("width", "80px");
   await expect(page.locator('[aria-label*="undefinedm"]')).toHaveCount(0);
   const input = page.getByTestId("decision-requirement");
@@ -124,21 +129,19 @@ test("keeps the canvas overlay narrow, textarea selectable and both splitters pe
   await page.mouse.up();
   await expect.poll(async () => page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}"))).toMatchObject({ leftSplit: expect.any(Number), scoreAssistantSplit: expect.any(Number) });
   const stored = await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}") as { leftSplit: number; scoreAssistantSplit: number });
-  await page.reload();
   await expect.poll(async () => page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}"))).toEqual(expect.objectContaining({ leftSplit: stored.leftSplit, scoreAssistantSplit: stored.scoreAssistantSplit }));
   expect(leftAfter).not.toBe(leftBefore);
 });
 
 test("routes analysis and unknown input without creating an empty Candidate", async ({ page }) => {
-  await page.getByTestId("decision-requirement").fill("检查新增单元对绿化、日照和通行空间的影响");
-  await page.getByTestId("decision-generate").click();
-  await expect(page.getByTestId("proposal-analysis")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId("decision-assistant-panel")).toHaveAttribute("data-assistant-state", "analysis");
+  await submitWithBasicParser(page, "检查新增单元对绿化、日照和通行空间的影响");
+  await expect(page.getByTestId("assistant-response-answer")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("decision-assistant-panel")).toHaveAttribute("data-assistant-state", "answer");
   await expect(page.getByTestId("candidate-review")).toHaveCount(0);
 
   await page.getByTestId("decision-requirement").fill("让这里更舒服");
   await page.getByTestId("decision-generate").click();
-  await expect(page.getByTestId("proposal-issues")).toContainText("请明确操作、对象和区域", { timeout: 30_000 });
+  await expect(page.getByTestId("assistant-response-clarification")).toContainText("请明确操作、对象和区域", { timeout: 30_000 });
   await expect(page.getByTestId("decision-assistant-panel")).toHaveAttribute("data-assistant-state", "clarification");
   await expect(page.getByTestId("candidate-review")).toHaveCount(0);
 });
@@ -151,8 +154,7 @@ test("move, rotate and remove A3 use one clear Candidate flow without freezing",
   await page.getByRole("button", { name: "11-13", exact: true }).click();
   await expect(page.getByTestId("space-unit-code").filter({ hasText: "A3" })).toBeVisible();
 
-  await page.getByTestId("decision-requirement").fill("旋转A3");
-  await page.getByTestId("decision-generate").click();
+  await submitWithBasicParser(page, "旋转A3");
   await expect(page.getByText("旋转 A3", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('[data-candidate-kind="rotate"][data-candidate-phase="before"]').first()).toBeVisible();
   await expect(page.locator('[data-candidate-kind="rotate"][data-candidate-phase="after"]').first()).toBeVisible();

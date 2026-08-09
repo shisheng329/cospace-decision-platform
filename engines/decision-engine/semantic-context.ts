@@ -129,3 +129,29 @@ export function isCapabilityQuestion(message: string) {
   const normalized = message.trim().toLocaleLowerCase();
   return ["你能帮我做什么", "我可以输入什么", "你可以怎么帮我", "智能建议可以做什么", "what can you do", "what can i ask", "how can you help"].some((phrase) => normalized.includes(phrase));
 }
+
+export function buildLocalAssistantExamples(input: {
+  locale: AssistantLocale;
+  selectedDisplayCode?: string;
+  weakestDimensionLabel?: string;
+  hasGreenAnalysis: boolean;
+}) {
+  if (input.locale === "zh") {
+    return [
+      input.weakestDimensionLabel
+        ? `这个方案的${input.weakestDimensionLabel}哪里最需要改善？`
+        : "这个方案目前最需要改善的是什么？",
+      input.hasGreenAnalysis ? "中央区域有点拥挤，帮我看看怎么优化，同时尽量保留绿化。" : "中央区域有点拥挤，帮我看看怎么优化。",
+      input.selectedDisplayCode ? `${input.selectedDisplayCode}现在的位置合适吗？` : "你能帮我做什么？",
+      input.selectedDisplayCode ? `把${input.selectedDisplayCode}移到更适合的位置。` : "帮我增加一个适合当前方案的景观单元。"
+    ];
+  }
+  return [
+    input.weakestDimensionLabel
+      ? `Where does this scheme most need to improve its ${input.weakestDimensionLabel}?`
+      : "What most needs improvement in this scheme?",
+    input.hasGreenAnalysis ? "The central area feels crowded. Explore improvements while preserving greenery." : "The central area feels crowded. Explore how to improve it.",
+    input.selectedDisplayCode ? `Is ${input.selectedDisplayCode} in a suitable location?` : "What can you help me with?",
+    input.selectedDisplayCode ? `Move ${input.selectedDisplayCode} to a more suitable location.` : "Add a landscape unit that suits the current scheme."
+  ];
+}

@@ -7,6 +7,7 @@ import type {
   AssistantLocale,
   DecisionAssistantRequestEnvelope,
   DecisionConversationMessage,
+  DecisionEvidenceCatalogItem,
   DecisionIntent,
   DestructiveIntentState
 } from "@/domain/decision-assistant";
@@ -76,6 +77,7 @@ type AssistantState = {
   interpreterMode: "natural" | "basic";
   interactionStatus: AssistantInteractionStatus;
   assistantResponse?: AssistantDecisionResponse;
+  assistantEvidenceCatalog: DecisionEvidenceCatalogItem[];
   conversation: DecisionConversationMessage[];
   retainedIntent?: DecisionIntent;
   retainedIntentBaseline?: DecisionAssistantRequestIdentity;
@@ -177,6 +179,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
   interpreterMode: "natural",
   interactionStatus: "idle",
   assistantResponse: undefined,
+  assistantEvidenceCatalog: [],
   conversation: [],
   retainedIntent: undefined,
   retainedIntentBaseline: undefined,
@@ -191,6 +194,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
     activeAssistantIdentity = undefined;
     set({
       assistantResponse: undefined,
+      assistantEvidenceCatalog: [],
       conversation: [],
       retainedIntent: undefined,
       retainedIntentBaseline: undefined,
@@ -221,6 +225,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
     });
   },
   invalidateForLayoutChange: () => {
+    const assistantRequestWasActive = get().interactionStatus === "interpreting" || get().interactionStatus === "planning";
     proposalController?.abort();
     insightController?.abort();
     proposalController = undefined;
@@ -235,10 +240,11 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       insightSourceContextFingerprint: undefined,
       insightSourceTransactionId: undefined,
       proposal: undefined,
-      proposalStatus: "idle",
-      proposalError: undefined,
-      interactionStatus: "idle",
+      proposalStatus: assistantRequestWasActive ? "error" : "idle",
+      proposalError: assistantRequestWasActive ? "方案已更新，请重新生成建议。" : undefined,
+      interactionStatus: assistantRequestWasActive ? "error" : "idle",
       assistantResponse: undefined,
+      assistantEvidenceCatalog: [],
       retainedIntent: undefined,
       retainedIntentBaseline: undefined,
       retainedIntentRequirement: undefined,
@@ -330,6 +336,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       proposalError: undefined,
       proposal: undefined,
       assistantResponse: undefined,
+      assistantEvidenceCatalog: [],
       modelUnavailable: false
     });
     try {
@@ -344,6 +351,12 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         signal: controller.signal
       });
       if (controller.signal.aborted || (input.isCurrent && !input.isCurrent())) return undefined;
+      const semanticContext = buildDeepSeekSemanticContext({
+        project: input.project,
+        context: bundle.context,
+        locale: input.locale ?? "zh",
+        designName: input.designName
+      });
       const assistantRequest: DecisionAssistantRequestEnvelope = {
         projectId: input.project.id,
         designId: input.designId,
@@ -352,12 +365,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         requestId,
         message,
         recentConversation: get().conversation,
-        semanticContext: buildDeepSeekSemanticContext({
-          project: input.project,
-          context: bundle.context,
-          locale: input.locale ?? "zh",
-          designName: input.designName
-        })
+        semanticContext
       };
       const baseline: DecisionAssistantRequestIdentity = {
         projectId: assistantRequest.projectId,
@@ -402,6 +410,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       );
       set({
         assistantResponse: result.response,
+        assistantEvidenceCatalog: semanticContext.evidenceCatalog,
         conversation,
         proposal: result.proposal,
         proposalStatus: result.proposal ? "ready" : "idle",
@@ -418,7 +427,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       if (isAbortError(error)) return undefined;
       const stale = error instanceof DecisionAssistantStaleError;
       const unavailable = error instanceof DecisionLanguageInterpreterError;
-      if (!stale) reportDecisionRuntimeFailure("proposal", error);
+      if (!stale && !unavailable) reportDecisionRuntimeFailure("proposal", error);
       set({
         proposal: undefined,
         proposalStatus: "error",

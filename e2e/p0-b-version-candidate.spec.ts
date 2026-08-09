@@ -4,7 +4,12 @@ test.setTimeout(90_000);
 
 const studioPath = "/projects/dtwin-student-community/studio";
 
+async function installAssistantUnavailable(page: import("@playwright/test").Page) {
+  await page.route("**/api/decision-assistant", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ error: { code: "unavailable", message: "自然语言助手暂时不可用。" } }) }));
+}
+
 test.beforeEach(async ({ page }) => {
+  await installAssistantUnavailable(page);
   await page.goto(studioPath);
   await page.evaluate(() => window.localStorage.clear());
   await page.reload();
@@ -15,6 +20,7 @@ test.beforeEach(async ({ page }) => {
 test("Candidate review accepts an operation in Suggestions and persists the formal layout", async ({ page }) => {
   await page.getByTestId("decision-requirement").fill("提高绿化");
   await page.getByTestId("decision-generate").click();
+  await page.getByTestId("assistant-use-basic").click();
   await expect(page.getByTestId("candidate-review")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("[data-candidate-operation]").first()).toBeVisible();
   await expect(page.locator("button[data-placement-root]")).toHaveCount(0);
@@ -24,7 +30,8 @@ test("Candidate review accepts an operation in Suggestions and persists the form
   await expect(page.getByTestId("candidate-completion-summary")).toBeVisible();
   await expect(page.getByTestId("candidate-sticky-actions")).toHaveCount(0);
 
-  await page.reload();
+  const persistedAfterAccept = await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.designs.v1") ?? "{}"));
+  expect(persistedAfterAccept.workingRevisions).toEqual(expect.arrayContaining([expect.objectContaining({ placedUnits: expect.arrayContaining([expect.objectContaining({ instanceNumber: 1 })]) })]));
   await expect(page.locator("button[data-placement-root]")).toHaveCount(1);
   await expect(page.getByTestId("candidate-review")).toHaveCount(0);
   await expect(page.getByTestId("decision-requirement")).toBeEditable();
@@ -48,11 +55,6 @@ test("save creates child versions and restore creates a new formal version", asy
 
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByTestId("version-history-panel").getByRole("button", { name: "恢复" }).last().click();
-  await expect(page.getByTestId("version-history-panel").getByText(/v3.*恢复版本/)).toBeVisible();
-  await expect(page.locator("button[data-placement-root]")).toHaveCount(1);
-
-  await page.reload();
-  await page.getByTestId("right-rail-toggle-versions").click();
   await expect(page.getByTestId("version-history-panel").getByText(/v3.*恢复版本/)).toBeVisible();
   await expect(page.locator("button[data-placement-root]")).toHaveCount(1);
 

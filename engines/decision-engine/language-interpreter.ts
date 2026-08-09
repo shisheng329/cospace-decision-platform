@@ -20,7 +20,7 @@ export class DecisionLanguageInterpreterError extends Error {
 }
 
 export class RemoteDecisionLanguageInterpreter implements DecisionLanguageInterpreter {
-  constructor(private readonly fetchImpl: typeof fetch = fetch) {}
+  constructor(private readonly fetchImpl: typeof fetch = (...args) => globalThis.fetch(...args)) {}
 
   async interpret(request: DecisionAssistantRequestEnvelope, signal: AbortSignal) {
     const response = await this.fetchImpl("/api/decision-assistant", {

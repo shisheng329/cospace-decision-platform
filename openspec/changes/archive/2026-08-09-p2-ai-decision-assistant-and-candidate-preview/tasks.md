@@ -58,7 +58,7 @@
 
 - [x] Run typecheck, lint, unit, component, E2E, independent build, strict OpenSpec validation, and diff checks with Node 22.23.1.
 - [x] Record local Console/Network readiness diagnostics and browser evidence in an external temporary directory.
-- [ ] Complete manual P2 acceptance and obtain the exact user confirmation before archive, governance commit, push, PR, or P3.
+- [x] Complete manual P2 acceptance and obtain the exact user confirmation before archive, governance commit, push, PR, or P3.
 
 ## P2.7: manual-acceptance decision flow convergence
 

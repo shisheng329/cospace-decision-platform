@@ -136,7 +136,7 @@ const candidateSchema = z.object({
       "locked", "not_found", "already_exists", "stale_operation", "invalid_transaction"
     ]).optional()
   })),
-  status: z.enum(["pending", "partially_accepted", "accepted", "rejected", "stale"]),
+  status: z.enum(["pending", "partially_accepted", "accepted", "rejected", "completed", "stale"]),
   createdAt: z.string(),
   updatedAt: z.string()
 });
@@ -974,7 +974,8 @@ export class LocalStorageDesignRepository {
     return [...this.readEnvelope().candidates].reverse().find((candidate) =>
       candidate.projectId === projectId
       && candidate.designId === designId
-      && ["pending", "partially_accepted", "stale"].includes(candidate.status)
+      && ["pending", "partially_accepted"].includes(candidate.status)
+      && candidate.operations.some((item) => (candidate.operationStatuses?.[item.operation.id] ?? item.state ?? "invalid") === "pending")
     );
   }
 }

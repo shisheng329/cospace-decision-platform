@@ -6,9 +6,11 @@ import type { SpatialAnalysisState } from "@/domain/design";
 import type { LayoutTransaction } from "@/domain/layout";
 import type { PlacedSpaceUnit, Project } from "@/domain/types";
 import { buildDecisionContext } from "@/engines/decision-engine/context";
+import { buildIntentTargetAggregate } from "@/engines/decision-engine/intent-target";
 import { generateDecisionInsights } from "@/engines/decision-engine/insights";
 import { LocalDecisionProvider, normalizeRequirement } from "@/engines/decision-engine/local-provider";
 import { getDecisionCryptoReadiness } from "@/engines/decision-engine/fingerprint";
+import { applyLayoutTransaction, createLayoutTransaction } from "@/engines/layout-operation-engine";
 
 export type InsightRequestInput = {
   beforePlacedUnits: PlacedSpaceUnit[];
@@ -54,7 +56,7 @@ type AssistantState = {
   restoreProposal: (proposal: DecisionProposal) => void;
   cancelProposal: () => void;
   invalidateForLayoutChange: () => void;
-  requestProposal: (input: ProposalRequestInput) => Promise<void>;
+  requestProposal: (input: ProposalRequestInput) => Promise<DecisionProposal | undefined>;
   requestInsight: (project: Project, input: InsightRequestInput) => Promise<void>;
   clearInsights: () => void;
 };
@@ -124,7 +126,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
     const normalizedRequirement = normalizeRequirement(get().proposalInput);
     if (!normalizedRequirement) {
       set({ proposal: undefined, proposalStatus: "error", proposalError: "\u8bf7\u8f93\u5165\u5e0c\u671b\u6539\u5584\u7684\u7a7a\u95f4\u76ee\u6807\u3002" });
-      return;
+      return undefined;
     }
     set({ proposalStatus: "calculating", proposalError: undefined, proposal: undefined });
     try {
@@ -138,21 +140,45 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         analysisState: input.analysisState,
         signal: controller.signal
       });
-      if (input.isCurrent && !input.isCurrent()) return;
+      if (input.isCurrent && !input.isCurrent()) return undefined;
       const request: DecisionRequestEnvelope = {
         requestId,
         requestedAt,
         signal: controller.signal,
-        input: { context: bundle.context, normalizedRequirement }
+        input: { context: bundle.context, normalizedRequirement },
+        evaluateCandidate: async (operation, targetRegion) => {
+          const applied = applyLayoutTransaction(input.project, input.placedUnits, createLayoutTransaction("Evaluate decision candidate", [operation], "candidate"));
+          if (!applied.ok) return { globalDeltas: {}, targetDeltas: {} };
+          const projected = await buildDecisionContext({ project: input.project, placedUnits: applied.placedUnits, workingRevisionId: `${input.workingRevisionId}:candidate-evaluation`, designId: input.designId, analysisState: input.analysisState, signal: controller.signal });
+          const currentByLayer = new Map(bundle.context.analysisResults.map((result) => [result.layerId, result.aggregate?.value ?? null]));
+          const globalDeltas = Object.fromEntries(projected.context.analysisResults.map((result) => {
+            const before = currentByLayer.get(result.layerId) ?? null;
+            const after = result.aggregate?.value ?? null;
+            return [result.layerId, before !== null && after !== null ? after - before : null];
+          }));
+          const targetDeltas = targetRegion ? (() => {
+            const beforeTarget = buildIntentTargetAggregate(bundle.context, targetRegion);
+            const afterTarget = buildIntentTargetAggregate(projected.context, targetRegion);
+            const layerIds = new Set([...Object.keys(beforeTarget.layers), ...Object.keys(afterTarget.layers)]);
+            return Object.fromEntries([...layerIds].map((layerId) => {
+              const before = beforeTarget.layers[layerId]?.value ?? null;
+              const after = afterTarget.layers[layerId]?.value ?? null;
+              return [layerId, before !== null && after !== null ? after - before : null];
+            }));
+          })() : {};
+          return { globalDeltas, targetDeltas };
+        }
       };
       const proposal = await provider.generate(request);
-      if (input.isCurrent && !input.isCurrent()) return;
-      if (controller.signal.aborted) return;
+      if (input.isCurrent && !input.isCurrent()) return undefined;
+      if (controller.signal.aborted) return undefined;
       set({ proposal, proposalStatus: "ready", proposalError: undefined });
+      return proposal;
     } catch (error) {
       if (isAbortError(error)) return;
       reportDecisionRuntimeFailure("proposal", error);
       set({ proposal: undefined, proposalStatus: "error", proposalError: productFailureMessage("proposal") });
+      return undefined;
     }
   },
   requestInsight: async (project, input) => {

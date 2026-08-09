@@ -14,7 +14,7 @@ import type {
   VisibilityProbeStatus,
   ViewMode
 } from "@/domain/types";
-import { candidateOperationStatus, normalizeCandidate, revalidateCandidate } from "@/engines/candidate-layout-engine";
+import { candidateOperationStatus, isActiveCandidate, normalizeCandidate, revalidateCandidate } from "@/engines/candidate-layout-engine";
 import { buildEvaluationContext } from "@/engines/evaluation-context";
 import { getRotatedFootprintCells } from "@/engines/geometry-engine";
 import { offsetPlacement, rotatePlacementAroundCenter } from "@/engines/grid-edit-engine";
@@ -136,6 +136,7 @@ type StudioState = {
   acceptAllCandidateOperations: (project: Project) => LayoutOperationStatus;
   rejectCandidateOperation: (project: Project, operationId: string) => LayoutOperationStatus;
   rejectCandidate: () => void;
+  resumeCandidateReview: () => void;
   exitCandidatePreview: () => void;
   restoreDesignVersion: (project: Project, version: DesignVersion) => LayoutOperationStatus;
 };
@@ -719,6 +720,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   acceptAllCandidateOperations: (project) => acceptAllCandidateOperationsAction(project, get, set),
   rejectCandidateOperation: (project, operationId) => rejectCandidateOperationAction(project, operationId, get, set),
   rejectCandidate: () => { rejectCandidateAction(get, set); set({ canvasInteractionMode: "select", hoveredCandidateOperationId: undefined }); },
+  resumeCandidateReview: () => { if (isActiveCandidate(get().candidate)) set({ candidatePreviewOpen: true, canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, hoveredCandidateOperationId: undefined }); },
   exitCandidatePreview: () => set({ candidatePreviewOpen: false, canvasInteractionMode: "select", hoveredCandidateOperationId: undefined }),
   restoreDesignVersion: (project, version) => restoreDesignVersionAction(project, version, get, set)
 }));

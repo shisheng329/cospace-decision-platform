@@ -70,6 +70,13 @@ export type SiteConfig = {
   windAnalysisHeightM?: number;
   visualObserverHeightM?: number;
   parameterNote?: string;
+  analysisRegions?: Array<{
+    id: string;
+    name: LocalizedText;
+    aliases?: string[];
+    source: "project" | "template";
+    cells: GridCellRef[];
+  }>;
 };
 
 export type GridCellRef = {

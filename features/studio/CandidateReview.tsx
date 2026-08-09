@@ -1,0 +1,105 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { Check, ChevronDown, ChevronUp, X } from "lucide-react";
+import type { CandidateAnalysisComparison, DecisionProposal } from "@/domain/decision";
+import type { Project } from "@/domain/types";
+import { candidateOperationStatus, isActiveCandidate, projectCandidateLayout } from "@/engines/candidate-layout-engine";
+import { compareCandidateAnalysis } from "@/engines/decision-engine/candidate-validation";
+import { useLocale } from "@/components/layout/LocaleProvider";
+import { presentCandidateOperation, presentDelta, primaryCandidateDelta } from "./candidate-presentation";
+import { useStudioStore } from "./studio-store";
+
+function resultMessage(status: string, chinese: boolean) {
+  if (status === "valid") return undefined;
+  if (status === "stale") return chinese ? "当前布局已变化，请重新生成建议。" : "The layout changed. Generate a new suggestion.";
+  return chinese ? "本次调整未能保存，当前方案和建议均未改变。" : "The adjustment could not be saved. The layout and suggestion are unchanged.";
+}
+
+export function CandidateReview({ project, proposal, onDismissCompletion }: { project: Project; proposal?: DecisionProposal; onDismissCompletion?: () => void }) {
+  const { locale } = useLocale();
+  const chinese = locale === "zh";
+  const candidate = useStudioStore((state) => state.candidate);
+  const placedUnits = useStudioStore((state) => state.placedUnits);
+  const workingRevisionId = useStudioStore((state) => state.workingRevisionId);
+  const activeLayoutId = useStudioStore((state) => state.activeLayoutId);
+  const visibilityProbes = useStudioStore((state) => state.visibilityProbes);
+  const activeProbeId = useStudioStore((state) => state.activeProbeId);
+  const spatialAnalysisParameters = useStudioStore((state) => state.spatialAnalysisParameters);
+  const acceptOne = useStudioStore((state) => state.acceptCandidateOperationAsync);
+  const acceptAll = useStudioStore((state) => state.acceptAllCandidateOperationsAsync);
+  const rejectOne = useStudioStore((state) => state.rejectCandidateOperation);
+  const abandon = useStudioStore((state) => state.rejectCandidate);
+  const setHovered = useStudioStore((state) => state.setHoveredCandidateOperationId);
+  const [comparison, setComparison] = useState<CandidateAnalysisComparison>();
+  const [busy, setBusy] = useState<string>();
+  const [feedback, setFeedback] = useState<string>();
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const active = isActiveCandidate(candidate);
+  const pending = useMemo(() => active ? candidate.operations.filter((item) => candidateOperationStatus(candidate, item.operation.id) === "pending") : [], [active, candidate]);
+  const acceptedCount = candidate?.operations.filter((item) => candidateOperationStatus(candidate, item.operation.id) === "accepted").length ?? 0;
+  const rejectedCount = candidate?.operations.filter((item) => candidateOperationStatus(candidate, item.operation.id) === "rejected").length ?? 0;
+
+  useEffect(() => {
+    let mounted = true;
+    if (!active || !workingRevisionId) { setComparison(undefined); return () => { mounted = false; }; }
+    void compareCandidateAnalysis({ project, candidate, placedUnits, workingRevisionId, designId: activeLayoutId, analysisState: { visibilityProbes, activeProbeId, spatialAnalysisParameters } })
+      .then((value) => { if (mounted) setComparison(value); })
+      .catch(() => { if (mounted) setComparison(undefined); });
+    return () => { mounted = false; };
+  }, [active, activeLayoutId, activeProbeId, candidate, placedUnits, project, spatialAnalysisParameters, visibilityProbes, workingRevisionId]);
+
+  async function accept(operationId: string) {
+    setBusy(operationId); setFeedback(undefined);
+    const status = await acceptOne(project, operationId);
+    setFeedback(resultMessage(status, chinese)); setBusy(undefined);
+  }
+
+  async function acceptAvailable() {
+    setBusy("all"); setFeedback(undefined);
+    const status = await acceptAll(project);
+    setFeedback(resultMessage(status, chinese)); setBusy(undefined);
+  }
+
+  const proposalBelongsToCandidate = Boolean(proposal && candidate?.decisionProposalSnapshot?.userRequirement === proposal.userRequirement);
+  if (!candidate || (!active && proposal && !proposalBelongsToCandidate)) return proposal?.issues.length || proposal?.unresolvedConstraints.length ? <div className="mt-2 rounded-md bg-amber-50 p-2 text-[11px] text-amber-800" data-testid="proposal-issues">{(proposal.issues.length ? proposal.issues.map((issue) => ({ key: issue.issueId, message: issue.message })) : proposal.unresolvedConstraints.map((message, index) => ({ key: `constraint-${index}`, message }))).map((issue) => <p key={issue.key}>{issue.message}</p>)}</div> : null;
+
+  if (!active) return <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-[11px] text-emerald-800" data-testid="candidate-completion-summary">
+    <div className="flex items-start justify-between gap-2"><div><p className="font-extrabold">{chinese ? "本次建议已处理" : "Suggestion processed"}</p><p className="mt-0.5">{chinese ? `接受 ${acceptedCount} 项，拒绝 ${rejectedCount} 项。${acceptedCount > 0 ? "当前方案已更新。" : "当前方案未改变。"}` : `${acceptedCount} accepted, ${rejectedCount} rejected. ${acceptedCount > 0 ? "The layout is up to date." : "The layout is unchanged."}`}</p></div><button type="button" aria-label={chinese ? "关闭处理结果" : "Dismiss result"} onClick={onDismissCompletion} className="rounded p-1 hover:bg-emerald-100"><X size={13} /></button></div>
+  </div>;
+
+  const primaryDelta = primaryCandidateDelta(comparison);
+  const targetLabel = comparison?.target?.label;
+  const projectedCount = projectCandidateLayout(project, placedUnits, candidate).length;
+  return <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-cyan-200 bg-white" data-testid="candidate-review" data-candidate-status={candidate.status}>
+    <div className="shrink-0 border-b border-cyan-100 bg-cyan-50 px-2.5 py-2">
+      <p className="text-[11px] font-extrabold text-cyan-900">{chinese ? `已生成 ${pending.length} 条调整建议` : `${pending.length} adjustment suggestions`}</p>
+      {comparison ? <p className="mt-0.5 text-[10px] text-cyan-800">{chinese ? `当前 ${placedUnits.length} 个单元，调整后 ${projectedCount} 个单元。` : `${placedUnits.length} units now, ${projectedCount} after adjustment.`}</p> : null}
+    </div>
+    <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2" data-testid="candidate-operation-list">
+      {pending.map((item) => {
+        const presentation = presentCandidateOperation(project, item.operation, locale);
+        const source = proposal?.operations.find((operation) => operation.operation.id === item.operation.id) ?? candidate.decisionProposalSnapshot?.operations.find((operation) => operation.operation.id === item.operation.id);
+        const detailsOpen = expanded[item.operation.id] === true;
+        return <article key={item.operation.id} data-candidate-operation-card={item.operation.id} onMouseEnter={() => setHovered(item.operation.id)} onMouseLeave={() => setHovered(undefined)} className="rounded-md border border-slate-200 bg-slate-50 p-2.5 text-[11px]">
+          <div className="font-extrabold text-slate-800">{presentation.title}</div>
+          <div className="mt-0.5 text-[10px] text-slate-500">{presentation.location}</div>
+          {source?.reason ? <p className="mt-1.5 leading-4 text-slate-700">{source.reason}</p> : null}
+          {primaryDelta ? <p className="mt-1 rounded bg-cyan-50 px-2 py-1 font-semibold text-cyan-900">{targetLabel ? `${targetLabel} · ` : ""}{presentDelta(primaryDelta, locale)}</p> : null}
+          <div className="mt-2 flex gap-1.5">
+            <button type="button" disabled={Boolean(busy)} onClick={() => void accept(item.operation.id)} className="flex-1 rounded bg-cyan-600 px-2 py-1.5 font-bold text-white disabled:bg-slate-300">{busy === item.operation.id ? (chinese ? "保存中…" : "Saving…") : (chinese ? "接受此项" : "Accept")}</button>
+            <button type="button" disabled={Boolean(busy)} onClick={() => { const status = rejectOne(project, item.operation.id); setFeedback(resultMessage(status, chinese)); }} className="flex-1 rounded bg-white px-2 py-1.5 font-bold text-rose-600 ring-1 ring-rose-200 disabled:text-slate-300">{chinese ? "拒绝此项" : "Reject"}</button>
+          </div>
+          <button type="button" aria-expanded={detailsOpen} onClick={() => setExpanded((current) => ({ ...current, [item.operation.id]: !detailsOpen }))} className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">{detailsOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}{chinese ? "查看详情" : "Details"}</button>
+          {detailsOpen ? <div className="mt-1.5 space-y-1 border-t border-slate-200 pt-1.5 text-[10px] text-slate-600">{source?.expectedImpact ? <p>{source.expectedImpact}</p> : null}{source?.risk ? <p>{chinese ? "注意：" : "Risk: "}{source.risk}</p> : null}{comparison?.deltas.filter((delta) => delta.delta !== null).map((delta) => <p key={delta.layerId}>{chinese ? "全局 · " : "Global · "}{presentDelta(delta, locale)}</p>)}</div> : null}
+        </article>;
+      })}
+      {proposal?.issues.map((issue) => <p key={issue.issueId} className="rounded bg-amber-50 px-2 py-1.5 text-[10px] text-amber-800">{issue.message}</p>)}
+      {feedback ? <p role="alert" className="rounded bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700">{feedback}</p> : null}
+    </div>
+    {pending.length > 0 ? <div className="sticky bottom-0 z-10 flex shrink-0 gap-1.5 border-t border-slate-200 bg-white p-2 shadow-[0_-4px_12px_rgba(15,23,42,0.08)]" data-testid="candidate-sticky-actions">
+      <button type="button" disabled={Boolean(busy)} onClick={() => void acceptAvailable()} className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-cyan-600 px-2 py-1.5 text-[11px] font-bold text-white disabled:bg-slate-300"><Check size={12} />{busy === "all" ? (chinese ? "保存中…" : "Saving…") : (chinese ? "接受全部" : "Accept all")}</button>
+      <button type="button" disabled={Boolean(busy)} onClick={abandon} className="flex-1 rounded bg-white px-2 py-1.5 text-[11px] font-bold text-rose-600 ring-1 ring-rose-200">{chinese ? "放弃剩余" : "Abandon"}</button>
+    </div> : null}
+  </div>;
+}

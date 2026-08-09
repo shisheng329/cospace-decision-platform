@@ -42,6 +42,12 @@ const targetAggregateSchema = z.object({
   global: z.record(z.string(), aggregateSchema),
   evidence: z.array(evidenceSchema)
 });
+const targetRegionSchema = z.object({
+  targetType: z.enum(["central", "direction", "entrance", "selected-placement", "space-unit"]),
+  label: z.string().min(1),
+  source: z.enum(["project", "template", "geometry"]),
+  cells: z.array(gridCellSchema)
+});
 const analysisSummarySchema = z.object({
   layerId: z.string().min(1),
   analysisId: z.string().optional(),
@@ -56,12 +62,14 @@ const analysisSummarySchema = z.object({
 const requestBaselineSchema = z.object({
   contextFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   layoutFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
-  analysisSummary: z.array(analysisSummarySchema)
+  analysisSummary: z.array(analysisSummarySchema),
+  targetRegion: targetRegionSchema.optional()
 });
 const legacyRequestBaselineSchema = z.object({
   contextFingerprint: z.string().min(1),
   layoutFingerprint: z.string().min(1),
-  analysisSummary: z.array(analysisSummarySchema)
+  analysisSummary: z.array(analysisSummarySchema),
+  targetRegion: targetRegionSchema.optional()
 });
 const visibilityProbeSchema = z.object({
   id: z.string().min(1),
@@ -119,6 +127,13 @@ export const DecisionContextSchema = z.object({
       visibilityTraversable: z.boolean()
     }))
   }),
+  targetRegions: z.array(z.object({
+    id: z.string().min(1),
+    name: localizedTextSchema,
+    aliases: z.array(z.string()),
+    source: z.enum(["project", "template"]),
+    cells: z.array(gridCellSchema)
+  })).optional(),
   spatialAnalysisParameters: z.object({
     sunlight: z.object({ azimuthDeg: finiteNumber, elevationDeg: finiteNumber }),
     wind: z.object({ directionDeg: finiteNumber, referenceSpeed: finiteNumber }),
@@ -144,6 +159,19 @@ export const DecisionProposalSnapshotSchema = z.object({
   warnings: z.array(z.string()),
   assumptions: z.array(z.string()),
   unresolvedConstraints: z.array(z.string()),
+  issues: z.array(z.object({
+    issueId: z.string().min(1),
+    kind: z.enum(["clarification", "constraint", "infeasible", "region_unavailable"]),
+    message: z.string().min(1),
+    attemptedOperation: z.object({
+      operation: operationSchema,
+      reason: z.string(),
+      expectedImpact: z.string(),
+      risk: z.string(),
+      evidence: z.array(evidenceSchema),
+      assumptions: z.array(z.string())
+    }).optional()
+  })).default([]),
   operations: z.array(z.object({
     operation: operationSchema,
     reason: z.string(),
@@ -153,7 +181,7 @@ export const DecisionProposalSnapshotSchema = z.object({
     assumptions: z.array(z.string())
   })),
   intentTargetAggregate: targetAggregateSchema.optional(),
-  schemaVersion: z.literal("1.0.0").optional(),
+  schemaVersion: z.enum(["1.0.0", "1.1.0"]).optional(),
   requestBaseline: requestBaselineSchema
 });
 
@@ -162,7 +190,7 @@ const LegacyDecisionProposalSnapshotSchema = DecisionProposalSnapshotSchema.exte
 });
 
 export const DecisionProposalSchema = DecisionProposalSnapshotSchema.extend({
-  schemaVersion: z.literal("1.0.0"),
+  schemaVersion: z.literal("1.1.0"),
   proposalId: z.string().min(1),
   projectId: z.string().min(1),
   designId: z.string().optional(),
@@ -198,8 +226,8 @@ export function parseDecisionProposal(value: unknown): DecisionProposal {
 
 export function normalizeDecisionProposalSnapshot(value: unknown): DecisionProposalSnapshot {
   const result = DecisionProposalSnapshotSchema.safeParse(value);
-  if (result.success) return { ...result.data, schemaVersion: "1.0.0" };
+  if (result.success) return { ...result.data, schemaVersion: "1.1.0" };
   const legacy = LegacyDecisionProposalSnapshotSchema.safeParse(value);
-  if (legacy.success) return { ...legacy.data, schemaVersion: "1.0.0" };
+  if (legacy.success) return { ...legacy.data, issues: [], schemaVersion: "1.1.0" };
   throw new DecisionSchemaValidationError(validationMessage(result));
 }

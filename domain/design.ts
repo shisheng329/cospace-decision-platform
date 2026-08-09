@@ -89,7 +89,7 @@ export type CandidateLayoutOperation = {
   validationStatus?: LayoutOperationStatus;
 };
 
-export type CandidateLayoutStatus = "pending" | "partially_accepted" | "accepted" | "rejected" | "stale";
+export type CandidateLayoutStatus = "pending" | "partially_accepted" | "accepted" | "rejected" | "completed" | "stale";
 
 export type CandidateLayout = {
   id: string;

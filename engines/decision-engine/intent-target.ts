@@ -1,19 +1,26 @@
-﻿import type { DecisionContext, IntentTargetAggregate } from "@/domain/decision";
+import type { DecisionContext, IntentTargetAggregate, TargetRegionSnapshot } from "@/domain/decision";
 
 export type IntentTargetResolution = {
   aggregate?: IntentTargetAggregate;
+  region?: TargetRegionSnapshot;
   cells: Array<{ row: number; col: number }>;
   clarification?: string;
+  issueKind?: "clarification" | "region_unavailable";
 };
 
 type GridCell = { row: number; col: number };
 
 function cellKey(row: number, col: number) {
-  return row + ":" + col;
+  return `${row}:${col}`;
 }
 
 function includesAny(value: string, words: string[]) {
   return words.some((word) => value.includes(word));
+}
+
+function stableCells(cells: GridCell[]) {
+  return [...new Map(cells.map((cell) => [cellKey(cell.row, cell.col), cell])).values()]
+    .sort((left, right) => left.row - right.row || left.col - right.col);
 }
 
 function directionCells(surfaces: GridCell[], direction: "北侧" | "南侧" | "东侧" | "西侧", northAngleDeg = 0) {
@@ -32,57 +39,34 @@ function directionCells(surfaces: GridCell[], direction: "北侧" | "南侧" | "
   return ranked.slice(0, Math.max(1, Math.ceil(surfaces.length / 3)));
 }
 
-function targetNeighborhood(surfaces: GridCell[], row: number, col: number, radius: number) {
-  return surfaces.filter((cell) => Math.hypot(cell.row - row, cell.col - col) <= radius).map(({ row: cellRow, col: cellCol }) => ({ row: cellRow, col: cellCol }));
+function centralCells(surfaces: GridCell[]) {
+  if (surfaces.length === 0) return [];
+  const minRow = Math.min(...surfaces.map((cell) => cell.row));
+  const maxRow = Math.max(...surfaces.map((cell) => cell.row));
+  const minCol = Math.min(...surfaces.map((cell) => cell.col));
+  const maxCol = Math.max(...surfaces.map((cell) => cell.col));
+  const rowSpan = maxRow - minRow + 1;
+  const colSpan = maxCol - minCol + 1;
+  const middle = surfaces.filter((cell) => {
+    const rowCentre = (cell.row - minRow + 0.5) / rowSpan;
+    const colCentre = (cell.col - minCol + 0.5) / colSpan;
+    return rowCentre >= 1 / 3 && rowCentre < 2 / 3 && colCentre >= 1 / 3 && colCentre < 2 / 3;
+  });
+  if (middle.length > 0) return stableCells(middle);
+  const centreRow = (minRow + maxRow) / 2;
+  const centreCol = (minCol + maxCol) / 2;
+  const nearest = [...surfaces].sort((left, right) => Math.hypot(left.row - centreRow, left.col - centreCol) - Math.hypot(right.row - centreRow, right.col - centreCol) || left.row - right.row || left.col - right.col)[0];
+  if (!nearest) return [];
+  const neighbourhood = surfaces.filter((cell) => Math.abs(cell.row - nearest.row) <= 1 && Math.abs(cell.col - nearest.col) <= 1);
+  return stableCells(neighbourhood.length ? neighbourhood : [nearest]);
 }
 
-export function resolveIntentTarget(context: DecisionContext, requirement: string): IntentTargetResolution {
-  const surfaces = context.grid.surfaces.filter((cell) => cell.analysisEnabled).sort((a, b) => a.row - b.row || a.col - b.col).map(({ row, col }) => ({ row, col }));
-  const rows = [...new Set(surfaces.map((cell) => cell.row))].sort((a, b) => a - b);
-  const cols = [...new Set(surfaces.map((cell) => cell.col))].sort((a, b) => a - b);
-  const centralRows = new Set(rows.slice(Math.floor(rows.length / 3), Math.ceil((rows.length * 2) / 3)));
-  const centralCols = new Set(cols.slice(Math.floor(cols.length / 3), Math.ceil((cols.length * 2) / 3)));
-  let targetType: IntentTargetAggregate["targetType"] | undefined;
-  let label = "";
-  let cells: GridCell[] = [];
+function targetNeighborhood(surfaces: GridCell[], row: number, col: number, radius: number) {
+  return stableCells(surfaces.filter((cell) => Math.hypot(cell.row - row, cell.col - col) <= radius));
+}
 
-  if (includesAny(requirement, ["\u4e2d\u592e\u533a\u57df", "\u4e2d\u5fc3\u533a\u57df", "\u4e2d\u592e"])) {
-    targetType = "central";
-    label = "\u4e2d\u592e\u533a\u57df";
-    cells = surfaces.filter((cell) => centralRows.has(cell.row) && centralCols.has(cell.col));
-  } else {
-    const direction = requirement.match(/[\u5317\u5357\u4e1c\u897f]\u4fa7/)?.[0] as "北侧" | "南侧" | "东侧" | "西侧" | undefined;
-    if (direction) {
-      targetType = "direction";
-      label = direction;
-      cells = directionCells(surfaces, direction, context.grid.northAngleDeg);
-    } else if (requirement.includes("\u5165\u53e3\u9644\u8fd1")) {
-      return { cells: [], clarification: "\u5f53\u524d\u9879\u76ee\u6ca1\u6709\u53ef\u4fe1\u7684\u5165\u53e3\u6570\u636e\uff0c\u8bf7\u6307\u5b9a\u5165\u53e3\u7f51\u683c\u6216\u9009\u62e9\u5176\u4ed6\u7a7a\u95f4\u8303\u56f4\u3002" };
-    } else {
-      const requestedCode = requirement.match(/\b[A-Z]+[1-9][0-9]*\b/)?.[0];
-      const placement = requestedCode ? context.placements.find((item) => item.displayCode === requestedCode) : context.selectedPlacementId ? context.placements.find((item) => item.id === context.selectedPlacementId) : undefined;
-      if (requestedCode) {
-        const matching = context.placements.filter((item) => item.displayCode === requestedCode);
-        if (matching.length > 1) return { cells: [], clarification: `${requestedCode} \u5bf9\u5e94\u591a\u4e2a\u7a7a\u95f4\u5355\u5143\uff0c\u8bf7\u8fdb\u4e00\u6b65\u6307\u5b9a\u3002` };
-        if (placement) {
-          targetType = "space-unit";
-          label = `${requestedCode} \u5468\u8fb9`;
-          const radius = Math.max(1, Math.ceil(10 / context.grid.cellSizeM));
-          cells = targetNeighborhood(surfaces, placement.row, placement.col, radius);
-        } else {
-          return { cells: [], clarification: `\u672a\u627e\u5230\u6b63\u5f0f\u663e\u793a\u4ee3\u53f7 ${requestedCode}\uff0c\u8bf7\u4ece\u5f53\u524d\u5e03\u5c40\u4e2d\u9009\u62e9\u5355\u5143\u6216\u660e\u786e\u7a7a\u95f4\u8303\u56f4\u3002` };
-        }
-      } else if (includesAny(requirement, ["\u9644\u8fd1", "\u5468\u8fb9"]) && placement) {
-        targetType = "selected-placement";
-        label = "\u5f53\u524d\u9009\u4e2d\u5bf9\u8c61\u5468\u8fb9";
-        const radius = Math.max(1, Math.ceil(10 / context.grid.cellSizeM));
-        cells = targetNeighborhood(surfaces, placement.row, placement.col, radius);
-      }
-    }
-  }
-
-  if (!targetType || cells.length === 0) return { cells };
-  const keys = new Set(cells.map((cell) => cellKey(cell.row, cell.col)));
+export function buildIntentTargetAggregate(context: DecisionContext, region: TargetRegionSnapshot): IntentTargetAggregate {
+  const keys = new Set(region.cells.map((cell) => cellKey(cell.row, cell.col)));
   const global = Object.fromEntries(context.analysisResults.map((summary) => [summary.layerId, summary.aggregate ?? {
     value: typeof summary.summary.overallScore === "number" ? summary.summary.overallScore : null,
     unit: typeof summary.summary.unit === "string" ? summary.summary.unit : "",
@@ -97,14 +81,55 @@ export function resolveIntentTarget(context: DecisionContext, requirement: strin
     }];
   }));
   return {
-    cells,
-    aggregate: {
-      targetType,
-      label,
-      cells,
-      layers,
-      global,
-      evidence: [{ kind: "computed", label: "\u76ee\u6807\u533a\u57df\u5206\u6790\u7f51\u683c", value: cells.length, unit: "cells" }]
-    }
+    targetType: region.targetType,
+    label: region.label,
+    cells: region.cells,
+    layers,
+    global,
+    evidence: [{ kind: "computed", label: "目标区域分析网格", value: region.cells.length, unit: "个" }]
   };
+}
+
+function finish(context: DecisionContext, region: TargetRegionSnapshot): IntentTargetResolution {
+  const cells = stableCells(region.cells);
+  const normalized = { ...region, cells };
+  return { cells, region: normalized, aggregate: buildIntentTargetAggregate(context, normalized) };
+}
+
+export function resolveIntentTarget(context: DecisionContext, requirement: string): IntentTargetResolution {
+  const surfaces = stableCells(context.grid.surfaces.filter((cell) => cell.analysisEnabled && cell.surface !== "outside").map(({ row, col }) => ({ row, col })));
+  const validKeys = new Set(surfaces.map((cell) => cellKey(cell.row, cell.col)));
+  const named = [...(context.targetRegions ?? [])]
+    .sort((left, right) => (left.source === right.source ? left.id.localeCompare(right.id) : left.source === "project" ? -1 : 1))
+    .find((region) => [region.name.zh, region.name.en, ...region.aliases].some((name) => name && requirement.toLocaleLowerCase().includes(name.toLocaleLowerCase())));
+  if (named) {
+    const cells = named.cells.filter((cell) => validKeys.has(cellKey(cell.row, cell.col)));
+    if (cells.length === 0) return { cells: [], issueKind: "region_unavailable", clarification: `目标区域“${named.name.zh}”没有可分析网格。` };
+    return finish(context, { targetType: includesAny(requirement, ["中央", "中心"]) ? "central" : "direction", label: named.name.zh, source: named.source, cells });
+  }
+
+  if (includesAny(requirement, ["中央区域", "中心区域", "中央"])) {
+    if (surfaces.length === 0) return { cells: [], issueKind: "region_unavailable", clarification: "当前场地没有可用于中央区域分析的网格。" };
+    return finish(context, { targetType: "central", label: "中央区域", source: "geometry", cells: centralCells(surfaces) });
+  }
+
+  const direction = requirement.match(/[北南东西]侧/)?.[0] as "北侧" | "南侧" | "东侧" | "西侧" | undefined;
+  if (direction) {
+    if (surfaces.length === 0) return { cells: [], issueKind: "region_unavailable", clarification: `当前场地没有可用于${direction}分析的网格。` };
+    return finish(context, { targetType: "direction", label: direction, source: "geometry", cells: directionCells(surfaces, direction, context.grid.northAngleDeg) });
+  }
+  if (requirement.includes("入口附近")) return { cells: [], issueKind: "clarification", clarification: "当前项目没有可信的入口数据，请指定入口网格或选择其他空间范围。" };
+
+  const requestedCode = requirement.match(/\b[A-Z]+[1-9][0-9]*\b/)?.[0];
+  const matches = requestedCode ? context.placements.filter((item) => item.displayCode === requestedCode) : [];
+  if (requestedCode && matches.length > 1) return { cells: [], issueKind: "clarification", clarification: `${requestedCode} 对应多个空间单元，请进一步指定。` };
+  const placement = requestedCode ? matches[0] : context.selectedPlacementId ? context.placements.find((item) => item.id === context.selectedPlacementId) : undefined;
+  if (requestedCode && !placement) return { cells: [], issueKind: "clarification", clarification: `未找到正式显示代号 ${requestedCode}。` };
+  if (placement && (requestedCode || includesAny(requirement, ["附近", "周边"]))) {
+    const radius = Math.max(1, Math.ceil(10 / context.grid.cellSizeM));
+    const cells = targetNeighborhood(surfaces, placement.row, placement.col, radius);
+    if (cells.length === 0) return { cells: [], issueKind: "region_unavailable", clarification: "目标单元周边没有可分析网格。" };
+    return finish(context, { targetType: requestedCode ? "space-unit" : "selected-placement", label: requestedCode ? `${requestedCode} 周边` : "当前选中对象周边", source: "geometry", cells });
+  }
+  return { cells: [] };
 }

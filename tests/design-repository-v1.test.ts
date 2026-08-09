@@ -117,7 +117,8 @@ describe("LocalStorageDesignRepository v1", () => {
       title: "Candidate",
       source: "local-demo",
       baseRevisionId: revision.id,
-      operations: [],
+      operations: [{ operation: { id: "candidate-operation-1", kind: "add", placement: { id: "candidate-placement-1", spaceUnitId: "arch-life-leisure", row: 11, col: 11, rotationDeg: 0 } } }],
+      operationStatuses: { "candidate-operation-1": "pending" },
       status: "pending",
       createdAt: "2026-07-01T00:00:00.000Z",
       updatedAt: "2026-07-01T00:00:00.000Z"

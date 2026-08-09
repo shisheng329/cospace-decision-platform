@@ -65,6 +65,20 @@ export type IntentTargetAggregate = {
   evidence: DecisionEvidence[];
 };
 
+export type TargetRegionSnapshot = {
+  targetType: IntentTargetAggregate["targetType"];
+  label: string;
+  source: "project" | "template" | "geometry";
+  cells: Array<{ row: number; col: number }>;
+};
+
+export type DecisionProposalIssue = {
+  issueId: string;
+  kind: "clarification" | "constraint" | "infeasible" | "region_unavailable";
+  message: string;
+  attemptedOperation?: ProposedOperation;
+};
+
 export type DecisionContext = {
   projectId: string;
   designId?: string;
@@ -89,6 +103,13 @@ export type DecisionContext = {
       visibilityTraversable: boolean;
     }>;
   };
+  targetRegions?: Array<{
+    id: string;
+    name: { zh: string; en: string };
+    aliases: string[];
+    source: "project" | "template";
+    cells: Array<{ row: number; col: number }>;
+  }>;
   spatialAnalysisParameters: SpatialAnalysisParameters;
   activeVisibilityProbe?: VisibilityProbe;
   allowedOperations: Array<LayoutOperation["kind"]>;
@@ -117,6 +138,10 @@ export type DecisionRequestEnvelope = {
   requestedAt: string;
   signal: AbortSignal;
   input: DecisionGenerationInput;
+  evaluateCandidate?: (operation: LayoutOperation, targetRegion?: TargetRegionSnapshot) => Promise<{
+    globalDeltas: Record<string, number | null>;
+    targetDeltas: Record<string, number | null>;
+  }>;
 };
 
 export type LocalDecisionBudget = {
@@ -143,13 +168,15 @@ export type DecisionProposalSnapshot = {
   warnings: string[];
   assumptions: string[];
   unresolvedConstraints: string[];
+  issues: DecisionProposalIssue[];
   operations: ProposedOperation[];
   intentTargetAggregate?: IntentTargetAggregate;
-  schemaVersion?: "1.0.0";
+  schemaVersion?: "1.0.0" | "1.1.0";
   requestBaseline: {
     contextFingerprint: string;
     layoutFingerprint: string;
     analysisSummary: DecisionAnalysisSummary[];
+    targetRegion?: TargetRegionSnapshot;
   };
 };
 
@@ -167,6 +194,7 @@ export type CandidateAnalysisComparison = {
   projected: DecisionContextBundle;
   projectedPlacedUnits: import("./types").PlacedSpaceUnit[];
   deltas: DecisionAnalysisDelta[];
+  target?: TargetRegionSnapshot & { deltas: DecisionAnalysisDelta[] };
   colorDomains: Record<string, readonly [number, number]>;
 };
 

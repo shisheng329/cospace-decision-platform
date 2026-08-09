@@ -51,6 +51,7 @@ describe("P2 candidate review contracts", () => {
   });
 
   it("persists a submitted proposal snapshot without persisting input-controller state", () => {
+    const operation = addOperation();
     const proposal = {
       userRequirement: "improve greenery",
       summary: "One safe suggestion",
@@ -59,7 +60,8 @@ describe("P2 candidate review contracts", () => {
       warnings: [],
       assumptions: [],
       unresolvedConstraints: [],
-      operations: [],
+      issues: [],
+      operations: [{ operation, reason: "Add greenery", expectedImpact: "More greenery", risk: "Uses one cell", evidence: [], assumptions: [] }],
       requestBaseline: { contextFingerprint: "context", layoutFingerprint: "layout", analysisSummary: [] }
     };
     const candidate = createCandidateLayout({
@@ -67,13 +69,31 @@ describe("P2 candidate review contracts", () => {
       designId: "design-1",
       baseRevisionId: "revision-1",
       title: proposal.summary,
-      operations: [],
+      operations: [operation],
       source: "ai",
       decisionProposalSnapshot: proposal
     });
     const repository = new LocalStorageDesignRepository();
     repository.saveCandidate(candidate);
-    expect(repository.getActiveCandidate("project-1", "design-1")?.decisionProposalSnapshot).toEqual({ ...proposal, schemaVersion: "1.0.0" });
+    expect(repository.getActiveCandidate("project-1", "design-1")?.decisionProposalSnapshot).toEqual({ ...proposal, schemaVersion: "1.1.0" });
+  });
+
+  it("does not restore a terminal or fully processed Candidate as active", () => {
+    const repository = new LocalStorageDesignRepository();
+    const operation = addOperation("terminal-operation");
+    repository.saveCandidate({
+      ...createCandidateLayout({ projectId: "project-1", designId: "design-1", baseRevisionId: "revision-1", title: "Done", operations: [operation] }),
+      status: "completed",
+      operationStatuses: { [operation.id]: "accepted" }
+    });
+    expect(repository.getActiveCandidate("project-1", "design-1")).toBeUndefined();
+
+    repository.saveCandidate({
+      ...createCandidateLayout({ projectId: "project-1", designId: "design-1", baseRevisionId: "revision-1", title: "Inconsistent legacy terminal", operations: [operation] }),
+      status: "pending",
+      operationStatuses: { [operation.id]: "rejected" }
+    });
+    expect(repository.getActiveCandidate("project-1", "design-1")).toBeUndefined();
   });
 
   it("allocates a formal number only when an add candidate is accepted and refreshes its fingerprints", async () => {

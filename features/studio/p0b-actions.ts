@@ -99,6 +99,11 @@ function finalizeCandidate(candidate: CandidateLayout, status: CandidateLayout["
   return { ...normalizeCandidate(candidate), status, updatedAt: new Date().toISOString() };
 }
 
+function resolvedCandidateStatus(candidate: CandidateLayout, fallback: "accepted" | "rejected"): CandidateLayout["status"] {
+  const statuses = candidate.operations.map((item) => candidateOperationStatus(candidate, item.operation.id));
+  return statuses.includes("accepted") && statuses.includes("rejected") ? "completed" : fallback;
+}
+
 export function createDemoCandidateAction(project: Project, read: ReadState, write: WriteState): LayoutOperationStatus {
   const operations = buildDemoOperations(project, read().placedUnits);
   if (operations.length === 0) return "invalid_by_rule";
@@ -113,7 +118,7 @@ export function createDecisionCandidateAction(project: Project, proposal: Decisi
   if (proposal.projectId !== project.id || (proposal.designId && proposal.designId !== read().activeLayoutId)) return "not_found";
   if (proposal.operations.length === 0) return "invalid_by_rule";
   const baseRevision = read().workingRevisionId ? { id: read().workingRevisionId as string } : persistWorkingRevision(project, read, write);
-  const candidate = revalidateCandidate(project, read().placedUnits, createCandidateLayout({
+  const validated = revalidateCandidate(project, read().placedUnits, createCandidateLayout({
     projectId: project.id,
     designId: read().activeLayoutId,
     baseRevisionId: baseRevision.id,
@@ -124,6 +129,21 @@ export function createDecisionCandidateAction(project: Project, proposal: Decisi
     operations: proposal.operations.map((item) => item.operation),
     decisionProposalSnapshot: proposal
   }));
+  const executableOperations = validated.operations
+    .filter((item) => candidateOperationStatus(validated, item.operation.id) === "pending")
+    .map((item) => item.operation);
+  if (executableOperations.length === 0) return "invalid_transaction";
+  const candidate = executableOperations.length === validated.operations.length ? validated : createCandidateLayout({
+    projectId: validated.projectId,
+    designId: validated.designId,
+    baseRevisionId: validated.baseRevisionId,
+    baseLayoutFingerprint: validated.baseLayoutFingerprint,
+    baseContextFingerprint: validated.baseContextFingerprint,
+    title: validated.title,
+    source: validated.source,
+    operations: executableOperations,
+    decisionProposalSnapshot: validated.decisionProposalSnapshot
+  });
   new LocalStorageDesignRepository().saveCandidate(candidate);
   write({ candidate, candidatePreviewOpen: true, lastOperationStatus: "valid" });
   return "valid";
@@ -171,7 +191,7 @@ function prepareSingleCandidateCommit(project: Project, operationId: string, rea
   const remaining = pendingItems(next);
   return {
     ok: true,
-    candidate: finalizeCandidate(next, remaining.length > 0 ? "partially_accepted" : "accepted"),
+    candidate: finalizeCandidate(next, remaining.length > 0 ? "partially_accepted" : resolvedCandidateStatus(next, "accepted")),
     materialized,
     nextLayout: result.placedUnits,
     revisionId,
@@ -217,7 +237,8 @@ function prepareAllCandidateCommit(project: Project, read: ReadState): PreparedC
 }
 
 function writeCommittedCandidate(prepared: PreparedCandidateCommit & { ok: true }, _read: ReadState, write: WriteState) {
-  write({ candidate: prepared.candidate, candidatePreviewOpen: prepared.candidate.status === "partially_accepted", lastOperationStatus: "valid" });
+  const active = prepared.candidate.status === "partially_accepted";
+  write({ candidate: prepared.candidate, candidatePreviewOpen: active, lastOperationStatus: "valid", ...(active ? {} : { canvasInteractionMode: "select", hoveredCandidateOperationId: undefined }) });
 }
 
 async function commitPreparedCandidateWithFingerprint(project: Project, prepared: PreparedCandidateCommit & { ok: true }, read: ReadState, write: WriteState): Promise<LayoutOperationStatus> {
@@ -295,9 +316,9 @@ export function rejectCandidateOperationAction(project: Project, operationId: st
   const rejected = setCandidateOperationStatus(normalized, operationId, "rejected");
   const next = revalidateCandidate(project, read().placedUnits, rejected);
   const remaining = pendingItems(next);
-  const finalCandidate = finalizeCandidate(next, remaining.length > 0 ? "partially_accepted" : "rejected");
+  const finalCandidate = finalizeCandidate(next, remaining.length > 0 ? "partially_accepted" : resolvedCandidateStatus(next, "rejected"));
   new LocalStorageDesignRepository().saveCandidate(finalCandidate);
-  write({ candidate: finalCandidate, candidatePreviewOpen: remaining.length > 0, lastOperationStatus: "valid" });
+  write({ candidate: finalCandidate, candidatePreviewOpen: remaining.length > 0, lastOperationStatus: "valid", ...(remaining.length > 0 ? {} : { canvasInteractionMode: "select", hoveredCandidateOperationId: undefined }) });
   return "valid";
 }
 

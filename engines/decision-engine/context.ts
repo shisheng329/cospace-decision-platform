@@ -149,6 +149,13 @@ export async function buildDecisionContext(input: DecisionContextBuildInput): Pr
         visibilityTraversable: cell.visibilityTraversable
       }))
     },
+    targetRegions: input.project.site.analysisRegions?.map((region) => ({
+      id: region.id,
+      name: { ...region.name },
+      aliases: [...(region.aliases ?? [])],
+      source: region.source,
+      cells: region.cells.map((cell) => ({ row: cell.row, col: cell.col }))
+    })),
     spatialAnalysisParameters: parameters,
     activeVisibilityProbe: activeProbe ? { ...activeProbe } : undefined,
     allowedOperations: ["add", "move", "rotate", "remove"],

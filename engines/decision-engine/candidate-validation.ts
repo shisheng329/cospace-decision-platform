@@ -4,6 +4,8 @@ import type { PlacedSpaceUnit, Project } from "@/domain/types";
 import { projectCandidateLayout } from "@/engines/candidate-layout-engine";
 import { buildDecisionContext } from "./context";
 import { fingerprintLayout } from "./fingerprint";
+import { buildIntentTargetAggregate } from "./intent-target";
+import { getStableAnalysisDomain } from "./analysis-domain";
 
 export async function validateCandidateContext(input: {
   project: Project;
@@ -34,11 +36,7 @@ export async function validateCandidateContext(input: {
   } as const;
 }
 function stableAnalysisDomain(project: Project, layerId: string): readonly [number, number] {
-  if (layerId === "green-ratio") return [0, 100];
-  if (layerId === "wind") return [0, 1];
-  if (layerId === "visibility") return [0, 1];
-  const configured = project.simulationRuleSet.layers.find((layer) => layer.id === "sunlight")?.valueRange;
-  return configured && configured.length >= 2 && Number.isFinite(configured[0]) && Number.isFinite(configured[1]) && configured[1] > configured[0] ? [configured[0], configured[1]] : [0, 6];
+  return getStableAnalysisDomain(project, layerId);
 }
 export async function compareCandidateAnalysis(input: {
   project: Project;
@@ -81,5 +79,26 @@ export async function compareCandidateAnalysis(input: {
     };
   }).sort((left, right) => left.layerId.localeCompare(right.layerId));
   const colorDomains = Object.fromEntries(current.context.analysisResults.map((result) => [result.layerId, stableAnalysisDomain(input.project, result.layerId)]));
-  return { current, projected, projectedPlacedUnits, deltas, colorDomains } satisfies CandidateAnalysisComparison;
+  const targetRegion = input.candidate.decisionProposalSnapshot?.requestBaseline.targetRegion;
+  const target = targetRegion ? (() => {
+    const currentTarget = buildIntentTargetAggregate(current.context, targetRegion);
+    const projectedTarget = buildIntentTargetAggregate(projected.context, targetRegion);
+    const layerIds = [...new Set([...Object.keys(currentTarget.layers), ...Object.keys(projectedTarget.layers)])].sort();
+    return {
+      ...targetRegion,
+      deltas: layerIds.map((layerId) => {
+        const before = currentTarget.layers[layerId]?.value ?? null;
+        const after = projectedTarget.layers[layerId]?.value ?? null;
+        return {
+          layerId,
+          before,
+          after,
+          delta: before !== null && after !== null ? after - before : null,
+          unit: projectedTarget.layers[layerId]?.unit ?? currentTarget.layers[layerId]?.unit,
+          domain: stableAnalysisDomain(input.project, layerId)
+        };
+      })
+    };
+  })() : undefined;
+  return { current, projected, projectedPlacedUnits, deltas, target, colorDomains } satisfies CandidateAnalysisComparison;
 }

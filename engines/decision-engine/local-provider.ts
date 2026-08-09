@@ -63,6 +63,7 @@ export class LocalDecisionProvider implements DecisionProvider {
     abortIfNeeded(request);
     const operations: ProposedOperation[] = [];
     const unresolvedConstraints: string[] = [];
+    const issues: DecisionProposal["issues"] = [];
     const warnings: string[] = [];
     let inspected = 0;
 
@@ -108,9 +109,13 @@ export class LocalDecisionProvider implements DecisionProvider {
         : context.placements.find((placement) => requirement.includes(placement.id))
           ?? (context.selectedPlacementId ? context.placements.find((placement) => placement.id === context.selectedPlacementId) : undefined);
       if (!target) {
-        unresolvedConstraints.push(intentTarget.clarification ?? "\u8bf7\u660e\u786e\u8981\u5220\u9664\u7684\u7a7a\u95f4\u5355\u5143\u3002");
+        const message = intentTarget.clarification ?? "请明确要删除的空间单元。";
+        unresolvedConstraints.push(message);
+        issues.push({ issueId: "remove-target", kind: "clarification", message });
       } else if (target.locked) {
-        unresolvedConstraints.push("\u76ee\u6807\u7a7a\u95f4\u5355\u5143\u5df2\u9501\u5b9a\uff0c\u4e0d\u80fd\u5220\u9664\u3002");
+        const message = "目标空间单元已锁定，不能删除。";
+        unresolvedConstraints.push(message);
+        issues.push({ issueId: "remove-locked", kind: "constraint", message });
       } else {
         const operationWithoutId: OperationWithoutId = { kind: "remove", placement: {
           id: target.id,
@@ -123,30 +128,65 @@ export class LocalDecisionProvider implements DecisionProvider {
         } };
         operations.push({
           operation: await withOperationId(operationWithoutId, requirement),
-          reason: `按你的明确要求移除 ${target.id}。`,
+          reason: `按你的明确要求移除 ${target.displayCode ?? "所选空间单元"}。`,
           expectedImpact: "减少一个当前布局单元，其他单元保持不变。",
           risk: "该单元将从当前方案中移除，可通过布局撤销恢复。",
-          evidence: [{ kind: "constraint", label: "目标单元", value: target.id }],
+          evidence: [{ kind: "constraint", label: "目标单元", value: target.displayCode ?? "所选空间单元" }],
           assumptions: []
         });
       }
     } else {
-      const wantsMove = includesAny(requirement, ["\u4f18\u5316", "\u6539\u5584", "\u8c03\u6574", "\u65e5\u7167", "\u98ce", "\u5165\u53e3", "\u901a\u884c", "\u6548\u7387"]);
-      if (intentTarget.clarification) unresolvedConstraints.push(intentTarget.clarification);
+      const wantsRotate = requirement.includes("旋转");
+      const wantsMove = requirement.includes("移动") || (!wantsRotate && includesAny(requirement, ["\u4f18\u5316", "\u6539\u5584", "\u8c03\u6574", "\u65e5\u7167", "\u98ce", "\u5165\u53e3", "\u901a\u884c", "\u6548\u7387"]));
+      if (intentTarget.clarification) {
+        unresolvedConstraints.push(intentTarget.clarification);
+        issues.push({ issueId: `target-${intentTarget.issueKind ?? "clarification"}`, kind: intentTarget.issueKind ?? "clarification", message: intentTarget.clarification });
+      }
       const requestedCode = requirement.match(/\b[A-Z]+[1-9][0-9]*\b/)?.[0];
-      const requestedPlacement = requestedCode ? context.placements.find((placement) => placement.displayCode === requestedCode) : undefined;
-      if (requestedPlacement?.locked) unresolvedConstraints.push("\u76ee\u6807\u7a7a\u95f4\u5355\u5143\u5df2\u9501\u5b9a\uff0c\u8bf7\u9009\u62e9\u5176\u4ed6\u5bf9\u8c61\u6216\u533a\u57df\u3002");
+      const requestedMatches = requestedCode ? context.placements.filter((placement) => placement.displayCode === requestedCode) : [];
+      const requestedPlacement = requestedMatches.length === 1 ? requestedMatches[0] : undefined;
+      if (requestedCode && requestedMatches.length !== 1) {
+        const message = requestedMatches.length === 0 ? `未找到正式显示代号 ${requestedCode}。` : `${requestedCode} 对应多个空间单元，请进一步指定。`;
+        if (!unresolvedConstraints.includes(message)) unresolvedConstraints.push(message);
+        issues.push({ issueId: "placement-code", kind: "clarification", message });
+      }
+      if (requestedPlacement?.locked) {
+        const message = "目标空间单元已锁定，请选择其他对象或区域。";
+        unresolvedConstraints.push(message);
+        issues.push({ issueId: "placement-locked", kind: "constraint", message });
+      }
       const landscape = context.availableSpaceUnits.find((unit) => unit.category === "landscape");
-      const firstUnlocked = context.placements.find((placement) => !placement.locked);
+      const firstUnlocked = requestedPlacement ?? context.placements.find((placement) => !placement.locked);
       const candidateCells = landscape ? rankedCells(landscape) : [];
-      const evaluatedCandidates = candidateCells.slice(0, this.budget.maxFullAnalysisEvaluations);
+      let evaluatedCandidates = candidateCells.slice(0, this.budget.maxFullAnalysisEvaluations);
+      const analyzedCandidates: Array<(typeof evaluatedCandidates)[number] & { analyzedTargetDelta: number; analyzedGlobalDelta: number }> = [];
       for (let candidateIndex = 0; candidateIndex < evaluatedCandidates.length; candidateIndex += 1) {
         abortIfNeeded(request);
         inspected += 1;
+        const candidate = evaluatedCandidates[candidateIndex];
+        if (candidate && landscape && request.evaluateCandidate) {
+          const placement = { id: await makePlacementId(requirement, landscape.id, candidate.cell.row, candidate.cell.col), spaceUnitId: landscape.id, row: candidate.cell.row, col: candidate.cell.col, rotationDeg: 0 };
+          const operation = await withOperationId({ kind: "add", placement }, requirement);
+          const evaluation = await request.evaluateCandidate(operation, intentTarget.region);
+          analyzedCandidates.push({ ...candidate, analyzedTargetDelta: evaluation.targetDeltas["green-ratio"] ?? Number.NEGATIVE_INFINITY, analyzedGlobalDelta: evaluation.globalDeltas["green-ratio"] ?? Number.NEGATIVE_INFINITY });
+        }
         if (inspected % this.budget.yieldEveryCandidates === 0) await yieldToMainThread();
       }
+      if (analyzedCandidates.length > 0) evaluatedCandidates = analyzedCandidates.sort((left, right) => right.analyzedTargetDelta - left.analyzedTargetDelta || right.analyzedGlobalDelta - left.analyzedGlobalDelta || left.cell.row - right.cell.row || left.cell.col - right.cell.col);
       const candidateCell = unresolvedConstraints.length === 0 ? evaluatedCandidates[0]?.cell : undefined;
-      if (wantsGreen && landscape && candidateCell && context.allowedOperations.includes("add") && context.placements.length < context.constraints.maxPlacedUnits) {
+      if (wantsRotate && firstUnlocked && !firstUnlocked.locked && context.allowedOperations.includes("rotate") && unresolvedConstraints.length === 0) {
+        const unit = context.availableSpaceUnits.find((item) => item.id === firstUnlocked.spaceUnitId);
+        const afterRotation = (firstUnlocked.rotationDeg + 90) % 360;
+        if (!unit?.rotatable) {
+          const message = `${firstUnlocked.displayCode ?? "目标单元"} 不支持旋转。`;
+          unresolvedConstraints.push(message);
+          issues.push({ issueId: "rotate-unavailable", kind: "constraint", message });
+        } else {
+          const before = { id: firstUnlocked.id, spaceUnitId: firstUnlocked.spaceUnitId, row: firstUnlocked.row, col: firstUnlocked.col, rotationDeg: firstUnlocked.rotationDeg, locked: firstUnlocked.locked, instanceNumber: firstUnlocked.instanceNumber };
+          const operationWithoutId: OperationWithoutId = { kind: "rotate", before, after: { ...before, rotationDeg: afterRotation } };
+          operations.push({ operation: await withOperationId(operationWithoutId, requirement), reason: `旋转 ${firstUnlocked.displayCode ?? "所选空间单元"}，比较新朝向的空间表现。`, expectedImpact: `朝向由 ${firstUnlocked.rotationDeg}° 调整为 ${afterRotation}°。`, risk: "旋转后的占地范围必须继续满足当前布局约束。", evidence: [{ kind: "constraint", label: "目标单元", value: firstUnlocked.displayCode ?? "所选空间单元" }], assumptions: [] });
+        }
+      } else if (wantsGreen && landscape && candidateCell && context.allowedOperations.includes("add") && context.placements.length < context.constraints.maxPlacedUnits) {
         const placement = {
           id: await makePlacementId(requirement, landscape.id, candidateCell.row, candidateCell.col),
           spaceUnitId: landscape.id,
@@ -163,7 +203,7 @@ export class LocalDecisionProvider implements DecisionProvider {
           evidence: [{ kind: "heuristic", label: "候选网格", value: `${candidateCell.row + 1}-${candidateCell.col + 1}` }],
           assumptions: ["候选景观单元的默认绿化属性可用于当前项目。"]
         });
-      } else if (wantsMove && firstUnlocked && candidateCell && context.allowedOperations.includes("move")) {
+      } else if (wantsMove && firstUnlocked && !firstUnlocked.locked && candidateCell && context.allowedOperations.includes("move")) {
         const operationWithoutId: OperationWithoutId = {
           kind: "move",
           before: {
@@ -188,18 +228,22 @@ export class LocalDecisionProvider implements DecisionProvider {
 
           operations.push({
             operation: await withOperationId(operationWithoutId, requirement),
-            reason: "将第一个未锁定单元移动到确定性筛选出的可用网格。",
-            expectedImpact: "为当前目标释放或改善一个可用位置，具体影响需在候选预览中复核。",
+            reason: `将 ${firstUnlocked.displayCode ?? "所选空间单元"} 移动到符合当前目标的可用位置。`,
+            expectedImpact: "为当前目标释放或改善一个可用位置，具体影响会在调整建议中列出。",
             risk: "移动会改变该单元与周边单元的关系，并重新计算空间分析。",
             evidence: [{ kind: "heuristic", label: "候选网格", value: `${candidateCell.row + 1}-${candidateCell.col + 1}` }],
             assumptions: ["目标网格通过当前布局约束校验。"]
           });
       } else if (!landscape && wantsGreen) {
         unresolvedConstraints.push("当前项目没有可用的景观单元。");
-      } else if (!firstUnlocked && wantsMove) {
-        unresolvedConstraints.push("当前布局没有可调整的未锁定单元。");
-      } else if (!wantsMove && !wantsGreen) {
-        unresolvedConstraints.push("请补充希望改善的区域、指标或明确操作。");
+      } else if (!firstUnlocked && (wantsMove || wantsRotate)) {
+        const message = "当前布局没有可调整的未锁定单元。";
+        unresolvedConstraints.push(message);
+        issues.push({ issueId: "no-unlocked-placement", kind: "constraint", message });
+      } else if (!wantsMove && !wantsGreen && !wantsRotate) {
+        const message = "请补充希望改善的区域、指标或明确操作。";
+        unresolvedConstraints.push(message);
+        issues.push({ issueId: "intent-clarification", kind: "clarification", message });
       }
     }
 
@@ -211,7 +255,8 @@ export class LocalDecisionProvider implements DecisionProvider {
       baseContextFingerprint: await fingerprintDecisionContext(context),
       userRequirement: requirement,
       operations,
-      unresolvedConstraints
+      unresolvedConstraints,
+      issues
     };
     const proposalId = `decision-proposal-${(await sha256Fingerprint(proposalBody)).slice(0, 20)}`;
     abortIfNeeded(request);
@@ -223,19 +268,21 @@ export class LocalDecisionProvider implements DecisionProvider {
       baseLayoutFingerprint: layoutFingerprint,
       baseContextFingerprint: proposalBody.baseContextFingerprint,
       userRequirement: requirement,
-      summary: operations.length > 0 ? `已生成 ${operations.length} 条可预览调整建议。` : "当前需求还需要更多约束才能形成可执行建议。",
+      summary: operations.length > 0 ? `已生成 ${operations.length} 条调整建议。` : "当前需求还需要更多约束才能形成可执行建议。",
       rationale: operations.length > 0 ? "建议基于当前布局、可用网格和未锁定约束生成。" : "没有在当前约束下找到安全且明确的操作。",
       expectedImpacts: operations.map((item) => item.expectedImpact),
       warnings,
       assumptions: operations.flatMap((item) => item.assumptions),
       unresolvedConstraints,
+      issues,
       operations,
       intentTargetAggregate: intentTarget.aggregate,
-      schemaVersion: "1.0.0",
+      schemaVersion: "1.1.0",
       requestBaseline: {
         contextFingerprint: proposalBody.baseContextFingerprint,
         layoutFingerprint,
-        analysisSummary: context.analysisResults
+        analysisSummary: context.analysisResults,
+        targetRegion: intentTarget.region
       }
     };
     return parseDecisionProposal(proposal);

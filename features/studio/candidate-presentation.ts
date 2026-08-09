@@ -1,4 +1,4 @@
-import type { CandidateAnalysisComparison, DecisionAnalysisDelta } from "@/domain/decision";
+import type { CandidateAnalysisComparison, DecisionAnalysisDelta, GoalSatisfaction } from "@/domain/decision";
 import type { LayoutOperation } from "@/domain/layout";
 import type { PlacedSpaceUnit, Project } from "@/domain/types";
 import { getPlacementDisplayCode } from "@/engines/placement-code-engine";
@@ -70,4 +70,20 @@ export function primaryCandidateDelta(comparison: CandidateAnalysisComparison | 
   const source = comparison.target?.deltas ?? comparison.deltas;
   return source.find((delta) => delta.layerId === "green-ratio" && delta.delta !== null)
     ?? source.find((delta) => delta.delta !== null);
+}
+
+function goalValue(goal: GoalSatisfaction, value: number | null, locale: Locale, delta = false) {
+  if (value === null) return "--";
+  const ratio = /(^|_)ratio$|ratio|percentage/i.test(goal.unit);
+  const normalized = ratio && Math.abs(value) <= 1 ? value * 100 : value;
+  const number = Number(normalized.toFixed(ratio ? 1 : 2));
+  const sign = delta && number > 0 ? "+" : "";
+  if (ratio) return `${sign}${number}%`;
+  if (/hours?/i.test(goal.unit)) return locale === "zh" ? `${sign}${number} 小时` : `${sign}${number} hours`;
+  if (/score/i.test(goal.unit) || goal.valueBasis === "score") return locale === "zh" ? `${sign}${number} 分` : `${sign}${number} pts`;
+  return `${sign}${number}`;
+}
+
+export function presentGoalSatisfaction(goal: GoalSatisfaction, locale: Locale) {
+  return `${goal.label}：${goalValue(goal, goal.before, locale)} → ${goalValue(goal, goal.after, locale)}（${goalValue(goal, goal.delta, locale, true)}）`;
 }

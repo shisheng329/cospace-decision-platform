@@ -1,5 +1,5 @@
 import type { LayoutOperation, LayoutOperationStatus } from "./layout";
-import type { DecisionProposalSnapshot } from "./decision";
+import type { CandidateOption, DecisionProposalSnapshot } from "./decision";
 import type {
   EvaluationLayerResult,
   EvaluationResult,
@@ -102,6 +102,8 @@ export type CandidateLayout = {
   baseContextFingerprint?: string;
   lastAppliedRevisionId?: string;
   operationStatuses?: Record<string, CandidateOperationState>;
+  operationStatusReasons?: Record<string, string>;
+  options?: CandidateOption[];
   decisionProposalSnapshot?: DecisionProposalSnapshot;
   operations: CandidateLayoutOperation[];
   status: CandidateLayoutStatus;

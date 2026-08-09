@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { DecisionContextBundle } from "@/domain/decision";
 import type { LayoutTransaction } from "@/domain/layout";
 import { generateDecisionInsights } from "@/engines/decision-engine/insights";
+import { decisionMetricCatalogFixture } from "./fixtures/decision-context";
 
 function bundle(score: number): DecisionContextBundle {
   return {
@@ -17,6 +18,9 @@ function bundle(score: number): DecisionContextBundle {
       allowedOperations: ["add", "move", "rotate", "remove"],
       constraints: { maxPlacedUnits: 20, allowedCellCount: 4, lockedPlacementIds: [] },
       scoringRuleVersion: "rules",
+      simulationRuleVersion: "simulation-rules",
+      metricCatalogRevision: "c".repeat(64),
+      metricCatalog: decisionMetricCatalogFixture,
       analysisResults: [{ layerId: "green-ratio", status: "valid", formulaVersion: "v1", inputFingerprint: "input", summary: { overallScore: score, cellCount: 4, min: 0, max: 1, unit: "ratio" } }]
     },
     contextFingerprint: "context"

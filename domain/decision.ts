@@ -56,6 +56,88 @@ export type DecisionAnalysisSummary = {
   cells?: Array<{ row: number; col: number; value: number }>;
 };
 
+export type DecisionMetricObjectiveKind = "maximize" | "minimize" | "toward-target" | "within-range" | "score-optimize";
+export type DecisionMetricValueBasis = "raw" | "score" | "analysis" | "geometry";
+export type DecisionMetricPlanningSupport = "actionable" | "composite" | "analyze-only";
+export type DecisionOperationSensitivity = "direct" | "region-dependent" | "none";
+
+export type DecisionMetricCatalogEntry = {
+  metricId: string;
+  businessName: { zh: string; en: string };
+  aliases: string[];
+  metricKind: "overall" | "dimension" | "indicator" | "analysis" | "geometry";
+  valueBasis: DecisionMetricValueBasis;
+  objectiveKind: DecisionMetricObjectiveKind;
+  unit: string;
+  domain?: readonly [number, number];
+  target?: number;
+  dependencies: string[];
+  evidenceId?: string;
+  planningSupport: DecisionMetricPlanningSupport;
+  operationSensitivity: Partial<Record<"add" | "move" | "rotate" | "remove", DecisionOperationSensitivity>>;
+  current: {
+    score?: number | null;
+    rawValue?: number | null;
+    analysisValue?: number | null;
+  };
+};
+
+export type GroundedDecisionGoal = {
+  goalId: string;
+  metricId: string;
+  valueBasis: DecisionMetricValueBasis;
+  objectiveKind: DecisionMetricObjectiveKind;
+  scope: "global" | "region";
+  regionId?: string;
+  direction: "increase" | "decrease" | "preserve" | "assess";
+  priority: "primary" | "secondary";
+  target?: number;
+  tolerance?: number;
+  sourceMeaning: string;
+};
+
+export type GroundedGoalSet = {
+  goalSetId: string;
+  primaryGoals: GroundedDecisionGoal[];
+  secondaryGoals: GroundedDecisionGoal[];
+  hardConstraints: string[];
+  softConstraints: string[];
+  maxOverallScoreDecrease?: number;
+  protectedDisplayCodes: string[];
+  allowedOperations: Array<"add" | "move" | "rotate" | "remove">;
+  preferredOperations: Array<"add" | "move" | "rotate" | "remove">;
+  forbiddenOperations: Array<"add" | "move" | "rotate" | "remove">;
+  assumptions: string[];
+  sourceRequirement: string;
+  metricCatalogRevision: string;
+};
+
+export type GoalSatisfaction = {
+  goalId: string;
+  metricId: string;
+  label: string;
+  valueBasis: DecisionMetricValueBasis;
+  scope: "global" | "region";
+  unit: string;
+  before: number | null;
+  after: number | null;
+  delta: number | null;
+  normalizedDelta: number;
+  satisfied: boolean;
+  tradeoff: boolean;
+};
+
+export type CandidateOption = {
+  optionId: string;
+  title: string;
+  operationIds: string[];
+  rank: number;
+  recommended: boolean;
+  goalSatisfaction: GoalSatisfaction[];
+  overallScoreDelta: number | null;
+  summary: string;
+};
+
 export type IntentTargetAggregate = {
   targetType: "central" | "direction" | "entrance" | "selected-placement" | "space-unit";
   label: string;
@@ -119,6 +201,9 @@ export type DecisionContext = {
     lockedPlacementIds: string[];
   };
   scoringRuleVersion: string;
+  simulationRuleVersion: string;
+  metricCatalogRevision: string;
+  metricCatalog: DecisionMetricCatalogEntry[];
   evaluation?: {
     overallScore: number | null;
     dimensions: Array<{
@@ -157,6 +242,14 @@ export type DecisionRequestEnvelope = {
     globalDeltas: Record<string, number | null>;
     targetDeltas: Record<string, number | null>;
     scoreDeltas?: Record<string, number | null>;
+    metricObservations?: Record<string, { before: number | null; after: number | null; delta: number | null; unit: string; valueBasis: DecisionMetricValueBasis }>;
+  }>;
+  evaluatePlan?: (operations: LayoutOperation[], targetRegion?: TargetRegionSnapshot) => Promise<{
+    valid: boolean;
+    globalDeltas: Record<string, number | null>;
+    targetDeltas: Record<string, number | null>;
+    scoreDeltas?: Record<string, number | null>;
+    metricObservations?: Record<string, { before: number | null; after: number | null; delta: number | null; unit: string; valueBasis: DecisionMetricValueBasis }>;
   }>;
 };
 
@@ -186,8 +279,10 @@ export type DecisionProposalSnapshot = {
   unresolvedConstraints: string[];
   issues: DecisionProposalIssue[];
   operations: ProposedOperation[];
+  groundedGoalSet?: GroundedGoalSet;
+  candidateOptions?: CandidateOption[];
   intentTargetAggregate?: IntentTargetAggregate;
-  schemaVersion?: "1.0.0" | "1.1.0";
+  schemaVersion?: "1.0.0" | "1.1.0" | "1.2.0";
   requestBaseline: {
     contextFingerprint: string;
     layoutFingerprint: string;

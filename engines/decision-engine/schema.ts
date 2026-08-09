@@ -67,6 +67,58 @@ const requestBaselineSchema = z.object({
   selectedPlacementId: z.string().optional(),
   selectedSpaceUnitId: z.string().optional()
 });
+const groundedGoalSchema = z.object({
+  goalId: z.string().min(1),
+  metricId: z.string().min(1),
+  valueBasis: z.enum(["raw", "score", "analysis", "geometry"]),
+  objectiveKind: z.enum(["maximize", "minimize", "toward-target", "within-range", "score-optimize"]),
+  scope: z.enum(["global", "region"]),
+  regionId: z.string().min(1).optional(),
+  direction: z.enum(["increase", "decrease", "preserve", "assess"]),
+  priority: z.enum(["primary", "secondary"]),
+  target: finiteNumber.optional(),
+  tolerance: finiteNumber.nonnegative().optional(),
+  sourceMeaning: z.string().min(1)
+}).strict();
+const groundedGoalSetSchema = z.object({
+  goalSetId: z.string().min(1),
+  primaryGoals: z.array(groundedGoalSchema),
+  secondaryGoals: z.array(groundedGoalSchema),
+  hardConstraints: z.array(z.string()),
+  softConstraints: z.array(z.string()),
+  maxOverallScoreDecrease: finiteNumber.nonnegative().max(100).optional(),
+  protectedDisplayCodes: z.array(z.string().min(1)),
+  allowedOperations: z.array(z.enum(["add", "move", "rotate", "remove"])),
+  preferredOperations: z.array(z.enum(["add", "move", "rotate", "remove"])),
+  forbiddenOperations: z.array(z.enum(["add", "move", "rotate", "remove"])),
+  assumptions: z.array(z.string()),
+  sourceRequirement: z.string().min(1),
+  metricCatalogRevision: z.string().regex(/^[0-9a-f]{64}$/)
+}).strict();
+const goalSatisfactionSchema = z.object({
+  goalId: z.string().min(1),
+  metricId: z.string().min(1),
+  label: z.string().min(1),
+  valueBasis: z.enum(["raw", "score", "analysis", "geometry"]),
+  scope: z.enum(["global", "region"]),
+  unit: z.string(),
+  before: finiteNumber.nullable(),
+  after: finiteNumber.nullable(),
+  delta: finiteNumber.nullable(),
+  normalizedDelta: finiteNumber,
+  satisfied: z.boolean(),
+  tradeoff: z.boolean()
+}).strict();
+const candidateOptionSchema = z.object({
+  optionId: z.string().min(1),
+  title: z.string().min(1),
+  operationIds: z.array(z.string().min(1)).min(1),
+  rank: z.number().int().positive(),
+  recommended: z.boolean(),
+  goalSatisfaction: z.array(goalSatisfactionSchema),
+  overallScoreDelta: finiteNumber.nullable(),
+  summary: z.string().min(1)
+}).strict();
 const legacyRequestBaselineSchema = z.object({
   contextFingerprint: z.string().min(1),
   layoutFingerprint: z.string().min(1),
@@ -151,6 +203,33 @@ export const DecisionContextSchema = z.object({
     lockedPlacementIds: z.array(z.string().min(1))
   }),
   scoringRuleVersion: z.string().min(1),
+  simulationRuleVersion: z.string().min(1),
+  metricCatalogRevision: z.string().regex(/^[0-9a-f]{64}$/),
+  metricCatalog: z.array(z.object({
+    metricId: z.string().min(1),
+    businessName: localizedTextSchema,
+    aliases: z.array(z.string().min(1)),
+    metricKind: z.enum(["overall", "dimension", "indicator", "analysis", "geometry"]),
+    valueBasis: z.enum(["raw", "score", "analysis", "geometry"]),
+    objectiveKind: z.enum(["maximize", "minimize", "toward-target", "within-range", "score-optimize"]),
+    unit: z.string(),
+    domain: z.tuple([finiteNumber, finiteNumber]).optional(),
+    target: finiteNumber.optional(),
+    dependencies: z.array(z.string().min(1)),
+    evidenceId: z.string().min(1).optional(),
+    planningSupport: z.enum(["actionable", "composite", "analyze-only"]),
+    operationSensitivity: z.object({
+      add: z.enum(["direct", "region-dependent", "none"]).optional(),
+      move: z.enum(["direct", "region-dependent", "none"]).optional(),
+      rotate: z.enum(["direct", "region-dependent", "none"]).optional(),
+      remove: z.enum(["direct", "region-dependent", "none"]).optional()
+    }).strict(),
+    current: z.object({
+      score: finiteNumber.nullable().optional(),
+      rawValue: finiteNumber.nullable().optional(),
+      analysisValue: finiteNumber.nullable().optional()
+    }).strict()
+  }).strict()),
   evaluation: z.object({
     overallScore: finiteNumber.nullable(),
     dimensions: z.array(z.object({
@@ -198,8 +277,10 @@ export const DecisionProposalSnapshotSchema = z.object({
     evidence: z.array(evidenceSchema),
     assumptions: z.array(z.string())
   })),
+  groundedGoalSet: groundedGoalSetSchema.optional(),
+  candidateOptions: z.array(candidateOptionSchema).optional(),
   intentTargetAggregate: targetAggregateSchema.optional(),
-  schemaVersion: z.enum(["1.0.0", "1.1.0"]).optional(),
+  schemaVersion: z.enum(["1.0.0", "1.1.0", "1.2.0"]).optional(),
   requestBaseline: requestBaselineSchema
 });
 
@@ -208,7 +289,7 @@ const LegacyDecisionProposalSnapshotSchema = DecisionProposalSnapshotSchema.exte
 });
 
 export const DecisionProposalSchema = DecisionProposalSnapshotSchema.extend({
-  schemaVersion: z.literal("1.1.0"),
+  schemaVersion: z.enum(["1.1.0", "1.2.0"]),
   proposalId: z.string().min(1),
   projectId: z.string().min(1),
   designId: z.string().optional(),
@@ -244,7 +325,7 @@ export function parseDecisionProposal(value: unknown): DecisionProposal {
 
 export function normalizeDecisionProposalSnapshot(value: unknown): DecisionProposalSnapshot {
   const result = DecisionProposalSnapshotSchema.safeParse(value);
-  if (result.success) return { ...result.data, schemaVersion: "1.1.0" };
+  if (result.success) return { ...result.data, schemaVersion: result.data.schemaVersion ?? "1.1.0" };
   const legacy = LegacyDecisionProposalSnapshotSchema.safeParse(value);
   if (legacy.success) return { ...legacy.data, issues: [], schemaVersion: "1.1.0" };
   throw new DecisionSchemaValidationError(validationMessage(result));

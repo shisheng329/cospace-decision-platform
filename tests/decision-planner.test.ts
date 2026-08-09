@@ -41,7 +41,7 @@ function plannerRequest(): DecisionRequestEnvelope {
         valid: true,
         globalDeltas: { "green-ratio": improvement / 100 },
         targetDeltas: { "green-ratio": improvement / 50 },
-        scoreDeltas: { "spatial-efficiency": improvement, overall: 1 }
+        scoreDeltas: { "spatial-efficiency": improvement, "space-efficiency": improvement, overall: 1 }
       };
     }
   };
@@ -57,7 +57,7 @@ describe("deterministic decision planner", () => {
   });
 
   it("never moves a protected placement during optimization", async () => {
-    const proposal = await new DeterministicDecisionPlanner().generate(plannerRequest(), intent({ protectedDisplayCodes: ["A1"] }), "中央区域拥挤，但不要动 A1");
+    const proposal = await new DeterministicDecisionPlanner().generate(plannerRequest(), intent({ goals: [{ metricId: "target-open-cell-ratio", direction: "increase", priority: "primary", regionId: "central" }], protectedDisplayCodes: ["A1"] }), "中央区域拥挤，但不要动 A1");
     expect(proposal.operations).toEqual([]);
     expect(proposal.issues.length).toBeGreaterThan(0);
   });

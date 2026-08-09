@@ -15,6 +15,7 @@ import { parseDecisionContext, parseDecisionProposal } from "./schema";
 import { resolveDecisionIntentTarget, resolveIntentTarget } from "./intent-target";
 import { classifyLocalDecisionIntent, type LocalDecisionIntent } from "./intent-classifier";
 import { getPlacedGridCells, getRectFootprintCells, rotatePlacementAroundCenter } from "@/engines/grid-edit-engine";
+import { generateGroundedDecisionProposal } from "./generalized-planner";
 
 export function normalizeRequirement(value: string) {
   return value.trim().replace(/\s+/g, " ");
@@ -85,13 +86,7 @@ export class DeterministicDecisionPlanner {
   constructor(private readonly budget: LocalDecisionBudget = LOCAL_DECISION_BUDGET) {}
 
   async generate(request: DecisionRequestEnvelope, intent: DecisionIntent, sourceRequirement: string): Promise<DecisionProposal> {
-    const requirement = normalizeRequirement(sourceRequirement);
-    return this.generatePlanned(request, {
-      requirement,
-      deterministicSeed: canonicalSerialize(intent),
-      intent: plannerIntent(intent),
-      structuredIntent: intent
-    });
+    return generateGroundedDecisionProposal({ request, intent, sourceRequirement: normalizeRequirement(sourceRequirement) });
   }
 
   async generateLocal(request: DecisionRequestEnvelope, intent: LocalDecisionIntent, sourceRequirement: string): Promise<DecisionProposal> {

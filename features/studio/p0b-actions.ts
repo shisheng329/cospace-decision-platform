@@ -2,7 +2,7 @@ import type { CandidateLayout, DesignVersion, SpatialAnalysisState } from "@/dom
 import type { DecisionProposal } from "@/domain/decision";
 import type { LayoutOperation, LayoutOperationStatus, LayoutTransaction } from "@/domain/layout";
 import type { PlacedSpaceUnit, Project } from "@/domain/types";
-import { createCandidateLayout, candidateOperationStatus, getCandidateTransaction, isActiveCandidate, normalizeCandidate, resolveCandidateLayoutStatus, revalidateCandidate, setCandidateOperationStatus } from "@/engines/candidate-layout-engine";
+import { candidateOptions, createCandidateLayout, candidateOperationStatus, getCandidateOptionTransaction, getCandidateTransaction, isActiveCandidate, normalizeCandidate, resolveCandidateLayoutStatus, revalidateCandidate, setCandidateOperationStatus } from "@/engines/candidate-layout-engine";
 import { applyLayoutTransaction, createLayoutTransaction, makeLayoutOperationId } from "@/engines/layout-operation-engine";
 import { LocalStorageDesignRepository } from "@/repositories";
 import { validateCandidateContext } from "@/engines/decision-engine/candidate-validation";
@@ -19,6 +19,7 @@ type P0BEditorState = {
   candidatePreviewOpen: boolean;
   canvasInteractionMode?: "select" | "place_unit" | "visibility_probe_create" | "visibility_probe_edit" | "candidate_review";
   hoveredCandidateOperationId?: string;
+  focusedCandidateOptionId?: string;
   lastOperationStatus: LayoutOperationStatus;
   visibilityProbes?: SpatialAnalysisState["visibilityProbes"];
   activeProbeId?: string;
@@ -120,12 +121,11 @@ export function createDemoCandidateAction(project: Project, read: ReadState, wri
   }
 }
 
-export function createDecisionCandidateAction(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState): LayoutOperationStatus {
-  try {
-    if (proposal.projectId !== project.id || (proposal.designId && proposal.designId !== read().activeLayoutId)) return "not_found";
-    if (proposal.operations.length === 0) return "invalid_by_rule";
-    const baseRevision = read().workingRevisionId ? { id: read().workingRevisionId as string } : persistWorkingRevision(project, read, write);
-    const validated = revalidateCandidate(project, read().placedUnits, createCandidateLayout({
+function buildDecisionCandidate(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState) {
+  if (proposal.projectId !== project.id || (proposal.designId && proposal.designId !== read().activeLayoutId)) return { ok: false as const, status: "not_found" as const };
+  if (proposal.operations.length === 0) return { ok: false as const, status: "invalid_by_rule" as const };
+  const baseRevision = read().workingRevisionId ? { id: read().workingRevisionId as string } : persistWorkingRevision(project, read, write);
+  const validated = revalidateCandidate(project, read().placedUnits, createCandidateLayout({
       projectId: project.id,
       designId: read().activeLayoutId,
       baseRevisionId: baseRevision.id,
@@ -134,13 +134,14 @@ export function createDecisionCandidateAction(project: Project, proposal: Decisi
       title: proposal.summary,
       source: "ai",
       operations: proposal.operations.map((item) => item.operation),
+      options: proposal.candidateOptions,
       decisionProposalSnapshot: proposal
-    }));
-    const executableOperations = validated.operations
-      .filter((item) => candidateOperationStatus(validated, item.operation.id) === "pending")
-      .map((item) => item.operation);
-    if (executableOperations.length === 0) return "invalid_transaction";
-    const candidate = executableOperations.length === validated.operations.length ? validated : createCandidateLayout({
+  }));
+  const executableOptions = candidateOptions(validated).filter((option) => option.operationIds.every((operationId) => candidateOperationStatus(validated, operationId) === "pending"));
+  const executableIds = new Set(executableOptions.flatMap((option) => option.operationIds));
+  const executableOperations = validated.operations.filter((item) => executableIds.has(item.operation.id)).map((item) => item.operation);
+  if (executableOperations.length === 0) return { ok: false as const, status: "invalid_transaction" as const };
+  const candidate = executableOperations.length === validated.operations.length ? validated : createCandidateLayout({
       projectId: validated.projectId,
       designId: validated.designId,
       baseRevisionId: validated.baseRevisionId,
@@ -149,8 +150,17 @@ export function createDecisionCandidateAction(project: Project, proposal: Decisi
       title: validated.title,
       source: validated.source,
       operations: executableOperations,
+      options: executableOptions,
       decisionProposalSnapshot: validated.decisionProposalSnapshot
-    });
+  });
+  return { ok: true as const, candidate };
+}
+
+export function createDecisionCandidateAction(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState): LayoutOperationStatus {
+  try {
+    const prepared = buildDecisionCandidate(project, proposal, read, write);
+    if (!prepared.ok) return prepared.status;
+    const candidate = prepared.candidate;
     return saveCandidateState(candidate, write, { candidatePreviewOpen: true });
   } catch {
     write({ lastOperationStatus: "invalid_transaction" });
@@ -244,9 +254,54 @@ function prepareAllCandidateCommit(project: Project, read: ReadState): PreparedC
   };
 }
 
+function prepareCandidateOptionCommit(project: Project, optionId: string, read: ReadState): PreparedCandidateCommit {
+  const candidate = read().candidate;
+  if (!candidate) return { ok: false, status: "not_found" };
+  const normalized = normalizeCandidate(candidate);
+  const selectedOption = candidateOptions(normalized).find((option) => option.optionId === optionId);
+  if (!selectedOption) return { ok: false, status: "not_found" };
+  const transaction = getCandidateOptionTransaction(normalized, optionId);
+  if (transaction.operations.length !== selectedOption.operationIds.length) return { ok: false, status: "invalid_transaction" };
+  const materialized = materializeCandidateTransaction(read, transaction);
+  const result = applyLayoutTransaction(project, read().placedUnits, materialized);
+  if (!result.ok) return { ok: false, status: result.status };
+  const revisionId = makeCandidateRevisionId(project, read);
+  const selectedIds = new Set(selectedOption.operationIds);
+  const committedById = new Map(materialized.operations.map((operation) => [operation.id, operation]));
+  let next: CandidateLayout = {
+    ...normalized,
+    baseRevisionId: revisionId,
+    lastAppliedRevisionId: revisionId,
+    operationStatusReasons: { ...normalized.operationStatusReasons },
+    operations: normalized.operations.map((item) => committedById.has(item.operation.id)
+      ? { ...item, operation: committedById.get(item.operation.id) as typeof item.operation, validationStatus: "valid" }
+      : item)
+  };
+  for (const item of next.operations) {
+    const status = candidateOperationStatus(next, item.operation.id);
+    if (status !== "pending" && status !== "invalid") continue;
+    if (selectedIds.has(item.operation.id)) {
+      next = setCandidateOperationStatus(next, item.operation.id, "accepted", "valid");
+    } else {
+      next = setCandidateOperationStatus(next, item.operation.id, "rejected", item.validationStatus);
+      next = { ...next, operationStatusReasons: { ...next.operationStatusReasons, [item.operation.id]: "option_not_selected" } };
+    }
+  }
+  return {
+    ok: true,
+    candidate: finalizeCandidate(next, resolveCandidateLayoutStatus(next)),
+    materialized,
+    nextLayout: result.placedUnits,
+    revisionId,
+    sourceCandidateId: normalized.id,
+    sourceCandidateUpdatedAt: normalized.updatedAt,
+    sourceWorkingRevisionId: read().workingRevisionId
+  };
+}
+
 function writeCommittedCandidate(prepared: PreparedCandidateCommit & { ok: true }, _read: ReadState, write: WriteState) {
   const active = isActiveCandidate(prepared.candidate);
-  write({ candidate: prepared.candidate, candidatePreviewOpen: active, lastOperationStatus: "valid", ...(active ? {} : { canvasInteractionMode: "select", hoveredCandidateOperationId: undefined }) });
+  write({ candidate: prepared.candidate, candidatePreviewOpen: active, lastOperationStatus: "valid", ...(active ? {} : { canvasInteractionMode: "select", hoveredCandidateOperationId: undefined, focusedCandidateOptionId: undefined }) });
 }
 
 async function commitPreparedCandidateWithFingerprint(project: Project, prepared: PreparedCandidateCommit & { ok: true }, read: ReadState, write: WriteState): Promise<LayoutOperationStatus> {
@@ -332,6 +387,38 @@ export async function acceptAllCandidateOperationsActionAsync(project: Project, 
     return prepared.status;
   }
   return commitPreparedCandidateWithFingerprint(project, prepared, read, write);
+}
+
+export async function acceptCandidateOptionActionAsync(project: Project, optionId: string, read: ReadState, write: WriteState): Promise<LayoutOperationStatus> {
+  const candidate = read().candidate;
+  if (!candidate) return "not_found";
+  const state = read();
+  try {
+    const validation = await validateCandidateContext({ project, candidate, placedUnits: state.placedUnits, workingRevisionId: state.workingRevisionId ?? `draft-${project.id}`, designId: state.activeLayoutId, analysisState: analysisState(read) });
+    const currentCandidate = read().candidate;
+    if (!validation.ok || currentCandidate?.id !== candidate.id || currentCandidate.updatedAt !== candidate.updatedAt) return markStale(candidate, write);
+    const prepared = prepareCandidateOptionCommit(project, optionId, read);
+    if (!prepared.ok) return prepared.status;
+    return commitPreparedCandidateWithFingerprint(project, prepared, read, write);
+  } catch {
+    write({ lastOperationStatus: "invalid_transaction" });
+    return "invalid_transaction";
+  }
+}
+
+export function replaceDecisionCandidateAction(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState): LayoutOperationStatus {
+  const current = read().candidate;
+  if (!current || !isActiveCandidate(current)) return createDecisionCandidateAction(project, proposal, read, write);
+  try {
+    const prepared = buildDecisionCandidate(project, proposal, read, write);
+    if (!prepared.ok) return prepared.status;
+    new LocalStorageDesignRepository().replaceActiveCandidate({ currentCandidateId: current.id, expectedUpdatedAt: current.updatedAt, nextCandidate: prepared.candidate });
+    write({ candidate: prepared.candidate, candidatePreviewOpen: true, canvasInteractionMode: "candidate_review", hoveredCandidateOperationId: undefined, focusedCandidateOptionId: undefined, lastOperationStatus: "valid" });
+    return "valid";
+  } catch {
+    write({ lastOperationStatus: "invalid_transaction" });
+    return "invalid_transaction";
+  }
 }
 export function rejectCandidateOperationAction(project: Project, operationId: string, read: ReadState, write: WriteState): LayoutOperationStatus {
   const candidate = read().candidate;

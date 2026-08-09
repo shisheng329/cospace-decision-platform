@@ -9,6 +9,7 @@ import { resolveGridSurface } from "@/engines/grid-surface-engine";
 import { defaultSpatialAnalysisParameters } from "@/repositories/local-storage/LocalStorageAnalysisRepository";
 import { fingerprintDecisionContext, sha256Fingerprint } from "./fingerprint";
 import { parseDecisionContext } from "./schema";
+import { buildDecisionMetricCatalog } from "./metric-catalog";
 
 export type DecisionContextBuildInput = {
   project: Project;
@@ -125,6 +126,28 @@ export async function buildDecisionContext(input: DecisionContextBuildInput): Pr
     })
   })));
 
+  const evaluation = {
+    overallScore: bundle.evaluationResult.overallScore,
+    dimensions: bundle.evaluationResult.dimensions.map((dimension) => ({
+      dimensionId: dimension.dimensionId,
+      score: dimension.score,
+      indicators: dimension.indicators.map((indicator) => ({
+        indicatorId: indicator.indicatorId,
+        score: indicator.score,
+        rawValue: indicator.rawValue,
+        rawUnit: indicator.rawUnit,
+        status: indicator.status
+      }))
+    }))
+  };
+  const metricCatalog = buildDecisionMetricCatalog({ project: input.project, evaluation, analysisResults });
+  const metricCatalogRevision = await sha256Fingerprint({
+    scoringRuleVersion: input.project.scoringRuleSet.version,
+    simulationRuleVersion: input.project.simulationRuleSet.version,
+    scoringTargets: input.project.scoringTargets,
+    metricCatalog
+  });
+
   const context: DecisionContext = {
     projectId: input.project.id,
     designId: input.designId,
@@ -165,20 +188,10 @@ export async function buildDecisionContext(input: DecisionContextBuildInput): Pr
       lockedPlacementIds: placements.filter((placement) => placement.locked).map((placement) => placement.id)
     },
     scoringRuleVersion: input.project.scoringRuleSet.version,
-    evaluation: {
-      overallScore: bundle.evaluationResult.overallScore,
-      dimensions: bundle.evaluationResult.dimensions.map((dimension) => ({
-        dimensionId: dimension.dimensionId,
-        score: dimension.score,
-        indicators: dimension.indicators.map((indicator) => ({
-          indicatorId: indicator.indicatorId,
-          score: indicator.score,
-          rawValue: indicator.rawValue,
-          rawUnit: indicator.rawUnit,
-          status: indicator.status
-        }))
-      }))
-    },
+    simulationRuleVersion: input.project.simulationRuleSet.version,
+    metricCatalogRevision,
+    metricCatalog,
+    evaluation,
     analysisResults: analysisResults.sort((a, b) => a.layerId.localeCompare(b.layerId))
   };
 

@@ -35,6 +35,7 @@ export function Viewport2D({ project }: { project: Project }) {
   const selectedPlacedId = useStudioStore((state) => state.selectedPlacedId);
   const canvasInteractionMode = useStudioStore((state) => state.canvasInteractionMode);
   const hoveredCandidateOperationId = useStudioStore((state) => state.hoveredCandidateOperationId);
+  const focusedCandidateOptionId = useStudioStore((state) => state.focusedCandidateOptionId);
   const viewportScale = useStudioStore((state) => state.viewportScale);
   const activeAnalysisLayer = useStudioStore((state) => state.activeAnalysisLayer);
   const analysisOpacity = useStudioStore((state) => state.analysisOpacity);
@@ -91,7 +92,7 @@ export function Viewport2D({ project }: { project: Project }) {
   const visibilityPreview = visibilityPreviewResult?.kind === "visibility-analysis" ? visibilityPreviewResult : undefined;
   const renderedVisibilityResult = visibilityProbeDraft ? visibilityPreview : visibilityResult;
   const probeDisplay = visibilityProbeDraft ?? renderedVisibilityResult?.probe ?? visibilityProbe;
-  const candidatePreview = useMemo(() => candidate && candidatePreviewOpen ? getCandidatePreview(candidate) : [], [candidate, candidatePreviewOpen]);
+  const candidatePreview = useMemo(() => candidate && candidatePreviewOpen ? getCandidatePreview(candidate, focusedCandidateOptionId) : [], [candidate, candidatePreviewOpen, focusedCandidateOptionId]);
   const candidateLinks = useMemo(() => candidatePreview.flatMap((preview) => {
     if (preview.kind !== "move" || preview.phase !== "before") return [];
     const target = candidatePreview.find((item) => item.operationId === preview.operationId && item.phase === "after");

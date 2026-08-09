@@ -13,6 +13,7 @@ import { formatUnitHeight } from "@/features/studio/unit-presentation";
 import { resolveProjectSpaceUnitCodes } from "@/engines/placement-code-engine";
 import { JsonProjectRepository } from "@/repositories";
 import { DESIGN_STORAGE_KEY, LocalStorageDesignRepository } from "@/repositories/local-storage/LocalStorageDesignRepository";
+import { decisionMetricCatalogFixture } from "./fixtures/decision-context";
 
 function storage(options: { failWrites?: boolean } = {}) {
   const values = new Map<string, string>();
@@ -179,7 +180,7 @@ describe("P2 revised decision runtime contracts", () => {
       availableSpaceUnits: [{ id: "landscape", displayCode: "L", name: { zh: "Landscape", en: "Landscape" }, category: "landscape", footprint: { w: 1, h: 1 }, heightM: 2, rotatable: true, metrics: { greenRatio: 1 }, supportedSimulationLayers: ["green-ratio"] }],
       grid: { rows: 6, cols: 6, cellSizeM: 1, surfaceRevision: "surface", surfaces },
       spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } },
-      allowedOperations: ["add", "move", "remove", "rotate"], constraints: { maxPlacedUnits: 20, allowedCellCount: 36, lockedPlacementIds: [] }, scoringRuleVersion: "rules", analysisResults: [{ layerId: "green-ratio", status: "complete", formulaVersion: "v1", inputFingerprint: "input", summary: { overallScore: 80, unit: "%", cellCount: 36 }, aggregate: { value: 80, unit: "%", cellCount: 36 }, cells }]
+      allowedOperations: ["add", "move", "remove", "rotate"], constraints: { maxPlacedUnits: 20, allowedCellCount: 36, lockedPlacementIds: [] }, scoringRuleVersion: "rules", simulationRuleVersion: "simulation-rules", metricCatalogRevision: "c".repeat(64), metricCatalog: decisionMetricCatalogFixture, analysisResults: [{ layerId: "green-ratio", status: "complete", formulaVersion: "v1", inputFingerprint: "input", summary: { overallScore: 80, unit: "%", cellCount: 36 }, aggregate: { value: 80, unit: "%", cellCount: 36 }, cells }]
     };
     const proposal = await new LocalDecisionProvider().generate({ requestId: "r1", requestedAt: "now", signal: new AbortController().signal, input: { context, normalizedRequirement: "提高中央区域绿化" } });
     expect(proposal.intentTargetAggregate?.targetType).toBe("central");
@@ -203,7 +204,7 @@ describe("P2 revised decision runtime contracts", () => {
         ]
       },
       spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } },
-      allowedOperations: ["add"], constraints: { maxPlacedUnits: 4, allowedCellCount: 4, lockedPlacementIds: [] }, scoringRuleVersion: "rules", analysisResults: []
+      allowedOperations: ["add"], constraints: { maxPlacedUnits: 4, allowedCellCount: 4, lockedPlacementIds: [] }, scoringRuleVersion: "rules", simulationRuleVersion: "simulation-rules", metricCatalogRevision: "c".repeat(64), metricCatalog: decisionMetricCatalogFixture, analysisResults: []
     };
     const first = resolveIntentTarget(context, "提高中央区域绿化");
     const second = resolveIntentTarget(context, "提高中央区域绿化");
@@ -219,7 +220,7 @@ describe("P2 revised decision runtime contracts", () => {
       availableSpaceUnits: [{ id: "unit", displayCode: "A", name: { zh: "Unit", en: "Unit" }, category: "landscape", footprint: { w: 1, h: 1 }, heightM: 1, rotatable: true, metrics: { greenRatio: 1 }, supportedSimulationLayers: ["green-ratio"] }],
       grid: { rows: 3, cols: 3, cellSizeM: 1, surfaceRevision: "surface", surfaces: Array.from({ length: 9 }, (_, index) => ({ row: Math.floor(index / 3), col: index % 3, surface: "ground", analysisEnabled: true, probeAllowed: true, visibilityTraversable: true })) },
       spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } },
-      allowedOperations: ["remove", "add", "move", "rotate"], constraints: { maxPlacedUnits: 10, allowedCellCount: 9, lockedPlacementIds: [] }, scoringRuleVersion: "rules", analysisResults: []
+      allowedOperations: ["remove", "add", "move", "rotate"], constraints: { maxPlacedUnits: 10, allowedCellCount: 9, lockedPlacementIds: [] }, scoringRuleVersion: "rules", simulationRuleVersion: "simulation-rules", metricCatalogRevision: "c".repeat(64), metricCatalog: decisionMetricCatalogFixture, analysisResults: []
     };
     const provider = new LocalDecisionProvider();
     const generate = (context: DecisionContext, requirement: string) => provider.generate({ requestId: requirement, requestedAt: "now", signal: new AbortController().signal, input: { context, normalizedRequirement: requirement } });
@@ -245,7 +246,7 @@ describe("P2 revised decision runtime contracts", () => {
       availableSpaceUnits: [{ id: "unit", displayCode: "A", name: { zh: "Unit", en: "Unit" }, category: "building", footprint: { w: 2, h: 1 }, heightM: 1, rotatable: true, metrics: {}, supportedSimulationLayers: [] }],
       grid: { rows: 5, cols: 5, cellSizeM: 1, surfaceRevision: "surface", surfaces: Array.from({ length: 25 }, (_, index) => ({ row: Math.floor(index / 5), col: index % 5, surface: "ground", analysisEnabled: true, probeAllowed: true, visibilityTraversable: true })) },
       spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } },
-      allowedOperations: ["rotate"], constraints: { maxPlacedUnits: 10, allowedCellCount: 25, lockedPlacementIds: [] }, scoringRuleVersion: "rules", analysisResults: []
+      allowedOperations: ["rotate"], constraints: { maxPlacedUnits: 10, allowedCellCount: 25, lockedPlacementIds: [] }, scoringRuleVersion: "rules", simulationRuleVersion: "simulation-rules", metricCatalogRevision: "c".repeat(64), metricCatalog: decisionMetricCatalogFixture, analysisResults: []
     };
     const proposal = await new LocalDecisionProvider().generate({ requestId: "rotate", requestedAt: "now", signal: new AbortController().signal, input: { context, normalizedRequirement: "旋转A3" } });
     const operation = proposal.operations[0]?.operation;
@@ -267,7 +268,7 @@ describe("P2 revised decision runtime contracts", () => {
   it("rejects formal instance numbers in provider add proposals", async () => {
     const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
     const context: DecisionContext = {
-      projectId: project.id, workingRevisionId: "schema-revision", projectVersion: project.projectVersion, placements: [], availableSpaceUnits: [{ id: "landscape", name: { zh: "Landscape", en: "Landscape" }, category: "landscape", footprint: { w: 1, h: 1 }, heightM: 1, rotatable: true, metrics: { greenRatio: 1 }, supportedSimulationLayers: ["green-ratio"] }], grid: { rows: 2, cols: 2, cellSizeM: 1, surfaceRevision: "surface", surfaces: Array.from({ length: 4 }, (_, index) => ({ row: Math.floor(index / 2), col: index % 2, surface: "ground", analysisEnabled: true, probeAllowed: true, visibilityTraversable: true })) }, spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } }, allowedOperations: ["add"], constraints: { maxPlacedUnits: 4, allowedCellCount: 4, lockedPlacementIds: [] }, scoringRuleVersion: "rules", analysisResults: []
+      projectId: project.id, workingRevisionId: "schema-revision", projectVersion: project.projectVersion, placements: [], availableSpaceUnits: [{ id: "landscape", name: { zh: "Landscape", en: "Landscape" }, category: "landscape", footprint: { w: 1, h: 1 }, heightM: 1, rotatable: true, metrics: { greenRatio: 1 }, supportedSimulationLayers: ["green-ratio"] }], grid: { rows: 2, cols: 2, cellSizeM: 1, surfaceRevision: "surface", surfaces: Array.from({ length: 4 }, (_, index) => ({ row: Math.floor(index / 2), col: index % 2, surface: "ground", analysisEnabled: true, probeAllowed: true, visibilityTraversable: true })) }, spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } }, allowedOperations: ["add"], constraints: { maxPlacedUnits: 4, allowedCellCount: 4, lockedPlacementIds: [] }, scoringRuleVersion: "rules", simulationRuleVersion: "simulation-rules", metricCatalogRevision: "c".repeat(64), metricCatalog: decisionMetricCatalogFixture, analysisResults: []
     };
     const proposal = await new LocalDecisionProvider().generate({ requestId: "schema", requestedAt: "now", signal: new AbortController().signal, input: { context, normalizedRequirement: "提高绿化" } });
     const invalid = structuredClone(proposal);

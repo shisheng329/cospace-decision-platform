@@ -41,11 +41,13 @@ import {
   acceptAllCandidateOperationsAction,
   acceptCandidateOperationAction,
   acceptCandidateOperationActionAsync,
+  acceptCandidateOptionActionAsync,
   acceptAllCandidateOperationsActionAsync,
   createDemoCandidateAction,
   createDecisionCandidateAction,
   rejectCandidateAction,
   rejectCandidateOperationAction,
+  replaceDecisionCandidateAction,
   restoreDesignVersionAction
 } from "./p0b-actions";
 
@@ -89,6 +91,7 @@ type StudioState = {
   candidatePreviewOpen: boolean;
   contextMenu: ContextMenuState;
   hoveredCandidateOperationId?: string;
+  focusedCandidateOptionId?: string;
   clipboardPlacedUnit?: PlacedSpaceUnit;
   canUndo: boolean;
   canRedo: boolean;
@@ -129,11 +132,14 @@ type StudioState = {
   deleteVisibilityProbe: (project: Project) => void;
   setContextMenu: (contextMenu: ContextMenuState) => void;
   setHoveredCandidateOperationId: (operationId?: string) => void;
+  setFocusedCandidateOptionId: (optionId?: string) => void;
   recompute: (project: Project) => void;
   createDemoCandidate: (project: Project) => LayoutOperationStatus;
   createDecisionCandidate: (project: Project, proposal: DecisionProposal) => LayoutOperationStatus;
+  replaceDecisionCandidate: (project: Project, proposal: DecisionProposal) => LayoutOperationStatus;
   acceptCandidateOperation: (project: Project, operationId: string) => LayoutOperationStatus;
   acceptCandidateOperationAsync: (project: Project, operationId: string) => Promise<LayoutOperationStatus>;
+  acceptCandidateOptionAsync: (project: Project, optionId: string) => Promise<LayoutOperationStatus>;
   acceptAllCandidateOperationsAsync: (project: Project) => Promise<LayoutOperationStatus>;
   acceptAllCandidateOperations: (project: Project) => LayoutOperationStatus;
   rejectCandidateOperation: (project: Project, operationId: string) => LayoutOperationStatus;
@@ -736,17 +742,20 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   cancelVisibilityProbeEdit: () => set({ visibilityProbeDraft: undefined, visibilityPreviewResult: undefined, probeDraftValid: undefined, visibilityProbeMode: "idle", canvasInteractionMode: "select", probeError: undefined }),
   deleteVisibilityProbe: (project) => { const activeId = get().activeProbeId; const probes = get().visibilityProbes.filter((probe) => probe.id !== activeId); const next = probes[0]; set({ visibilityProbe: next, visibilityProbes: probes, activeProbeId: next?.id, visibilityProbeDraft: undefined, visibilityProbeMode: next ? "idle" : get().activeAnalysisLayer === "visibility" ? "selecting" : "idle", canvasInteractionMode: next ? "select" : get().activeAnalysisLayer === "visibility" ? "visibility_probe_create" : "select", probeError: undefined, visibilityPreviewResult: undefined, probeDraftValid: undefined, environmentLayers: next ? replaceVisibilityResult(project, get().placedUnits, next) : get().environmentLayers.filter((layer) => layer.layerId !== "visibility") }); persistAnalysisPreferences(project); persistWorkingRevisionAnalysisState(project); },  setContextMenu: (contextMenu) => set({ contextMenu }),
   setHoveredCandidateOperationId: (operationId) => set({ hoveredCandidateOperationId: operationId }),
+  setFocusedCandidateOptionId: (optionId) => set({ focusedCandidateOptionId: optionId }),
   recompute: (project) => scheduleEvaluation(project, get().placedUnits),
   createDemoCandidate: (project) => { const status = createDemoCandidateAction(project, get, set); if (status === "valid") set({ canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }); return status; },
   createDecisionCandidate: (project, proposal) => { const status = createDecisionCandidateAction(project, proposal, get, set); if (status === "valid") set({ canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }); return status; },
+  replaceDecisionCandidate: (project, proposal) => replaceDecisionCandidateAction(project, proposal, get, set),
   acceptCandidateOperation: (project, operationId) => acceptCandidateOperationAction(project, operationId, get, set),
   acceptCandidateOperationAsync: (project, operationId) => acceptCandidateOperationActionAsync(project, operationId, get, set),
+  acceptCandidateOptionAsync: (project, optionId) => acceptCandidateOptionActionAsync(project, optionId, get, set),
   acceptAllCandidateOperationsAsync: (project) => acceptAllCandidateOperationsActionAsync(project, get, set),
   acceptAllCandidateOperations: (project) => acceptAllCandidateOperationsAction(project, get, set),
   rejectCandidateOperation: (project, operationId) => rejectCandidateOperationAction(project, operationId, get, set),
   rejectCandidate: () => rejectCandidateAction(get, set),
-  resumeCandidateReview: () => { if (isActiveCandidate(get().candidate)) set({ candidatePreviewOpen: true, canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, hoveredCandidateOperationId: undefined }); },
-  exitCandidatePreview: () => set({ candidatePreviewOpen: false, canvasInteractionMode: "select", hoveredCandidateOperationId: undefined }),
+  resumeCandidateReview: () => { if (isActiveCandidate(get().candidate)) set({ candidatePreviewOpen: true, canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, hoveredCandidateOperationId: undefined, focusedCandidateOptionId: undefined }); },
+  exitCandidatePreview: () => set({ candidatePreviewOpen: false, canvasInteractionMode: "select", hoveredCandidateOperationId: undefined, focusedCandidateOptionId: undefined }),
   restoreDesignVersion: (project, version) => restoreDesignVersionAction(project, version, get, set)
 }));
 

@@ -127,6 +127,30 @@ const candidateSchema = z.object({
   baseContextFingerprint: z.string().optional(),
   lastAppliedRevisionId: z.string().optional(),
   operationStatuses: z.record(z.string(), z.enum(["pending", "accepted", "rejected", "invalid"])).optional(),
+  operationStatusReasons: z.record(z.string(), z.string()).optional(),
+  options: z.array(z.object({
+    optionId: z.string().min(1),
+    title: z.string().min(1),
+    operationIds: z.array(z.string().min(1)).min(1),
+    rank: z.number().int().positive(),
+    recommended: z.boolean(),
+    goalSatisfaction: z.array(z.object({
+      goalId: z.string().min(1),
+      metricId: z.string().min(1),
+      label: z.string().min(1),
+      valueBasis: z.enum(["raw", "score", "analysis", "geometry"]),
+      scope: z.enum(["global", "region"]),
+      unit: z.string(),
+      before: z.number().finite().nullable(),
+      after: z.number().finite().nullable(),
+      delta: z.number().finite().nullable(),
+      normalizedDelta: z.number().finite(),
+      satisfied: z.boolean(),
+      tradeoff: z.boolean()
+    }).strict()),
+    overallScoreDelta: z.number().finite().nullable(),
+    summary: z.string().min(1)
+  }).strict()).optional(),
   decisionProposalSnapshot: z.unknown().optional(),
   operations: z.array(z.object({
     operation: operationSchema,
@@ -968,6 +992,29 @@ export class LocalStorageDesignRepository {
         : [...envelope.candidates, candidate]
     });
     return candidate;
+  }
+
+  replaceActiveCandidate(input: { currentCandidateId: string; expectedUpdatedAt: string; nextCandidate: CandidateLayout }) {
+    const envelope = this.readEnvelope();
+    const current = envelope.candidates.find((candidate) => candidate.id === input.currentCandidateId);
+    if (!current || current.updatedAt !== input.expectedUpdatedAt) throw new DesignRevisionConflictError("The candidate changed before replacement.");
+    const now = new Date().toISOString();
+    const operationStatuses = Object.fromEntries(current.operations.map((item) => {
+      const status = current.operationStatuses?.[item.operation.id] ?? item.state ?? "invalid";
+      return [item.operation.id, status === "pending" || status === "invalid" ? "rejected" : status];
+    })) as CandidateLayout["operationStatuses"];
+    const operationStatusReasons = {
+      ...current.operationStatusReasons,
+      ...Object.fromEntries(current.operations
+        .filter((item) => (current.operationStatuses?.[item.operation.id] ?? item.state ?? "invalid") === "pending")
+        .map((item) => [item.operation.id, "replaced_by_new_plan"]))
+    };
+    const terminalCurrent: CandidateLayout = { ...current, operationStatuses, operationStatusReasons, status: "completed", updatedAt: now };
+    this.writeEnvelope({
+      ...envelope,
+      candidates: [...envelope.candidates.map((candidate) => candidate.id === current.id ? terminalCurrent : candidate), input.nextCandidate]
+    });
+    return { previous: terminalCurrent, current: input.nextCandidate };
   }
 
   getActiveCandidate(projectId: string, designId?: string) {

@@ -59,3 +59,17 @@
 - [x] Run typecheck, lint, unit, component, E2E, independent build, strict OpenSpec validation, and diff checks with Node 22.23.1.
 - [x] Record local Console/Network readiness diagnostics and browser evidence in an external temporary directory.
 - [ ] Complete manual P2 acceptance and obtain the exact user confirmation before archive, governance commit, push, PR, or P3.
+
+## P2.7: manual-acceptance decision flow convergence
+
+- [x] Separate executable Proposal operations from clarification and infeasible issues.
+- [x] Move all Candidate review actions into the Assistant and make terminal Candidates non-blocking.
+- [x] Resolve move, rotate, and remove targets by formal display code and freeze target-region cells in the request baseline.
+- [x] Preserve Design-only instance allocation and failure-atomic Candidate acceptance.
+
+## P2.8: compact Studio acceptance UI
+
+- [x] Replace three competing right-rail ratios with compact Score, flexible Assistant, and collapsed Version history.
+- [x] Add sticky Candidate aggregate actions, compact disclosure cards, and operation-specific shape Ghosts.
+- [x] Remove duplicate score details and LayerPanel legend; keep one business-labelled vertical viewport legend.
+- [x] Re-run Node 22 quality, browser, responsive, Console, Network, and screenshot evidence without completing manual acceptance.

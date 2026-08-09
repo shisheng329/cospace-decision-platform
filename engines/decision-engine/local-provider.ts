@@ -11,6 +11,7 @@ import { fingerprintDecisionContext, fingerprintLayout, sha256Fingerprint } from
 import { LOCAL_DECISION_BUDGET } from "@/domain/decision";
 import { parseDecisionContext, parseDecisionProposal } from "./schema";
 import { resolveIntentTarget } from "./intent-target";
+import { getPlacedGridCells, getRectFootprintCells, rotatePlacementAroundCenter } from "@/engines/grid-edit-engine";
 
 export function normalizeRequirement(value: string) {
   return value.trim().replace(/\s+/g, " ");
@@ -137,7 +138,8 @@ export class LocalDecisionProvider implements DecisionProvider {
       }
     } else {
       const wantsRotate = requirement.includes("旋转");
-      const wantsMove = requirement.includes("移动") || (!wantsRotate && includesAny(requirement, ["\u4f18\u5316", "\u6539\u5584", "\u8c03\u6574", "\u65e5\u7167", "\u98ce", "\u5165\u53e3", "\u901a\u884c", "\u6548\u7387"]));
+      const explicitMove = requirement.includes("移动");
+      const wantsMove = explicitMove || (!wantsRotate && includesAny(requirement, ["\u4f18\u5316", "\u6539\u5584", "\u8c03\u6574", "\u65e5\u7167", "\u98ce", "\u5165\u53e3", "\u901a\u884c", "\u6548\u7387"]));
       if (intentTarget.clarification) {
         unresolvedConstraints.push(intentTarget.clarification);
         issues.push({ issueId: `target-${intentTarget.issueKind ?? "clarification"}`, kind: intentTarget.issueKind ?? "clarification", message: intentTarget.clarification });
@@ -158,7 +160,7 @@ export class LocalDecisionProvider implements DecisionProvider {
       const landscape = context.availableSpaceUnits.find((unit) => unit.category === "landscape");
       const firstUnlocked = requestedPlacement ?? context.placements.find((placement) => !placement.locked);
       const candidateCells = landscape ? rankedCells(landscape) : [];
-      let evaluatedCandidates = candidateCells.slice(0, this.budget.maxFullAnalysisEvaluations);
+      let evaluatedCandidates = wantsGreen && !wantsRotate && !explicitMove ? candidateCells.slice(0, this.budget.maxFullAnalysisEvaluations) : [];
       const analyzedCandidates: Array<(typeof evaluatedCandidates)[number] & { analyzedTargetDelta: number; analyzedGlobalDelta: number }> = [];
       for (let candidateIndex = 0; candidateIndex < evaluatedCandidates.length; candidateIndex += 1) {
         abortIfNeeded(request);
@@ -168,12 +170,59 @@ export class LocalDecisionProvider implements DecisionProvider {
           const placement = { id: await makePlacementId(requirement, landscape.id, candidate.cell.row, candidate.cell.col), spaceUnitId: landscape.id, row: candidate.cell.row, col: candidate.cell.col, rotationDeg: 0 };
           const operation = await withOperationId({ kind: "add", placement }, requirement);
           const evaluation = await request.evaluateCandidate(operation, intentTarget.region);
-          analyzedCandidates.push({ ...candidate, analyzedTargetDelta: evaluation.targetDeltas["green-ratio"] ?? Number.NEGATIVE_INFINITY, analyzedGlobalDelta: evaluation.globalDeltas["green-ratio"] ?? Number.NEGATIVE_INFINITY });
+          if (evaluation.valid) {
+            analyzedCandidates.push({ ...candidate, analyzedTargetDelta: evaluation.targetDeltas["green-ratio"] ?? Number.NEGATIVE_INFINITY, analyzedGlobalDelta: evaluation.globalDeltas["green-ratio"] ?? Number.NEGATIVE_INFINITY });
+          }
         }
         if (inspected % this.budget.yieldEveryCandidates === 0) await yieldToMainThread();
       }
-      if (analyzedCandidates.length > 0) evaluatedCandidates = analyzedCandidates.sort((left, right) => right.analyzedTargetDelta - left.analyzedTargetDelta || right.analyzedGlobalDelta - left.analyzedGlobalDelta || left.cell.row - right.cell.row || left.cell.col - right.cell.col);
+      if (request.evaluateCandidate) evaluatedCandidates = analyzedCandidates.sort((left, right) => right.analyzedTargetDelta - left.analyzedTargetDelta || right.analyzedGlobalDelta - left.analyzedGlobalDelta || left.cell.row - right.cell.row || left.cell.col - right.cell.col);
       const candidateCell = unresolvedConstraints.length === 0 ? evaluatedCandidates[0]?.cell : undefined;
+      let moveCandidate: ProposedOperation | undefined;
+      if (wantsMove && firstUnlocked && !firstUnlocked.locked && context.allowedOperations.includes("move") && unresolvedConstraints.length === 0) {
+        const unit = context.availableSpaceUnits.find((item) => item.id === firstUnlocked.spaceUnitId);
+        if (unit) {
+          const before = { id: firstUnlocked.id, spaceUnitId: firstUnlocked.spaceUnitId, row: firstUnlocked.row, col: firstUnlocked.col, rotationDeg: firstUnlocked.rotationDeg, locked: firstUnlocked.locked, instanceNumber: firstUnlocked.instanceNumber };
+          const allowedKeys = new Set(legalCells.map((cell) => cellKey(cell.row, cell.col)));
+          const occupiedByOthers = new Set(context.placements.filter((placement) => placement.id !== firstUnlocked.id).flatMap((placement) => placement.footprint.map((cell) => cellKey(cell.row, cell.col))));
+          const anchors = legalCells
+            .filter((cell) => !targetKeys.size || targetKeys.has(cellKey(cell.row, cell.col)))
+            .filter((cell) => cell.row !== before.row || cell.col !== before.col)
+            .filter((cell) => getPlacedGridCells(getRectFootprintCells(unit.footprint), unit.footprint, { ...before, row: cell.row, col: cell.col }).every((placedCell) => allowedKeys.has(cellKey(placedCell.row, placedCell.col)) && !occupiedByOthers.has(cellKey(placedCell.row, placedCell.col))))
+            .slice(0, this.budget.maxPlacementCandidates);
+          const validMoves: Array<{ proposed: ProposedOperation; row: number; col: number; targetDelta: number; globalDelta: number }> = [];
+          for (const cell of anchors.slice(0, this.budget.maxFullAnalysisEvaluations)) {
+            abortIfNeeded(request);
+            const after = { ...before, row: cell.row, col: cell.col };
+            const operation = await withOperationId({ kind: "move", before, after }, requirement);
+            const evaluation = request.evaluateCandidate ? await request.evaluateCandidate(operation, intentTarget.region) : { valid: true, globalDeltas: {}, targetDeltas: {} };
+            inspected += 1;
+            if (evaluation.valid) {
+              validMoves.push({
+                proposed: {
+                  operation,
+                  reason: `将 ${firstUnlocked.displayCode ?? "所选空间单元"} 移动到符合当前目标的可用位置。`,
+                  expectedImpact: "为当前目标释放或改善一个可用位置，具体影响会在调整建议中列出。",
+                  risk: "移动会改变该单元与周边单元的关系，并重新计算空间分析。",
+                  evidence: [{ kind: "heuristic", label: "候选网格", value: `${cell.row + 1}-${cell.col + 1}` }],
+                  assumptions: ["目标网格通过当前布局约束校验。"]
+                },
+                row: cell.row,
+                col: cell.col,
+                targetDelta: evaluation.targetDeltas["green-ratio"] ?? 0,
+                globalDelta: evaluation.globalDeltas["green-ratio"] ?? 0
+              });
+            }
+            if (inspected % this.budget.yieldEveryCandidates === 0) await yieldToMainThread();
+          }
+          moveCandidate = validMoves.sort((left, right) => right.targetDelta - left.targetDelta || right.globalDelta - left.globalDelta || left.row - right.row || left.col - right.col)[0]?.proposed;
+          if (!moveCandidate) {
+            const message = `${firstUnlocked.displayCode ?? "目标单元"} 在指定区域内没有可安全移动的位置。`;
+            unresolvedConstraints.push(message);
+            issues.push({ issueId: "move-unavailable", kind: "constraint", message });
+          }
+        }
+      }
       if (wantsRotate && firstUnlocked && !firstUnlocked.locked && context.allowedOperations.includes("rotate") && unresolvedConstraints.length === 0) {
         const unit = context.availableSpaceUnits.find((item) => item.id === firstUnlocked.spaceUnitId);
         const afterRotation = (firstUnlocked.rotationDeg + 90) % 360;
@@ -183,9 +232,26 @@ export class LocalDecisionProvider implements DecisionProvider {
           issues.push({ issueId: "rotate-unavailable", kind: "constraint", message });
         } else {
           const before = { id: firstUnlocked.id, spaceUnitId: firstUnlocked.spaceUnitId, row: firstUnlocked.row, col: firstUnlocked.col, rotationDeg: firstUnlocked.rotationDeg, locked: firstUnlocked.locked, instanceNumber: firstUnlocked.instanceNumber };
-          const operationWithoutId: OperationWithoutId = { kind: "rotate", before, after: { ...before, rotationDeg: afterRotation } };
-          operations.push({ operation: await withOperationId(operationWithoutId, requirement), reason: `旋转 ${firstUnlocked.displayCode ?? "所选空间单元"}，比较新朝向的空间表现。`, expectedImpact: `朝向由 ${firstUnlocked.rotationDeg}° 调整为 ${afterRotation}°。`, risk: "旋转后的占地范围必须继续满足当前布局约束。", evidence: [{ kind: "constraint", label: "目标单元", value: firstUnlocked.displayCode ?? "所选空间单元" }], assumptions: [] });
+          const after = rotatePlacementAroundCenter(
+            getRectFootprintCells(unit.footprint),
+            unit.footprint,
+            before,
+            afterRotation
+          );
+          const operationWithoutId: OperationWithoutId = { kind: "rotate", before, after };
+          const operation = await withOperationId(operationWithoutId, requirement);
+          const proposedOperation: ProposedOperation = { operation, reason: `旋转 ${firstUnlocked.displayCode ?? "所选空间单元"}，比较新朝向的空间表现。`, expectedImpact: `朝向由 ${firstUnlocked.rotationDeg}° 调整为 ${afterRotation}°。`, risk: "旋转后的占地范围必须继续满足当前布局约束。", evidence: [{ kind: "constraint", label: "目标单元", value: firstUnlocked.displayCode ?? "所选空间单元" }], assumptions: [] };
+          const evaluation = request.evaluateCandidate ? await request.evaluateCandidate(operation, intentTarget.region) : { valid: true };
+          if (!evaluation.valid) {
+            const message = `${firstUnlocked.displayCode ?? "目标单元"} 当前所在位置无法安全旋转，请先调整周边空间。`;
+            unresolvedConstraints.push(message);
+            issues.push({ issueId: "rotate-invalid-placement", kind: "constraint", message, attemptedOperation: proposedOperation });
+          } else {
+            operations.push(proposedOperation);
+          }
         }
+      } else if (moveCandidate) {
+        operations.push(moveCandidate);
       } else if (wantsGreen && landscape && candidateCell && context.allowedOperations.includes("add") && context.placements.length < context.constraints.maxPlacedUnits) {
         const placement = {
           id: await makePlacementId(requirement, landscape.id, candidateCell.row, candidateCell.col),
@@ -203,37 +269,6 @@ export class LocalDecisionProvider implements DecisionProvider {
           evidence: [{ kind: "heuristic", label: "候选网格", value: `${candidateCell.row + 1}-${candidateCell.col + 1}` }],
           assumptions: ["候选景观单元的默认绿化属性可用于当前项目。"]
         });
-      } else if (wantsMove && firstUnlocked && !firstUnlocked.locked && candidateCell && context.allowedOperations.includes("move")) {
-        const operationWithoutId: OperationWithoutId = {
-          kind: "move",
-          before: {
-            id: firstUnlocked.id,
-            spaceUnitId: firstUnlocked.spaceUnitId,
-            row: firstUnlocked.row,
-            col: firstUnlocked.col,
-            rotationDeg: firstUnlocked.rotationDeg,
-            locked: firstUnlocked.locked,
-            instanceNumber: firstUnlocked.instanceNumber
-          },
-          after: {
-            id: firstUnlocked.id,
-            spaceUnitId: firstUnlocked.spaceUnitId,
-            row: candidateCell.row,
-            col: candidateCell.col,
-            rotationDeg: firstUnlocked.rotationDeg,
-            locked: firstUnlocked.locked,
-            instanceNumber: firstUnlocked.instanceNumber
-          }
-        };
-
-          operations.push({
-            operation: await withOperationId(operationWithoutId, requirement),
-            reason: `将 ${firstUnlocked.displayCode ?? "所选空间单元"} 移动到符合当前目标的可用位置。`,
-            expectedImpact: "为当前目标释放或改善一个可用位置，具体影响会在调整建议中列出。",
-            risk: "移动会改变该单元与周边单元的关系，并重新计算空间分析。",
-            evidence: [{ kind: "heuristic", label: "候选网格", value: `${candidateCell.row + 1}-${candidateCell.col + 1}` }],
-            assumptions: ["目标网格通过当前布局约束校验。"]
-          });
       } else if (!landscape && wantsGreen) {
         unresolvedConstraints.push("当前项目没有可用的景观单元。");
       } else if (!firstUnlocked && (wantsMove || wantsRotate)) {
@@ -245,6 +280,12 @@ export class LocalDecisionProvider implements DecisionProvider {
         unresolvedConstraints.push(message);
         issues.push({ issueId: "intent-clarification", kind: "clarification", message });
       }
+    }
+
+    if (operations.length === 0 && issues.length === 0) {
+      const message = "当前约束下没有找到可安全执行的调整。";
+      unresolvedConstraints.push(message);
+      issues.push({ issueId: "no-safe-operation", kind: "constraint", message });
     }
 
     const proposalBody = {
@@ -282,7 +323,9 @@ export class LocalDecisionProvider implements DecisionProvider {
         contextFingerprint: proposalBody.baseContextFingerprint,
         layoutFingerprint,
         analysisSummary: context.analysisResults,
-        targetRegion: intentTarget.region
+        targetRegion: intentTarget.region,
+        selectedPlacementId: context.selectedPlacementId,
+        selectedSpaceUnitId: context.selectedSpaceUnitId
       }
     };
     return parseDecisionProposal(proposal);

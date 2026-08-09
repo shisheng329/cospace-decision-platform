@@ -61,7 +61,8 @@ describe("P1 spatial analysis UI", () => {
   it("shows legend and opacity while keeping SpaceUnit outlines and names readable", () => {
     useStudioStore.setState({ activeAnalysisLayer: "sunlight" });
     renderWorkspace();
-    expect(screen.getByTestId("analysis-layer-legend")).toBeVisible();
+    expect(screen.getByTestId("analysis-legend")).toBeVisible();
+    expect(screen.queryByTestId("analysis-layer-legend")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("覆盖层透明度"), { target: { value: "0.7" } });
     expect(useStudioStore.getState().analysisOpacity).toBe(0.7);
     expect(screen.getAllByTestId("space-unit-code").length).toBeGreaterThan(0);

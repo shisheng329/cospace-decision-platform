@@ -244,7 +244,8 @@ function writeCommittedCandidate(prepared: PreparedCandidateCommit & { ok: true 
 async function commitPreparedCandidateWithFingerprint(project: Project, prepared: PreparedCandidateCommit & { ok: true }, read: ReadState, write: WriteState): Promise<LayoutOperationStatus> {
   const state = read();
   try {
-    const bundle = await buildDecisionContext({ project, placedUnits: prepared.nextLayout, workingRevisionId: prepared.revisionId, designId: state.activeLayoutId, analysisState: analysisState(read) });
+    const baseline = prepared.candidate.decisionProposalSnapshot?.requestBaseline;
+    const bundle = await buildDecisionContext({ project, placedUnits: prepared.nextLayout, workingRevisionId: prepared.revisionId, designId: state.activeLayoutId, analysisState: analysisState(read), selectedPlacementId: baseline?.selectedPlacementId, selectedSpaceUnitId: baseline?.selectedSpaceUnitId });
     const layoutFingerprint = await fingerprintLayout(bundle.context);
     const current = read();
     if (current.candidate?.id !== prepared.sourceCandidateId || current.candidate.updatedAt !== prepared.sourceCandidateUpdatedAt || current.workingRevisionId !== prepared.sourceWorkingRevisionId) return markStale(current.candidate ?? { ...prepared.candidate, updatedAt: prepared.sourceCandidateUpdatedAt }, write);

@@ -148,7 +148,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         input: { context: bundle.context, normalizedRequirement },
         evaluateCandidate: async (operation, targetRegion) => {
           const applied = applyLayoutTransaction(input.project, input.placedUnits, createLayoutTransaction("Evaluate decision candidate", [operation], "candidate"));
-          if (!applied.ok) return { globalDeltas: {}, targetDeltas: {} };
+          if (!applied.ok) return { valid: false, globalDeltas: {}, targetDeltas: {} };
           const projected = await buildDecisionContext({ project: input.project, placedUnits: applied.placedUnits, workingRevisionId: `${input.workingRevisionId}:candidate-evaluation`, designId: input.designId, analysisState: input.analysisState, signal: controller.signal });
           const currentByLayer = new Map(bundle.context.analysisResults.map((result) => [result.layerId, result.aggregate?.value ?? null]));
           const globalDeltas = Object.fromEntries(projected.context.analysisResults.map((result) => {
@@ -166,7 +166,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
               return [layerId, before !== null && after !== null ? after - before : null];
             }));
           })() : {};
-          return { globalDeltas, targetDeltas };
+          return { valid: true, globalDeltas, targetDeltas };
         }
       };
       const proposal = await provider.generate(request);

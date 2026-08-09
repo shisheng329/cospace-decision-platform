@@ -63,13 +63,17 @@ const requestBaselineSchema = z.object({
   contextFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   layoutFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   analysisSummary: z.array(analysisSummarySchema),
-  targetRegion: targetRegionSchema.optional()
+  targetRegion: targetRegionSchema.optional(),
+  selectedPlacementId: z.string().optional(),
+  selectedSpaceUnitId: z.string().optional()
 });
 const legacyRequestBaselineSchema = z.object({
   contextFingerprint: z.string().min(1),
   layoutFingerprint: z.string().min(1),
   analysisSummary: z.array(analysisSummarySchema),
-  targetRegion: targetRegionSchema.optional()
+  targetRegion: targetRegionSchema.optional(),
+  selectedPlacementId: z.string().optional(),
+  selectedSpaceUnitId: z.string().optional()
 });
 const visibilityProbeSchema = z.object({
   id: z.string().min(1),

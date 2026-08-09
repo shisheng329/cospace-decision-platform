@@ -1,4 +1,5 @@
 import type { Project, SimulationLayerType } from "@/domain/types";
+import { getStableAnalysisDomain } from "@/engines/decision-engine/analysis-domain";
 
 export type AnalysisColorStop = {
   value: number;
@@ -62,10 +63,9 @@ function visibilityScale(): AnalysisColorScale {
 }
 
 export function getAnalysisColorScale(project: Project, layerId: SimulationLayerType): AnalysisColorScale {
-  if (layerId === "green-ratio" || layerId === "green") return gradientScale(layerId, [0, 100], gradients.green, ["0%", "50%", "100%"]);
-  if (layerId === "wind") return gradientScale(layerId, [0, 1], gradients.wind, ["0", "0.5", "1"]);
+  const domain = getStableAnalysisDomain(project, layerId);
+  if (layerId === "green-ratio" || layerId === "green") return gradientScale(layerId, domain, gradients.green, ["0%", "50%", "100%"]);
+  if (layerId === "wind") return gradientScale(layerId, domain, gradients.wind, ["0", "0.5", "1"]);
   if (layerId === "visibility") return visibilityScale();
-  const configured = project.simulationRuleSet.layers.find((layer) => layer.id === "sunlight")?.valueRange;
-  const domain: readonly [number, number] = configured && configured.length >= 2 && Number.isFinite(configured[0]) && Number.isFinite(configured[1]) && configured[1] > configured[0] ? [configured[0], configured[1]] : [0, 6];
   return gradientScale(layerId, domain, gradients.sunlight, [String(domain[0]) + " h", String((domain[0] + domain[1]) / 2) + " h", String(domain[1]) + " h"]);
 }

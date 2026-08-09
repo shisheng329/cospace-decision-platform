@@ -8,60 +8,52 @@ test.beforeEach(async ({ page }) => {
   await page.goto(studioPath);
   await page.evaluate(() => window.localStorage.clear());
   await page.reload();
-  await expect(page.getByTestId("workspace-versions-tab")).toBeVisible();
-  await page.getByTestId("workspace-versions-tab").click();
-  await expect(page.getByText("候选方案与版本")).toBeVisible();
+  await expect(page.getByTestId("decision-assistant-panel")).toBeVisible();
+  await expect(page.getByTestId("right-rail-module-versions")).toBeVisible();
 });
 
-test("P0-B candidate preview supports partial acceptance and refresh persistence", async ({ page }) => {
-  await page.getByRole("button", { name: "生成候选方案" }).click();
-  await expect(page.getByText("候选预览")).toBeVisible();
+test("Candidate review accepts an operation in Suggestions and persists the formal layout", async ({ page }) => {
+  await page.getByTestId("decision-requirement").fill("提高绿化");
+  await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("candidate-review")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("[data-candidate-operation]").first()).toBeVisible();
   await expect(page.locator("button[data-placement-root]")).toHaveCount(0);
 
-  await page.getByRole("button", { name: "接受" }).first().click();
+  await page.getByRole("button", { name: "接受此项" }).first().click();
   await expect(page.locator("button[data-placement-root]")).toHaveCount(1);
-  await expect(page.getByRole("button", { name: "全部接受" })).toBeEnabled();
+  await expect(page.getByTestId("candidate-completion-summary")).toBeVisible();
+  await expect(page.getByTestId("candidate-sticky-actions")).toHaveCount(0);
 
   await page.reload();
-  await page.getByTestId("workspace-versions-tab").click();
-  await expect(page.getByText("候选预览")).toBeVisible();
   await expect(page.locator("button[data-placement-root]")).toHaveCount(1);
-  await page.getByRole("button", { name: "全部接受" }).click();
-  await expect(page.locator("button[data-placement-root]")).toHaveCount(2);
-
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await page.getByTestId("workspace-versions-tab").click();
-  await expect(page.locator("button[data-placement-root]")).toHaveCount(2);
-  await expect(page.getByText("候选预览")).toHaveCount(0);
+  await expect(page.getByTestId("candidate-review")).toHaveCount(0);
+  await expect(page.getByTestId("decision-requirement")).toBeEditable();
 });
 
-test("P0-B save creates child versions and restore creates a new version", async ({ page }) => {
+test("save creates child versions and restore creates a new formal version", async ({ page }) => {
   await page.getByRole("button", { name: /学习与活动空间/ }).first().click();
   await page.getByRole("button", { name: "6-6", exact: true }).click();
-  await page.waitForTimeout(500);
 
   await page.getByRole("button", { name: "保存方案" }).click();
   await page.getByLabel("方案标题").fill("P0 version history");
   await page.getByLabel("昵称（必填）").fill("P0 tester");
   await page.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(page.getByText("v1 · save")).toBeVisible();
+  await page.getByTestId("right-rail-toggle-versions").click();
+  await expect(page.getByTestId("version-history-panel").getByText("v1", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "11-11", exact: true }).click();
-  await page.waitForTimeout(500);
   await page.getByRole("button", { name: "保存方案" }).click();
   await page.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(page.getByText("v2 · save")).toBeVisible();
+  await expect(page.getByTestId("version-history-panel").getByText("v2", { exact: true })).toBeVisible();
 
   page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "恢复" }).last().click();
-  await expect(page.getByText("v3 · restore")).toBeVisible();
+  await page.getByTestId("version-history-panel").getByRole("button", { name: "恢复" }).last().click();
+  await expect(page.getByTestId("version-history-panel").getByText(/v3.*恢复版本/)).toBeVisible();
   await expect(page.locator("button[data-placement-root]")).toHaveCount(1);
 
   await page.reload();
-  await page.getByTestId("workspace-versions-tab").click();
-  await expect(page.getByText(/v3 .* restore/)).toBeVisible();
-  await expect(page.getByText(/v2 .* save/)).toBeVisible();
+  await page.getByTestId("right-rail-toggle-versions").click();
+  await expect(page.getByTestId("version-history-panel").getByText(/v3.*恢复版本/)).toBeVisible();
   await expect(page.locator("button[data-placement-root]")).toHaveCount(1);
 
   const persisted = await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.designs.v1") ?? "{}"));

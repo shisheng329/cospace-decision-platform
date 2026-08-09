@@ -105,3 +105,33 @@ A Provider add operation SHALL omit a formal instance number. Preview-only numbe
 
 - **WHEN** a proposal contains an add operation with a formal instance number
 - **THEN** schema validation rejects the proposal before Candidate creation.
+
+### Requirement: Proposal outcomes and Candidate activity are distinct
+
+A completed Provider request SHALL create a Candidate only from validated executable operations. Clarifications and non-executable operations SHALL remain Proposal issues and SHALL NOT receive Ghosts, operation statuses, or Candidate actions. Only a Candidate with pending operations is active.
+
+#### Scenario: No safe operation is available
+
+- **WHEN** analysis completes but every proposed adjustment is unsafe or requires clarification
+- **THEN** the Assistant explains the issue without creating an empty Candidate
+- **AND** a terminal Candidate from an earlier request does not block a new request or reopen review after refresh.
+
+### Requirement: One target resolver freezes spatial intent
+
+Provider ranking, request baselines, Candidate comparison, and tests SHALL use one TargetRegionResolver and the exact same ordered target cell IDs. Project-defined regions take precedence over template regions and deterministic geometry.
+
+#### Scenario: The geometric centre contains no valid cells
+
+- **WHEN** the middle-third interpretation contains no analysis-enabled site cell
+- **THEN** the resolver uses the nearest valid cell and its smallest stable valid neighbourhood
+- **AND** a site without any valid analysis cell returns a `region_unavailable` issue instead of whole-site results.
+
+### Requirement: Existing placement references use formal display codes
+
+Move, rotate, and remove intents SHALL resolve an existing placement by its formal project display code before considering selection state. Grid coordinates describe locations and SHALL NOT replace object identity in user-facing text.
+
+#### Scenario: A user names an existing placement
+
+- **WHEN** the user asks to move, rotate, or remove `A3`
+- **THEN** the Provider resolves exactly the placement whose formal display code is `A3`
+- **AND** Candidate text and Ghosts identify it as `A3`, never by an internal ID or grid coordinate.

@@ -16,12 +16,15 @@ export async function validateCandidateContext(input: {
   analysisState?: import("@/domain/design").SpatialAnalysisState;
   signal?: AbortSignal;
 }) {
+  const baseline = input.candidate.decisionProposalSnapshot?.requestBaseline;
   const bundle = await buildDecisionContext({
     project: input.project,
     placedUnits: input.placedUnits,
     workingRevisionId: input.workingRevisionId,
     designId: input.designId,
     analysisState: input.analysisState,
+    selectedPlacementId: baseline?.selectedPlacementId,
+    selectedSpaceUnitId: baseline?.selectedSpaceUnitId,
     signal: input.signal
   });
   const layoutFingerprint = await fingerprintLayout(bundle.context);

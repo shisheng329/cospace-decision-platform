@@ -115,6 +115,16 @@ describe("P2 candidate review contracts", () => {
     expect(accepted.baseContextFingerprint).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it("establishes the persisted WorkingRevision before a draft Proposal baseline is fingerprinted", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().workingRevisionId).toBeUndefined();
+    const revisionId = useStudioStore.getState().ensureWorkingRevision(project);
+    expect(revisionId).toMatch(/^revision-/);
+    expect(useStudioStore.getState().workingRevisionId).toBe(revisionId);
+    expect(new LocalStorageDesignRepository().getLatestWorkingRevision(project.id)?.id).toBe(revisionId);
+  });
+
   it("marks an unfinished candidate stale after an external manual transaction", async () => {
     const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
     useStudioStore.getState().setInitialLayout(project, []);

@@ -76,16 +76,18 @@ test("P1 creates, directs, confirms, modifies, and deletes a 2D VisibilityProbe"
   await page.getByRole("button", { name: "撤销布局操作" }).click();
   await expect(placement).toHaveAttribute("title", /0deg/);
 });
-test("P1.1 rejects one candidate operation without changing the formal layout", async ({ page }) => {
-  await page.getByTestId("workspace-versions-tab").click();
+test("P1.1 rejects one Candidate operation in Suggestions without changing the formal layout", async ({ page }) => {
   const formalCellCount = await page.locator("button[data-locked]").count();
-  await page.getByRole("button", { name: "生成候选方案" }).click();
+  await page.getByTestId("decision-requirement").fill("提高绿化");
+  await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("candidate-review")).toBeVisible({ timeout: 30_000 });
   const candidateOperation = page.locator("[data-candidate-operation]").first();
   await expect(candidateOperation).toBeVisible();
-  await page.getByRole("button", { name: "拒绝", exact: true }).first().hover();
+  await page.getByRole("button", { name: "拒绝此项", exact: true }).first().hover();
   await expect(candidateOperation).toHaveClass(/ring-cyan-500/);
-  await page.getByRole("button", { name: "拒绝", exact: true }).first().click();
-  await expect(page.getByRole("button", { name: "接受", exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "拒绝此项", exact: true }).first().click();
+  await expect(page.getByTestId("candidate-completion-summary")).toBeVisible();
+  await expect(page.getByTestId("candidate-sticky-actions")).toHaveCount(0);
   await expect(page.locator("button[data-locked]")).toHaveCount(formalCellCount);
 });
 test("P1.1 opens a true axonometric view from 2D and restores the selected view", async ({ page }) => {

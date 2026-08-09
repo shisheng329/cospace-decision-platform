@@ -5,6 +5,7 @@ import type { DesignLayout, PlacedSpaceUnit, ProjectSpaceUnitCodeRegistry } from
 import { parseDecisionProposal } from "@/engines/decision-engine/schema";
 import { compareCandidateAnalysis } from "@/engines/decision-engine/candidate-validation";
 import { LocalDecisionProvider } from "@/engines/decision-engine/local-provider";
+import { resolveIntentTarget } from "@/engines/decision-engine/intent-target";
 import { canonicalSerialize, sha256Fingerprint } from "@/engines/decision-engine/fingerprint";
 import { getAnalysisColorScale } from "@/features/studio/analysis-color-scale";
 import { readStoredWorkspaceLayout, studioWorkspaceLayoutStorageKey } from "@/features/studio/StudioLayout";
@@ -172,11 +173,34 @@ describe("P2 revised decision runtime contracts", () => {
     if (operation?.kind === "add") expect([[2, 2], [2, 3], [3, 2], [3, 3]]).toContainEqual([operation.placement.row, operation.placement.col]);
   });
 
+  it("uses a deterministic nearest-cell fallback when the geometric middle is empty", () => {
+    const context: DecisionContext = {
+      projectId: "irregular-project", workingRevisionId: "irregular-revision", projectVersion: "v1", placements: [], availableSpaceUnits: [],
+      grid: {
+        rows: 5, cols: 5, cellSizeM: 1, surfaceRevision: "surface",
+        surfaces: [
+          { row: 0, col: 0, surface: "ground", analysisEnabled: true, probeAllowed: true, visibilityTraversable: true },
+          { row: 0, col: 4, surface: "ground", analysisEnabled: true, probeAllowed: true, visibilityTraversable: true },
+          { row: 2, col: 2, surface: "outside", analysisEnabled: true, probeAllowed: false, visibilityTraversable: false },
+          { row: 4, col: 0, surface: "ground", analysisEnabled: true, probeAllowed: true, visibilityTraversable: true },
+          { row: 4, col: 4, surface: "ground", analysisEnabled: true, probeAllowed: true, visibilityTraversable: true }
+        ]
+      },
+      spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } },
+      allowedOperations: ["add"], constraints: { maxPlacedUnits: 4, allowedCellCount: 4, lockedPlacementIds: [] }, scoringRuleVersion: "rules", analysisResults: []
+    };
+    const first = resolveIntentTarget(context, "提高中央区域绿化");
+    const second = resolveIntentTarget(context, "提高中央区域绿化");
+    expect(first.region?.cells).toEqual([{ row: 0, col: 0 }]);
+    expect(second.region?.cells).toEqual(first.region?.cells);
+    expect(first.region?.cells).not.toContainEqual({ row: 2, col: 2 });
+  });
+
   it("uses formal display codes for explicit delete and clarifies unknown or locked targets", async () => {
     const base: DecisionContext = {
       projectId: "delete-project", designId: "delete-design", workingRevisionId: "delete-revision", projectVersion: "v1",
-      placements: [{ id: "placement-a", spaceUnitId: "unit", row: 1, col: 1, rotationDeg: 0, locked: false, instanceNumber: 3, displayCode: "A3", footprint: [{ row: 1, col: 1 }] }],
-      availableSpaceUnits: [{ id: "unit", displayCode: "A", name: { zh: "Unit", en: "Unit" }, category: "activity", footprint: { w: 1, h: 1 }, heightM: 1, rotatable: true, metrics: {}, supportedSimulationLayers: [] }],
+      placements: [{ id: "placement-a", spaceUnitId: "unit", row: 0, col: 0, rotationDeg: 0, locked: false, instanceNumber: 3, displayCode: "A3", footprint: [{ row: 0, col: 0 }] }],
+      availableSpaceUnits: [{ id: "unit", displayCode: "A", name: { zh: "Unit", en: "Unit" }, category: "landscape", footprint: { w: 1, h: 1 }, heightM: 1, rotatable: true, metrics: { greenRatio: 1 }, supportedSimulationLayers: ["green-ratio"] }],
       grid: { rows: 3, cols: 3, cellSizeM: 1, surfaceRevision: "surface", surfaces: Array.from({ length: 9 }, (_, index) => ({ row: Math.floor(index / 3), col: index % 3, surface: "ground", analysisEnabled: true, probeAllowed: true, visibilityTraversable: true })) },
       spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } },
       allowedOperations: ["remove", "add", "move", "rotate"], constraints: { maxPlacedUnits: 10, allowedCellCount: 9, lockedPlacementIds: [] }, scoringRuleVersion: "rules", analysisResults: []
@@ -184,12 +208,44 @@ describe("P2 revised decision runtime contracts", () => {
     const provider = new LocalDecisionProvider();
     const generate = (context: DecisionContext, requirement: string) => provider.generate({ requestId: requirement, requestedAt: "now", signal: new AbortController().signal, input: { context, normalizedRequirement: requirement } });
     expect((await generate(base, "删除A3")).operations[0]?.operation.kind).toBe("remove");
+    const move = (await generate(base, "移动A3到中央区域")).operations[0]?.operation;
+    expect(move?.kind).toBe("move");
+    if (move?.kind === "move") expect(move.before.id).toBe("placement-a");
+    const rotate = (await generate(base, "旋转A3")).operations[0]?.operation;
+    expect(rotate?.kind).toBe("rotate");
+    if (rotate?.kind === "rotate") expect(rotate.before.id).toBe("placement-a");
     const unknown = await generate(base, "删除Z9");
     expect(unknown.operations).toHaveLength(0);
     expect(unknown.unresolvedConstraints.length).toBeGreaterThan(0);
     const locked = await generate({ ...base, placements: [{ ...base.placements[0], locked: true }] }, "删除A3");
     expect(locked.operations).toHaveLength(0);
     expect(locked.unresolvedConstraints.length).toBeGreaterThan(0);
+  });
+
+  it("builds rotate proposals with the same center-preserving geometry as formal layout edits", async () => {
+    const context: DecisionContext = {
+      projectId: "rotate-project", workingRevisionId: "rotate-revision", projectVersion: "v1",
+      placements: [{ id: "placement-a", spaceUnitId: "unit", row: 1, col: 1, rotationDeg: 0, locked: false, instanceNumber: 3, displayCode: "A3", footprint: [{ row: 1, col: 1 }, { row: 1, col: 2 }] }],
+      availableSpaceUnits: [{ id: "unit", displayCode: "A", name: { zh: "Unit", en: "Unit" }, category: "building", footprint: { w: 2, h: 1 }, heightM: 1, rotatable: true, metrics: {}, supportedSimulationLayers: [] }],
+      grid: { rows: 5, cols: 5, cellSizeM: 1, surfaceRevision: "surface", surfaces: Array.from({ length: 25 }, (_, index) => ({ row: Math.floor(index / 5), col: index % 5, surface: "ground", analysisEnabled: true, probeAllowed: true, visibilityTraversable: true })) },
+      spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } },
+      allowedOperations: ["rotate"], constraints: { maxPlacedUnits: 10, allowedCellCount: 25, lockedPlacementIds: [] }, scoringRuleVersion: "rules", analysisResults: []
+    };
+    const proposal = await new LocalDecisionProvider().generate({ requestId: "rotate", requestedAt: "now", signal: new AbortController().signal, input: { context, normalizedRequirement: "旋转A3" } });
+    const operation = proposal.operations[0]?.operation;
+    expect(operation?.kind).toBe("rotate");
+    if (operation?.kind === "rotate") {
+      expect(operation.after).toMatchObject({ row: 1, col: 2, rotationDeg: 90 });
+    }
+    const blocked = await new LocalDecisionProvider().generate({
+      requestId: "rotate-blocked",
+      requestedAt: "now",
+      signal: new AbortController().signal,
+      input: { context, normalizedRequirement: "旋转A3" },
+      evaluateCandidate: async () => ({ valid: false, globalDeltas: {}, targetDeltas: {} })
+    });
+    expect(blocked.operations).toHaveLength(0);
+    expect(blocked.issues).toEqual(expect.arrayContaining([expect.objectContaining({ issueId: "rotate-invalid-placement", kind: "constraint" })]));
   });
 
   it("rejects formal instance numbers in provider add proposals", async () => {
@@ -207,14 +263,15 @@ describe("P2 revised decision runtime contracts", () => {
 });
 
 describe("P2 revised Studio preference contract", () => {
-  it("redistributes expanded right-rail ratios after collapse and keeps order deterministic", () => {
+  it("migrates old ratios to a compact score, primary assistant and collapsed versions layout", () => {
     const values: Record<string, string> = { [studioWorkspaceLayoutStorageKey("p2")]: JSON.stringify({ rightOrder: ["versions", "score", "assistant"], rightCollapsedModules: { score: true }, rightRatios: { score: 42, assistant: 33, versions: 25 } }) };
     const previous = globalThis.window;
     Object.defineProperty(globalThis, "window", { configurable: true, value: { localStorage: { getItem: (key: string) => values[key] ?? null } } });
     const layout = readStoredWorkspaceLayout("p2");
     expect(layout.rightOrder).toEqual(["versions", "score", "assistant"]);
-    expect(layout.rightRatios.assistant + layout.rightRatios.versions).toBeCloseTo(100);
+    expect(layout.scoreAssistantSplit).toBeUndefined();
     expect(layout.rightCollapsedModules.score).toBe(true);
+    expect(layout.rightCollapsedModules.versions).toBe(true);
     Object.defineProperty(globalThis, "window", { configurable: true, value: previous });
   });
 });

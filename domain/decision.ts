@@ -139,6 +139,7 @@ export type DecisionRequestEnvelope = {
   signal: AbortSignal;
   input: DecisionGenerationInput;
   evaluateCandidate?: (operation: LayoutOperation, targetRegion?: TargetRegionSnapshot) => Promise<{
+    valid: boolean;
     globalDeltas: Record<string, number | null>;
     targetDeltas: Record<string, number | null>;
   }>;
@@ -177,6 +178,8 @@ export type DecisionProposalSnapshot = {
     layoutFingerprint: string;
     analysisSummary: DecisionAnalysisSummary[];
     targetRegion?: TargetRegionSnapshot;
+    selectedPlacementId?: string;
+    selectedSpaceUnitId?: string;
   };
 };
 

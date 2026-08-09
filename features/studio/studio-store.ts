@@ -33,6 +33,7 @@ import { evaluateLayoutBundle } from "@/engines/scoring-engine/platform-v2";
 import { analyzeVisibilityProbe, createDefaultVisibilityProbe, validateVisibilityProbe } from "@/engines/visibility-analysis-engine";
 import { resolveGridSurface } from "@/engines/grid-surface-engine";
 import { LocalStorageAnalysisRepository, LocalStorageDesignRepository } from "@/repositories";
+import type { CoordinatedWorkingCommitResult } from "@/repositories/local-storage/LocalStorageDesignRepository";
 import { useDecisionAssistantStore } from "./decision-assistant-store";
 import type { AnalysisAuxiliaryVisibility, PrimaryAnalysisLayer } from "@/repositories";
 import { isEvaluationLayerAvailable } from "./Layers/layer-availability";
@@ -95,6 +96,7 @@ type StudioState = {
   lastOperationStatus: LayoutOperationStatus;
   setInitialLayout: (project: Project, initialPlacedUnits?: PlacedSpaceUnit[], activeLayoutId?: string, workingRevisionId?: string, candidate?: CandidateLayout, nextInstanceNumberBySpaceUnitId?: Record<string, number>, analysisState?: SpatialAnalysisState) => void;
   setVersionContext: (activeLayoutId: string, workingRevisionId: string, placedUnits?: PlacedSpaceUnit[], nextInstanceNumberBySpaceUnitId?: Record<string, number>) => void;
+  ensureWorkingRevision: (project: Project) => string | undefined;
   selectSpaceUnit: (spaceUnitId?: string) => void;
   selectPlacedUnit: (placedId?: string) => void;
   setCanvasInteractionMode: (mode: CanvasInteractionMode) => void;
@@ -341,8 +343,8 @@ function persistWorkingRevisionAfterOperation(
   project: Project,
   placedUnits: PlacedSpaceUnit[],
   options: { candidate?: CandidateLayout; revisionId?: string } = {}
-) {
-  const state = useStudioStore.getState();
+): CoordinatedWorkingCommitResult {
+  const state: StudioState = useStudioStore.getState();
   const repository = new LocalStorageDesignRepository();
   const design = state.activeLayoutId ? repository.getDesignRecord(state.activeLayoutId) : undefined;
   const revision = {
@@ -521,6 +523,23 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     scheduleEvaluation(project, placedUnits);
   },
   setVersionContext: (activeLayoutId, workingRevisionId, placedUnits, nextInstanceNumberBySpaceUnitId) => set({ activeLayoutId, workingRevisionId, ...(placedUnits ? { placedUnits } : {}), ...(nextInstanceNumberBySpaceUnitId ? { nextInstanceNumberBySpaceUnitId } : {}) }),
+  ensureWorkingRevision: (project): string | undefined => {
+    if (get().workingRevisionId) return get().workingRevisionId;
+    try {
+      const committed: CoordinatedWorkingCommitResult = persistWorkingRevisionAfterOperation(project, get().placedUnits);
+      set({
+        placedUnits: committed.revision.placedUnits,
+        workingRevisionId: committed.revision.id,
+        nextInstanceNumberBySpaceUnitId: committed.nextInstanceNumberBySpaceUnitId,
+        candidate: committed.candidate ?? get().candidate,
+        lastOperationStatus: "valid"
+      });
+      return committed.revision.id;
+    } catch {
+      set({ lastOperationStatus: "invalid_transaction" });
+      return undefined;
+    }
+  },
   selectSpaceUnit: (spaceUnitId) => set({ selectedSpaceUnitId: spaceUnitId, selectedPlacedId: undefined, canvasInteractionMode: spaceUnitId ? "place_unit" : "select", visibilityProbeDraft: undefined, visibilityProbeMode: "idle", contextMenu: { visible: false } }),
   selectPlacedUnit: (placedId) => set({ selectedPlacedId: placedId, selectedSpaceUnitId: undefined, canvasInteractionMode: "select", visibilityProbeDraft: undefined, visibilityProbeMode: "idle", contextMenu: { visible: false } }),
   setCanvasInteractionMode: (mode) => set({ canvasInteractionMode: mode, selectedSpaceUnitId: mode === "place_unit" ? get().selectedSpaceUnitId : undefined, visibilityProbeDraft: mode === "visibility_probe_edit" ? get().visibilityProbeDraft : undefined, visibilityProbeMode: mode === "visibility_probe_create" ? "selecting" : mode === "visibility_probe_edit" ? "editing" : "idle", contextMenu: { visible: false } }),

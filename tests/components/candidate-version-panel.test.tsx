@@ -5,8 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/components/layout/LocaleProvider";
 import type { DesignLayout, Project } from "@/domain/types";
-import { candidateOperationStatus } from "@/engines/candidate-layout-engine";
-import { CandidateVersionPanel } from "@/features/studio/CandidateVersionPanel";
+import { VersionHistoryPanel } from "@/features/studio/VersionHistoryPanel";
 import { useStudioStore } from "@/features/studio/studio-store";
 import { JsonProjectRepository, LocalStorageDesignRepository } from "@/repositories";
 
@@ -26,7 +25,7 @@ function savedDesign(placedUnits: DesignLayout["placedUnits"], updatedAt: string
   };
 }
 
-describe("CandidateVersionPanel", () => {
+describe("VersionHistoryPanel", () => {
   let project: Project;
 
   beforeEach(async () => {
@@ -40,26 +39,11 @@ describe("CandidateVersionPanel", () => {
     vi.restoreAllMocks();
   });
 
-  it("previews a candidate without mutating layout and accepts one operation", () => {
-    render(<LocaleProvider><CandidateVersionPanel project={project} /></LocaleProvider>);
-    fireEvent.click(screen.getByRole("button", { name: "生成候选方案" }));
-
-    expect(screen.getByText("候选预览")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "接受" })).toHaveLength(2);
-    expect(useStudioStore.getState().placedUnits).toEqual([]);
-
-    fireEvent.click(screen.getAllByRole("button", { name: "接受" })[0]);
-    expect(useStudioStore.getState().placedUnits).toHaveLength(1);
-    expect(useStudioStore.getState().candidate?.status).toBe("partially_accepted");
-  });
-
-  it("rejects one candidate operation without changing the formal layout", () => {
-    render(<LocaleProvider><CandidateVersionPanel project={project} /></LocaleProvider>);
-    fireEvent.click(screen.getByRole("button", { name: "生成候选方案" }));
-    fireEvent.click(screen.getAllByRole("button", { name: "拒绝" })[0]);
-    expect(useStudioStore.getState().placedUnits).toEqual([]);
-    { const current = useStudioStore.getState().candidate; expect(current && candidateOperationStatus(current, current.operations[0].operation.id)).toBe("rejected"); }
-    expect(screen.getAllByRole("button", { name: "接受" })).toHaveLength(1);
+  it("contains only formal version history and no Candidate controls", () => {
+    render(<LocaleProvider><VersionHistoryPanel project={project} /></LocaleProvider>);
+    expect(screen.getByTestId("version-history-panel")).toBeVisible();
+    expect(screen.queryByTestId("candidate-review")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /生成|Generate/ })).not.toBeInTheDocument();
   });
 
   it("restores an older version by creating a new restore version", () => {
@@ -68,18 +52,13 @@ describe("CandidateVersionPanel", () => {
     const secondLayout = [...firstLayout, { id: "second", spaceUnitId: project.spaceUnits[1].id, row: 10, col: 10, rotationDeg: 0 }];
     const v1 = repository.saveDesign(savedDesign(firstLayout, "2026-07-01T00:00:00.000Z"));
     const v2 = repository.saveDesign(savedDesign(secondLayout, "2026-07-02T00:00:00.000Z"));
-    const revision = repository.saveWorkingRevision({
-      projectId: project.id,
-      designId: "component-design",
-      baseVersionId: v2.id,
-      placedUnits: secondLayout
-    });
+    const revision = repository.saveWorkingRevision({ projectId: project.id, designId: "component-design", baseVersionId: v2.id, placedUnits: secondLayout });
     useStudioStore.getState().setInitialLayout(project, secondLayout, "component-design", revision.id);
     vi.spyOn(window, "confirm").mockReturnValue(true);
 
-    render(<LocaleProvider><CandidateVersionPanel project={project} /></LocaleProvider>);
-    const restoreButtons = screen.getAllByRole("button", { name: "恢复" });
-    act(() => fireEvent.click(restoreButtons[restoreButtons.length - 1]));
+    render(<LocaleProvider><VersionHistoryPanel project={project} /></LocaleProvider>);
+    const enabledButtons = screen.getAllByRole("button").filter((button) => !button.hasAttribute("disabled"));
+    act(() => fireEvent.click(enabledButtons[enabledButtons.length - 1]));
 
     const versions = new LocalStorageDesignRepository().listVersions("component-design");
     expect(versions).toHaveLength(3);

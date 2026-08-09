@@ -12,7 +12,6 @@ import { useStudioStore } from "./studio-store";
 export function DecisionAssistantPanel({ project }: { project: Project }) {
   const { locale } = useLocale();
   const chinese = locale === "zh";
-  const placedUnits = useStudioStore((state) => state.placedUnits);
   const workingRevisionId = useStudioStore((state) => state.workingRevisionId);
   const activeLayoutId = useStudioStore((state) => state.activeLayoutId);
   const selectedPlacedId = useStudioStore((state) => state.selectedPlacedId);
@@ -24,6 +23,7 @@ export function DecisionAssistantPanel({ project }: { project: Project }) {
   const createDecisionCandidate = useStudioStore((state) => state.createDecisionCandidate);
   const rejectCandidate = useStudioStore((state) => state.rejectCandidate);
   const resumeCandidateReview = useStudioStore((state) => state.resumeCandidateReview);
+  const ensureWorkingRevision = useStudioStore((state) => state.ensureWorkingRevision);
   const insights = useDecisionAssistantStore((state) => state.insights);
   const insightStatus = useDecisionAssistantStore((state) => state.insightStatus);
   const insightError = useDecisionAssistantStore((state) => state.insightError);
@@ -39,7 +39,6 @@ export function DecisionAssistantPanel({ project }: { project: Project }) {
   const [candidateError, setCandidateError] = useState<string>();
   const [dismissedCompletionId, setDismissedCompletionId] = useState<string>();
   const activeCandidate = isActiveCandidate(candidate);
-  const revisionId = workingRevisionId ?? `draft-${project.id}`;
   const analysisState = useMemo(() => ({ visibilityProbes, activeProbeId, spatialAnalysisParameters }), [activeProbeId, spatialAnalysisParameters, visibilityProbes]);
 
   useEffect(() => {
@@ -50,13 +49,19 @@ export function DecisionAssistantPanel({ project }: { project: Project }) {
   async function runGeneration() {
     setCandidateError(undefined);
     setDismissedCompletionId(candidate?.id);
-    const capturedPlacedUnits = placedUnits;
-    const capturedRevisionId = workingRevisionId;
-    const capturedDesignId = activeLayoutId;
+    const ensuredRevisionId = workingRevisionId ?? ensureWorkingRevision(project);
+    if (!ensuredRevisionId) {
+      setCandidateError(chinese ? "当前方案未能保存，暂时无法生成建议。" : "The current layout could not be saved, so a suggestion cannot be generated yet.");
+      return;
+    }
+    const baseline = useStudioStore.getState();
+    const capturedPlacedUnits = baseline.placedUnits;
+    const capturedRevisionId = baseline.workingRevisionId;
+    const capturedDesignId = baseline.activeLayoutId;
     const nextProposal = await requestProposal({
       project,
       placedUnits: capturedPlacedUnits,
-      workingRevisionId: revisionId,
+      workingRevisionId: ensuredRevisionId,
       designId: capturedDesignId,
       analysisState,
       selectedPlacementId: selectedPlacedId,

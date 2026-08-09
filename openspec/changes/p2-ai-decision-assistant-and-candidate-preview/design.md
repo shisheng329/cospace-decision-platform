@@ -35,3 +35,15 @@ The radar remains a five-dimension visualization. Accessible hit targets provide
 ## Commit and verification boundary
 
 The first commit contains runtime, persistence, registry, Provider, schemas, fingerprint, allocator, Candidate coordination, and their tests/spec delta. The second contains Studio workspace, analysis scales, radar, Toast/overlay, comparison presentation, component tests, and the Studio spec delta. Both commits are local only. Quality, E2E, independent build, strict OpenSpec validation, diff checks, and working-tree checks run before stopping; the manual acceptance task remains open.
+
+## Manual-acceptance convergence
+
+The Assistant is the only owner of the Proposal-to-Candidate review flow. A successful Provider call creates a Candidate only when at least one operation survives schema and layout validation. Clarifications and non-executable adjustments remain Proposal issues: they retain an explanation but never receive Ghosts, Candidate operation statuses, or accept/reject controls. Version history contains immutable versions and restore actions only.
+
+Existing Design instance numbers continue to be allocated exclusively from `Design.nextInstanceNumberBySpaceUnitId`. WorkingRevision number data is a recovery/consistency snapshot, never an allocator. Candidate add acceptance drafts the Design allocator, numbered placement, WorkingRevision, and Candidate state and commits them in one Envelope write; failure advances none of them.
+
+One TargetRegionResolver serves Provider ranking, request baselines, Candidate comparison, and tests. It prefers project regions, then template regions, then a middle-third interpretation over analysis-enabled site cells. An empty middle third resolves to the closest valid cell and its smallest stable valid neighbourhood; a site with no analysis-enabled cells produces a `region_unavailable` issue rather than silently using whole-site results. The resolved target cells are frozen in the request baseline.
+
+Only Candidates with pending operations are active. Terminal Candidates never reopen Ghosts, block a new request, or restore `candidate_review` after refresh. Completion may leave a short non-interactive Assistant summary. Candidate review uses a sticky aggregate action bar and compact operation cards; secondary evidence, risks, assumptions, and global deltas are disclosure content.
+
+The right rail no longer treats three module ratios as its primary layout. Score content is compact, Assistant is the flexible work area, and Version history defaults collapsed. Legacy ratios are read only for migration. A single optional normalized score/Assistant split may be retained, while Version history never participates in resizing. Candidate Ghosts add shape semantics in addition to color: add has a plus marker, move has origin/target/connector, rotate has before/after/rotation indication, and remove has a deletion mark.

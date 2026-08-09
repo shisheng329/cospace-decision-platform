@@ -9,6 +9,7 @@ import { resolveIntentTarget } from "@/engines/decision-engine/intent-target";
 import { canonicalSerialize, sha256Fingerprint } from "@/engines/decision-engine/fingerprint";
 import { getAnalysisColorScale } from "@/features/studio/analysis-color-scale";
 import { constrainStudioSplit, readStoredWorkspaceLayout, studioWorkspaceLayoutStorageKey } from "@/features/studio/StudioLayout";
+import { formatUnitHeight } from "@/features/studio/unit-presentation";
 import { resolveProjectSpaceUnitCodes } from "@/engines/placement-code-engine";
 import { JsonProjectRepository } from "@/repositories";
 import { DESIGN_STORAGE_KEY, LocalStorageDesignRepository } from "@/repositories/local-storage/LocalStorageDesignRepository";
@@ -278,6 +279,11 @@ describe("P2 revised decision runtime contracts", () => {
 });
 
 describe("P2 revised Studio preference contract", () => {
+  it("formats absent height without exposing an undefined unit", () => {
+    expect(formatUnitHeight(undefined, "zh")).toBe("不适用");
+    expect(formatUnitHeight(undefined, "en")).toBe("N/A");
+  });
+
   it("migrates old ratios to a compact score, primary assistant and collapsed versions layout", () => {
     const values: Record<string, string> = { [studioWorkspaceLayoutStorageKey("p2")]: JSON.stringify({ rightOrder: ["versions", "score", "assistant"], rightCollapsedModules: { score: true }, rightRatios: { score: 42, assistant: 33, versions: 25 } }) };
     const previous = globalThis.window;

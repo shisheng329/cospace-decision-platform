@@ -10,7 +10,7 @@ import { getCandidatePreview } from "@/engines/candidate-layout-engine";
 import { getPlacementDisplayCode, getPlacementLabelCell } from "@/engines/placement-code-engine";
 import { headingToWorldVector } from "@/engines/visibility-analysis-engine";
 import { useLocale } from "@/components/layout/LocaleProvider";
-import { getUnitDisplayColor } from "../unit-presentation";
+import { formatUnitHeight, getUnitDisplayColor } from "../unit-presentation";
 import { getUnitByPlacement, useStudioStore } from "../studio-store";
 import { getAnalysisColorScale } from "../analysis-color-scale";
 
@@ -261,9 +261,11 @@ export function Viewport2D({ project }: { project: Project }) {
             const unit = getUnitByPlacement(project, placed);
             if (!unit) return null;
             const anchor = getPlacementLabelCell(unit, placed);
-            const code = getPlacementDisplayCode(project, placed) ?? "";
-            const details = `${t(unit.name)} · ${unit.category} · ${unit.footprint.w}×${unit.footprint.h} · ${unit.simulationGeometry.heightM}m · ${code}`;
-            return <div key={`label-${placed.id}`} data-testid="space-unit-code" aria-label={details} className="pointer-events-none absolute z-[11] flex items-center justify-center text-[9px] font-extrabold" style={{ left: anchor.col * cellPx, top: anchor.row * cellPx, width: cellPx, height: cellPx }}><span title={details} className={`rounded px-1 py-0.5 ${analysisActive ? "bg-white/95 text-slate-950 shadow" : "bg-slate-900/55 text-white"}`}>{placed.locked ? <Lock className="mr-0.5 inline" size={9} aria-hidden="true" /> : null}{code}</span></div>;
+            const code = getPlacementDisplayCode(project, placed);
+            const codeLabel = code ?? (locale === "zh" ? "代号待恢复" : "Code unavailable");
+            const height = formatUnitHeight(unit.heightM ?? unit.simulationGeometry.heightM, locale);
+            const details = `${t(unit.name)} · ${unit.category} · ${unit.footprint.w}×${unit.footprint.h} · ${height} · ${codeLabel}`;
+            return <div key={`label-${placed.id}`} data-testid="space-unit-code" data-display-code={code} aria-label={details} className="pointer-events-none absolute z-[11] flex items-center justify-center text-[9px] font-extrabold" style={{ left: anchor.col * cellPx, top: anchor.row * cellPx, width: cellPx, height: cellPx }}><span title={details} className={`rounded px-1 py-0.5 ${analysisActive ? "bg-white/95 text-slate-950 shadow" : "bg-slate-900/55 text-white"}`}>{placed.locked ? <Lock className="mr-0.5 inline" size={9} aria-hidden="true" /> : null}{codeLabel}</span></div>;
           }) : null}
           {candidatePreview.flatMap((preview) => {
             const unit = getUnitByPlacement(project, preview.placement);

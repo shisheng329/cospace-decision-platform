@@ -91,3 +91,29 @@ The lower-left Legend and display-control stack SHALL share an 80 px width witho
 - **WHEN** the user drags across text inside the Assistant textarea
 - **THEN** the browser creates a non-empty native selection
 - **AND** the right module does not start reordering.
+
+### Requirement: The default Assistant workspace is content-sized before user resizing
+
+When no normalized score/Assistant split has been saved, the Studio SHALL size Score & analysis from its compact content and SHALL allocate the remaining usable height to Suggestions. The Studio SHALL create and persist a normalized split only after the user resizes by pointer or keyboard, while preserving compatible existing numeric preferences.
+
+#### Scenario: The user opens Studio without a saved right-rail split
+
+- **WHEN** Score & analysis and Suggestions are expanded and `scoreAssistantSplit` is absent
+- **THEN** Score & analysis uses automatic compact sizing and Suggestions receives the remaining usable height
+- **AND** loading or resizing the window does not invent a persisted percentage.
+
+#### Scenario: The user explicitly resizes the two modules
+
+- **WHEN** the user drags the shared splitter or operates it with the keyboard
+- **THEN** the rendered score share becomes a constrained normalized percentage
+- **AND** that percentage is restored on refresh and re-constrained for a shorter window.
+
+### Requirement: Optional unit metadata is product-formatted
+
+The Studio SHALL format optional height and placement-code metadata before rendering it. Missing height SHALL display as `不适用` or `N/A`, and a missing code SHALL display a recovery label rather than an empty string or internal placement identifier.
+
+#### Scenario: A landscape SpaceUnit has no explicit height
+
+- **WHEN** its formal placement label is rendered in the viewport
+- **THEN** the accessible detail contains the localized not-applicable value
+- **AND** it does not contain `undefinedm`, an empty code, or an internal placement ID.

@@ -66,9 +66,12 @@ test("right rail keeps Suggestions primary across collapse, resize, reorder, ref
   await assistantToggle.click();
   const scoreAssistantHandle = page.getByTestId("right-rail-resize-score-assistant");
   await expect(scoreAssistantHandle).toBeVisible();
+  await expect(page.getByTestId("right-rail-module-score")).toHaveAttribute("data-layout-mode", "auto");
+  await expect.poll(async () => Object.hasOwn(await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}")), "scoreAssistantSplit")).toBe(false);
   await scoreAssistantHandle.focus();
   await page.keyboard.press("ArrowDown");
-  await expect.poll(async () => (await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}"))).scoreAssistantSplit).toBeGreaterThan(32);
+  await expect.poll(async () => (await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}"))).scoreAssistantSplit).toEqual(expect.any(Number));
+  await expect(page.getByTestId("right-rail-module-score")).toHaveAttribute("data-layout-mode", "explicit");
   const resizedShare = await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}").scoreAssistantSplit as number);
   await page.getByTestId("right-rail-move-down-score").click();
   await expect.poll(async () => (await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}"))).rightOrder).toEqual(["assistant", "score", "versions"]);
@@ -87,6 +90,7 @@ test("right rail keeps Suggestions primary across collapse, resize, reorder, ref
 
 test("keeps the canvas overlay narrow, textarea selectable and both splitters persistent", async ({ page }) => {
   await expect(page.getByTestId("canvas-overlay-stack")).toHaveCSS("width", "80px");
+  await expect(page.locator('[aria-label*="undefinedm"]')).toHaveCount(0);
   const input = page.getByTestId("decision-requirement");
   await input.fill("检查新增单元对绿化、日照和通行空间的影响");
   const box = await input.boundingBox();

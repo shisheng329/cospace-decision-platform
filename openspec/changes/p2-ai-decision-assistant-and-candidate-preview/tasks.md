@@ -88,3 +88,9 @@
 - [x] Release Candidate busy state and normalize repository failures without advancing layout, allocator, Candidate, history, or interaction mode.
 - [x] Derive terminal Candidate status from pending operations and clear completion summaries after independent formal edits.
 - [x] Keep display-code identity, frozen target cells, and keyboard/focus Ghost linkage covered by regression tests.
+
+## P2.11: final Studio presentation hardening
+
+- [x] Use automatic compact score sizing until the user explicitly creates a normalized score/Assistant split.
+- [x] Keep explicit split preferences constrained across refresh and window-height changes without inventing a default percentage.
+- [x] Format optional height and display-code metadata so the viewport never exposes `undefinedm`, an empty label, or an internal placement ID.

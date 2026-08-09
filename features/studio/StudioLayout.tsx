@@ -48,7 +48,6 @@ const defaultWorkspaceLayout: WorkspaceLayoutState = {
 };
 
 const MIN_EXPANDED_PANEL_HEIGHT = 160;
-const DEFAULT_SCORE_ASSISTANT_SPLIT = 32;
 
 export function constrainStudioSplit(value: number, containerHeight: number, minimumPanelHeight = MIN_EXPANDED_PANEL_HEIGHT) {
   if (!Number.isFinite(value)) return 50;
@@ -133,6 +132,7 @@ export function StudioLayout({ project, onSave, onRestoreDefault }: { project: P
   useStudioShortcuts(project);
   const leftSidebarRef = useRef<HTMLElement>(null);
   const rightRailRef = useRef<HTMLElement>(null);
+  const rightModuleRefs = useRef<Partial<Record<RightModuleId, HTMLDivElement | null>>>({});
   const splitDragRef = useRef<SplitDrag | undefined>(undefined);
 
   const labels = {
@@ -216,6 +216,12 @@ export function StudioLayout({ project, onSave, onRestoreDefault }: { project: P
   }, [hydrated]);
 
   const updateLayout = useCallback((patch: Partial<WorkspaceLayoutState>) => { setLayout((current) => ({ ...current, ...patch })); }, []);
+  const measuredScoreShare = useCallback(() => {
+    const containerHeight = rightRailRef.current?.getBoundingClientRect().height ?? 0;
+    const scoreHeight = rightModuleRefs.current.score?.getBoundingClientRect().height ?? 0;
+    if (containerHeight <= 0 || scoreHeight <= 0) return 50;
+    return constrainStudioSplit((scoreHeight / containerHeight) * 100, containerHeight);
+  }, []);
   const toggleRightModule = useCallback((moduleId: RightModuleId) => {
     setLayout((current) => {
       const rightCollapsedModules = { ...current.rightCollapsedModules, [moduleId]: !current.rightCollapsedModules[moduleId] };
@@ -231,12 +237,13 @@ export function StudioLayout({ project, onSave, onRestoreDefault }: { project: P
   const resizeByKeyboard = useCallback((side: SplitSide, delta: number, direction: 1 | -1 = 1) => {
     const container = side === "left" ? leftSidebarRef.current : rightRailRef.current;
     const height = container?.getBoundingClientRect().height ?? 0;
+    const automaticRightShare = side === "right" ? measuredScoreShare() : undefined;
     setLayout((current) => {
-      const currentValue = side === "left" ? current.leftSplit : current.scoreAssistantSplit ?? DEFAULT_SCORE_ASSISTANT_SPLIT;
+      const currentValue = side === "left" ? current.leftSplit : current.scoreAssistantSplit ?? automaticRightShare ?? 50;
       const next = constrainStudioSplit(currentValue + delta * direction, height || 800);
       return side === "left" ? { ...current, leftSplit: next } : { ...current, scoreAssistantSplit: next };
     });
-  }, []);
+  }, [measuredScoreShare]);
   const reorderRightModule = useCallback((moduleId: RightModuleId, direction: -1 | 1) => { setLayout((current) => ({ ...current, rightOrder: moveRightModule(current.rightOrder, moduleId, direction) })); }, []);
   const dropRightModule = useCallback((target: RightModuleId, event: ReactDragEvent) => {
     event.preventDefault();
@@ -261,7 +268,7 @@ export function StudioLayout({ project, onSave, onRestoreDefault }: { project: P
   const rightColumn = layout.rightCollapsed ? "44px" : "340px";
   const rightModuleTitle = (id: RightModuleId) => id === "score" ? labels.scorePanel : id === "assistant" ? labels.assistant : labels.versions;
   const scoreAssistantExpanded = !layout.rightCollapsedModules.score && !layout.rightCollapsedModules.assistant;
-  const scoreAssistantSplit = layout.scoreAssistantSplit ?? DEFAULT_SCORE_ASSISTANT_SPLIT;
+  const scoreAssistantSplit = layout.scoreAssistantSplit;
 
   return <>
     <ProjectNav project={project} />
@@ -284,14 +291,18 @@ export function StudioLayout({ project, onSave, onRestoreDefault }: { project: P
               const expandedStyle = moduleId === "assistant"
                 ? { flex: "1 1 0", minHeight: MIN_EXPANDED_PANEL_HEIGHT }
                 : moduleId === "score"
-                  ? scoreAssistantExpanded ? { flex: `0 0 ${scoreAssistantSplit}%`, minHeight: MIN_EXPANDED_PANEL_HEIGHT } : { flex: "1 1 0", minHeight: MIN_EXPANDED_PANEL_HEIGHT }
+                  ? scoreAssistantExpanded
+                    ? scoreAssistantSplit === undefined
+                      ? { flex: "0 1 auto", minHeight: MIN_EXPANDED_PANEL_HEIGHT, maxHeight: "min(55%, 420px)" }
+                      : { flex: `0 0 ${scoreAssistantSplit}%`, minHeight: MIN_EXPANDED_PANEL_HEIGHT }
+                    : { flex: "1 1 0", minHeight: MIN_EXPANDED_PANEL_HEIGHT }
                   : { flex: "0 1 auto", maxHeight: "220px" };
               return <Fragment key={moduleId}>
-                <div onDragOver={(event) => event.preventDefault()} onDrop={(event) => dropRightModule(moduleId, event)} data-testid={`right-rail-module-${moduleId}`} className="relative flex min-h-0 flex-col border-b border-slate-200" style={collapsed ? { flex: "0 0 auto" } : expandedStyle}>
+                <div ref={(element) => { rightModuleRefs.current[moduleId] = element; }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => dropRightModule(moduleId, event)} data-testid={`right-rail-module-${moduleId}`} data-layout-mode={moduleId === "score" && scoreAssistantExpanded ? scoreAssistantSplit === undefined ? "auto" : "explicit" : undefined} className="relative flex min-h-0 flex-col border-b border-slate-200" style={collapsed ? { flex: "0 0 auto" } : expandedStyle}>
                   <div className="flex shrink-0 items-center gap-1 border-b border-slate-100 bg-white px-2 py-1.5"><button type="button" draggable aria-label={`${rightModuleTitle(moduleId)} ${locale === "zh" ? "拖动排序" : "drag to reorder"}`} onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; setDraggingRightModule(moduleId); }} onDragEnd={() => setDraggingRightModule(undefined)} className="select-none rounded p-0.5 text-slate-400 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"><GripVertical size={13} className="cursor-grab" /></button><span data-testid={moduleId === "versions" ? "workspace-versions-tab" : undefined} className="min-w-0 flex-1 truncate text-xs font-bold text-slate-600">{rightModuleTitle(moduleId)}</span><button type="button" data-testid={"right-rail-move-up-" + moduleId} aria-label={labels.moveUp} disabled={index === 0} onClick={() => reorderRightModule(moduleId, -1)} className="rounded p-1 text-slate-400 hover:bg-slate-100 disabled:opacity-30"><ArrowUp size={12} /></button><button type="button" data-testid={"right-rail-move-down-" + moduleId} aria-label={labels.moveDown} disabled={index === layout.rightOrder.length - 1} onClick={() => reorderRightModule(moduleId, 1)} className="rounded p-1 text-slate-400 hover:bg-slate-100 disabled:opacity-30"><ArrowDown size={12} /></button><button type="button" data-testid={"right-rail-toggle-" + moduleId} aria-label={collapsed ? labels.expandModule : labels.collapseModule} onClick={() => toggleRightModule(moduleId)} className="rounded p-1 text-slate-400 hover:bg-slate-100">{collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}</button></div>
                   {!collapsed ? <div className={`min-h-0 flex-1 ${moduleId === "assistant" ? "overflow-hidden" : "overflow-y-auto"}`}>{content}</div> : null}
                 </div>
-                {scoreAssistantPair ? <HorizontalSplitter label={labels.resize} testId={`right-rail-resize-${moduleId}-${nextId}`} active={draggingSide === "right"} onPointerDown={(event) => beginResize("right", event, scoreAssistantSplit, splitDirection)} onKeyDown={(event) => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); resizeByKeyboard("right", event.key === "ArrowUp" ? -2 : 2, splitDirection); } }} /> : null}
+                {scoreAssistantPair ? <HorizontalSplitter label={labels.resize} testId={`right-rail-resize-${moduleId}-${nextId}`} active={draggingSide === "right"} onPointerDown={(event) => beginResize("right", event, scoreAssistantSplit ?? measuredScoreShare(), splitDirection)} onKeyDown={(event) => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); resizeByKeyboard("right", event.key === "ArrowUp" ? -2 : 2, splitDirection); } }} /> : null}
               </Fragment>;
             })}
           </div>}

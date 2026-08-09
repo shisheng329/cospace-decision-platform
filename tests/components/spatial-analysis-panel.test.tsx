@@ -69,6 +69,18 @@ describe("P1 spatial analysis UI", () => {
     expect(screen.getAllByTestId("space-unit-fill")[0]).toHaveStyle({ opacity: "0.12" });
   });
 
+  it("formats optional landscape height and preserves a visible project display code", () => {
+    useStudioStore.setState({
+      placedUnits: [{ id: "placed-landscape", spaceUnitId: "land-study-knowledge", row: 5, col: 8, rotationDeg: 0, instanceNumber: 1 }],
+      analysisAuxiliary: { grid: true, unitOutlines: true, unitNames: true }
+    });
+    render(<LocaleProvider><Viewport2D project={project} /></LocaleProvider>);
+    const label = screen.getByTestId("space-unit-code");
+    expect(label).toHaveTextContent(/^[A-Z]+1$/);
+    expect(label).toHaveAccessibleName(/不适用/);
+    expect(label.getAttribute("aria-label")).not.toContain("undefinedm");
+  });
+
   it("renders downsampled wind vector arrows", () => {
     useStudioStore.setState({ activeAnalysisLayer: "wind" });
     renderWorkspace();

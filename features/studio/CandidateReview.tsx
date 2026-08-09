@@ -62,7 +62,12 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
   }
 
   const proposalBelongsToCandidate = Boolean(proposal && candidate?.decisionProposalSnapshot?.userRequirement === proposal.userRequirement);
-  if (!candidate || (!active && proposal && !proposalBelongsToCandidate)) return proposal?.issues.length || proposal?.unresolvedConstraints.length ? <div className="mt-2 rounded-md bg-amber-50 p-2 text-[11px] text-amber-800" data-testid="proposal-issues">{(proposal.issues.length ? proposal.issues.map((issue) => ({ key: issue.issueId, message: issue.message })) : proposal.unresolvedConstraints.map((message, index) => ({ key: `constraint-${index}`, message }))).map((issue) => <p key={issue.key}>{issue.message}</p>)}</div> : null;
+  if (!candidate || (!active && proposal && !proposalBelongsToCandidate)) {
+    if (!proposal) return null;
+    if (proposal.issues.length || proposal.unresolvedConstraints.length) return <div className="mt-2 rounded-md bg-amber-50 p-2 text-[11px] text-amber-800" data-testid="proposal-issues">{(proposal.issues.length ? proposal.issues.map((issue) => ({ key: issue.issueId, message: issue.message })) : proposal.unresolvedConstraints.map((message, index) => ({ key: `constraint-${index}`, message }))).map((issue) => <p key={issue.key}>{issue.message}</p>)}</div>;
+    if (proposal.operations.length === 0) return <div className="mt-2 rounded-md border border-blue-100 bg-blue-50 p-2 text-[11px] text-blue-900" data-testid="proposal-analysis"><p className="font-extrabold">{proposal.summary}</p><p className="mt-1 leading-4 text-blue-800">{proposal.rationale}</p></div>;
+    return null;
+  }
 
   if (candidate.status === "stale") return <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-800" role="status" data-testid="candidate-stale-message">{chinese ? "当前方案已经变化，请重新生成调整建议。" : "The layout has changed. Generate a new adjustment suggestion."}</div>;
 

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { DecisionContext } from "@/domain/decision";
 import { LocalDecisionProvider } from "@/engines/decision-engine/local-provider";
+import { classifyLocalDecisionIntent } from "@/engines/decision-engine/intent-classifier";
 import { canonicalSerialize, fingerprintDecisionContext } from "@/engines/decision-engine/fingerprint";
 import { JsonProjectRepository } from "@/repositories";
 import { buildDecisionContext } from "@/engines/decision-engine/context";
@@ -18,6 +19,7 @@ function context(overrides: Partial<DecisionContext> = {}): DecisionContext {
       col: 1,
       rotationDeg: 0,
       locked: false,
+      displayCode: "A1",
       footprint: [{ row: 1, col: 1 }]
     }],
     availableSpaceUnits: [{
@@ -69,7 +71,9 @@ function context(overrides: Partial<DecisionContext> = {}): DecisionContext {
       status: "complete",
       formulaVersion: "platform_v2",
       inputFingerprint: "analysis-input-1",
-      summary: { min: 0, max: 80, cellCount: 15, overallScore: 70 }
+      summary: { min: 0, max: 80, cellCount: 15, overallScore: 70, unit: "%" },
+      aggregate: { value: 70, unit: "%", cellCount: 15 },
+      cells: Array.from({ length: 16 }, (_, index) => ({ row: Math.floor(index / 4), col: index % 4, value: index === 5 ? 80 : 0 }))
     }],
     ...overrides
   };
@@ -116,8 +120,58 @@ describe("decision engine", () => {
     const provider = new LocalDecisionProvider();
     const generic = await provider.generate({ requestId: "1", requestedAt: "now", signal: new AbortController().signal, input: { context: context(), normalizedRequirement: "优化绿化" } });
     expect(generic.operations.some((item) => item.operation.kind === "remove")).toBe(false);
-    const explicit = await provider.generate({ requestId: "2", requestedAt: "now", signal: new AbortController().signal, input: { context: context(), normalizedRequirement: "删除 placement-a" } });
+    const explicit = await provider.generate({ requestId: "2", requestedAt: "now", signal: new AbortController().signal, input: { context: context(), normalizedRequirement: "删除 A1" } });
     expect(explicit.operations[0]?.operation.kind).toBe("remove");
+  });
+
+  it("routes analysis, explicit operations, green optimization and unknown input without a generic move fallback", async () => {
+    expect(classifyLocalDecisionIntent("假设删除 A1，分析日照影响").kind).toBe("analysis");
+    expect(classifyLocalDecisionIntent("移动 A1 到中央区域").kind).toBe("move");
+    expect(classifyLocalDecisionIntent("提高中央区域绿化").kind).toBe("green-optimize");
+    expect(classifyLocalDecisionIntent("让这里更舒服").kind).toBe("clarification");
+
+    const provider = new LocalDecisionProvider();
+    const generate = (requirement: string) => provider.generate({
+      requestId: requirement,
+      requestedAt: "now",
+      signal: new AbortController().signal,
+      input: { context: context(), normalizedRequirement: requirement }
+    });
+
+    const analysis = await generate("检查新增单元对绿化、日照和通行空间的影响");
+    expect(analysis.operations).toEqual([]);
+    expect(analysis.issues).toEqual([]);
+    expect(analysis.rationale).toContain("绿化率");
+
+    const hypotheticalRemoval = await generate("假设删除 A1，分析影响");
+    expect(hypotheticalRemoval.operations).toEqual([]);
+    expect(hypotheticalRemoval.issues).toEqual([]);
+
+    const unknown = await generate("让这里更舒服");
+    expect(unknown.operations).toEqual([]);
+    expect(unknown.issues).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "clarification" })]));
+    expect(unknown.issues[0]?.message).toContain("提高中央区域绿化");
+
+    const incompleteMove = await generate("移动 A1");
+    expect(incompleteMove.operations).toEqual([]);
+    expect(incompleteMove.issues).toEqual(expect.arrayContaining([expect.objectContaining({ issueId: "move-destination" })]));
+
+    const move = await generate("移动 A1 到中央区域");
+    expect(move.operations[0]?.operation.kind).toBe("move");
+    const rotate = await generate("旋转 A1");
+    expect(rotate.operations[0]?.operation.kind).toBe("rotate");
+    const remove = await generate("删除 A1");
+    expect(remove.operations[0]?.operation.kind).toBe("remove");
+
+    const green = await generate("提高中央区域绿化");
+    expect(green.operations[0]?.operation.kind).toBe("add");
+    expect(green.operations.some((item) => item.operation.kind === "move")).toBe(false);
+
+    const building = { id: "building-1", name: { zh: "教学楼", en: "Teaching building" }, category: "building", footprint: { w: 1, h: 1 }, heightM: 12, rotatable: true, metrics: { greenRatio: 0 }, supportedSimulationLayers: ["sunlight"] };
+    const greenWithBuildingSelected = await provider.generate({ requestId: "green-building-selected", requestedAt: "now", signal: new AbortController().signal, input: { context: context({ availableSpaceUnits: [...context().availableSpaceUnits, building], selectedSpaceUnitId: building.id }), normalizedRequirement: "提高中央区域绿化" } });
+    const greenOperation = greenWithBuildingSelected.operations[0]?.operation;
+    expect(greenOperation?.kind).toBe("add");
+    if (greenOperation?.kind === "add") expect(greenOperation.placement.spaceUnitId).toBe("landscape-1");
   });
 
   it("stops before producing a result when cancelled", async () => {

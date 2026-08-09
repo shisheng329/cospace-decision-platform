@@ -73,3 +73,12 @@
 - [x] Add sticky Candidate aggregate actions, compact disclosure cards, and operation-specific shape Ghosts.
 - [x] Remove duplicate score details and LayerPanel legend; keep one business-labelled vertical viewport legend.
 - [x] Re-run Node 22 quality, browser, responsive, Console, Network, and screenshot evidence without completing manual acceptance.
+
+## P2.9: directed controls and local intent routing
+
+- [x] Narrow the shared lower-left Legend and display-control width to 80 px without changing analysis color semantics.
+- [x] Use one accessible normalized horizontal Splitter pattern for both sidebars, with pointer capture, keyboard input, persistence, and resize constraints.
+- [x] Limit right-module native dragging to the grip handle and restore native Assistant textarea selection.
+- [x] Classify analysis, explicit operations, green optimization, and clarification before deterministic proposal generation; remove the generic first-unit move fallback.
+- [x] Keep analysis explanations and clarification issues outside Candidate creation, and distinguish analysis from adjustment Insight actions.
+- [x] Re-run the Node 22 quality, E2E, independent build, strict OpenSpec, diff, and status gates for this directed repair.

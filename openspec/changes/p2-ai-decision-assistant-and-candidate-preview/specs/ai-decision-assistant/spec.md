@@ -135,3 +135,24 @@ Move, rotate, and remove intents SHALL resolve an existing placement by its form
 - **WHEN** the user asks to move, rotate, or remove `A3`
 - **THEN** the Provider resolves exactly the placement whose formal display code is `A3`
 - **AND** Candidate text and Ghosts identify it as `A3`, never by an internal ID or grid coordinate.
+
+### Requirement: Local intent routing fails closed
+
+The deterministic local Provider SHALL classify a request before resolving operations. Analysis or hypothetical language SHALL take precedence over mutation verbs; explicit remove, rotate, move, and add SHALL require their own safe inputs; green improvement MAY produce positive landscape adds; all other requests SHALL ask for clarification instead of moving an arbitrary placement.
+
+#### Scenario: Analysis mentions a mutation
+
+- **WHEN** a user asks to analyse or compare the impact of adding or deleting a unit
+- **THEN** the Provider returns current analysis explanation with no operations
+- **AND** the Assistant creates no Candidate or Ghost.
+
+#### Scenario: Move lacks an object or destination
+
+- **WHEN** a move request lacks a formal display code or selected object, or lacks a resolvable destination region
+- **THEN** the Provider returns a clarification
+- **AND** it does not select the first unlocked placement.
+
+#### Scenario: Central green candidate has no positive target delta
+
+- **WHEN** no legal landscape add improves the frozen central target cells
+- **THEN** the Provider explains the constraint without producing a zero-delta Candidate.

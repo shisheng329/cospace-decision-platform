@@ -71,3 +71,23 @@ Add, move, rotate, and remove previews SHALL remain distinguishable without rely
 - **WHEN** the user reviews add, move, rotate, and remove operations while a colored analysis layer is visible
 - **THEN** outline style, origin/target relationship, arrows, rotation marks, plus marks, or removal hatching distinguish the operation
 - **AND** color alone is not required to understand the proposed change.
+
+### Requirement: Both sidebar splitters share one accessible behavior
+
+The left unit/layer boundary and right score/Assistant boundary SHALL use a visible 12 px normal-flow Splitter. Both SHALL persist normalized percentages, use pointer capture, support touch and ArrowUp/ArrowDown, clean up interrupted drags, and re-constrain after container-height changes while protecting approximately 160 px for each expanded pane.
+
+#### Scenario: A short window is resized and refreshed
+
+- **WHEN** a user adjusts either Splitter, changes the window height, and refreshes
+- **THEN** the normalized preferences remain valid and recover
+- **AND** neither pane is permanently constrained by the previous 45 percent score ceiling.
+
+### Requirement: Canvas controls are narrow and Assistant text is selectable
+
+The lower-left Legend and display-control stack SHALL share an 80 px width without truncating its Chinese labels. Right-module reordering SHALL begin only from the six-dot grip, so ordinary content and the Assistant textarea retain native text selection.
+
+#### Scenario: A user selects part of a requirement
+
+- **WHEN** the user drags across text inside the Assistant textarea
+- **THEN** the browser creates a non-empty native selection
+- **AND** the right module does not start reordering.

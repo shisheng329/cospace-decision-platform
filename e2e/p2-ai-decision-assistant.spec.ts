@@ -41,19 +41,12 @@ test("generates a deterministic local proposal and enters Candidate review direc
   await expect(page.getByTestId("version-history-panel")).toHaveCount(0);
 });
 
-test("cancelling generation does not leave a stale Candidate", async ({ page }) => {
+test("unsupported metric optimization asks for clarification instead of moving a unit", async ({ page }) => {
   await page.getByTestId("decision-requirement").fill("优化日照");
   await page.getByTestId("decision-generate").click();
-  const cancel = page.getByTestId("decision-cancel");
-  const issue = page.getByTestId("proposal-issues");
-  await expect(cancel.or(issue)).toBeVisible({ timeout: 30_000 });
-  if (await cancel.isVisible()) {
-    await cancel.click();
-    await expect(page.getByTestId("candidate-review")).toHaveCount(0);
-  } else {
-    await expect(issue).toBeVisible();
-    await expect(page.getByTestId("candidate-review")).toHaveCount(0);
-  }
+  await expect(page.getByTestId("proposal-issues")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("candidate-review")).toHaveCount(0);
+  await expect(page.locator('[data-candidate-kind="move"]')).toHaveCount(0);
 });
 
 test("committed layout operations update the independent feedback panel", async ({ page }) => {
@@ -75,18 +68,75 @@ test("right rail keeps Suggestions primary across collapse, resize, reorder, ref
   await expect(scoreAssistantHandle).toBeVisible();
   await scoreAssistantHandle.focus();
   await page.keyboard.press("ArrowDown");
-  await expect.poll(async () => (await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}"))).scoreAssistantSplit).toBe(32);
+  await expect.poll(async () => (await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}"))).scoreAssistantSplit).toBeGreaterThan(32);
+  const resizedShare = await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}").scoreAssistantSplit as number);
   await page.getByTestId("right-rail-move-down-score").click();
   await expect.poll(async () => (await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}"))).rightOrder).toEqual(["assistant", "score", "versions"]);
   await expect(page.getByTestId("right-rail-resize-score-assistant")).toHaveCount(0);
+  await expect(page.getByTestId("right-rail-resize-assistant-score")).toBeVisible();
   await page.reload();
   await expect(page.locator('[data-testid^="right-rail-module-"]').first()).toHaveAttribute("data-testid", "right-rail-module-assistant");
+  await expect.poll(async () => (await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}"))).scoreAssistantSplit).toBe(resizedShare);
   await page.getByTestId("decision-requirement").fill("提高绿化");
   await page.getByTestId("decision-generate").click();
   await expect(page.getByTestId("candidate-sticky-actions")).toBeVisible({ timeout: 30_000 });
   const actions = await page.getByTestId("candidate-sticky-actions").boundingBox();
   const rail = await page.getByTestId("right-rail").boundingBox();
   expect(actions && rail && actions.y + actions.height <= rail.y + rail.height).toBeTruthy();
+});
+
+test("keeps the canvas overlay narrow, textarea selectable and both splitters persistent", async ({ page }) => {
+  await expect(page.getByTestId("canvas-overlay-stack")).toHaveCSS("width", "80px");
+  const input = page.getByTestId("decision-requirement");
+  await input.fill("检查新增单元对绿化、日照和通行空间的影响");
+  const box = await input.boundingBox();
+  if (!box) throw new Error("Decision requirement textarea is not visible");
+  await page.mouse.move(box.x + 12, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + Math.min(box.width - 12, 180), box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(() => input.evaluate((element) => {
+    const textarea = element as HTMLTextAreaElement;
+    return textarea.selectionEnd - textarea.selectionStart;
+  })).toBeGreaterThan(0);
+
+  const leftHandle = page.getByTestId("left-sidebar-resize-units-layers");
+  const leftBefore = await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}").leftSplit ?? 60);
+  const leftBox = await leftHandle.boundingBox();
+  if (!leftBox) throw new Error("Left splitter is not visible");
+  await page.mouse.move(leftBox.x + leftBox.width / 2, leftBox.y + leftBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(leftBox.x + leftBox.width / 2, leftBox.y + 35, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => (await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}"))).leftSplit).not.toBe(leftBefore);
+  const leftAfter = await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}").leftSplit as number);
+
+  const rightHandle = page.getByTestId("right-rail-resize-score-assistant");
+  const rightBox = await rightHandle.boundingBox();
+  if (!rightBox) throw new Error("Right splitter is not visible");
+  await page.mouse.move(rightBox.x + rightBox.width / 2, rightBox.y + rightBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(rightBox.x + rightBox.width / 2, rightBox.y + 35, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}"))).toMatchObject({ leftSplit: expect.any(Number), scoreAssistantSplit: expect.any(Number) });
+  const stored = await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}") as { leftSplit: number; scoreAssistantSplit: number });
+  await page.reload();
+  await expect.poll(async () => page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}"))).toEqual(expect.objectContaining({ leftSplit: stored.leftSplit, scoreAssistantSplit: stored.scoreAssistantSplit }));
+  expect(leftAfter).not.toBe(leftBefore);
+});
+
+test("routes analysis and unknown input without creating an empty Candidate", async ({ page }) => {
+  await page.getByTestId("decision-requirement").fill("检查新增单元对绿化、日照和通行空间的影响");
+  await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("proposal-analysis")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("decision-assistant-panel")).toHaveAttribute("data-assistant-state", "analysis");
+  await expect(page.getByTestId("candidate-review")).toHaveCount(0);
+
+  await page.getByTestId("decision-requirement").fill("让这里更舒服");
+  await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("proposal-issues")).toContainText("请明确操作、对象和区域", { timeout: 30_000 });
+  await expect(page.getByTestId("decision-assistant-panel")).toHaveAttribute("data-assistant-state", "clarification");
+  await expect(page.getByTestId("candidate-review")).toHaveCount(0);
 });
 
 test("move, rotate and remove A3 use one clear Candidate flow without freezing", async ({ page }) => {

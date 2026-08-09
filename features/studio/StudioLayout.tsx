@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, GripHorizontal, GripVertical, PanelLeftOpen, PanelRightClose } from "lucide-react";
-import type { DragEvent as ReactDragEvent, PointerEvent as ReactPointerEvent } from "react";
+import type { DragEvent as ReactDragEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import type { Project, ViewMode } from "@/domain/types";
 import { ProjectNav } from "@/components/layout/ProjectNav";
 import { useLocale } from "@/components/layout/LocaleProvider";
@@ -18,6 +18,7 @@ import { useStudioStore } from "./studio-store";
 import { useStudioShortcuts } from "./useStudioShortcuts";
 
 type RightModuleId = "score" | "assistant" | "versions";
+type SplitSide = "left" | "right";
 
 type WorkspaceLayoutState = {
   layoutVersion: 2;
@@ -46,6 +47,16 @@ const defaultWorkspaceLayout: WorkspaceLayoutState = {
   rightCollapsedModules: { score: false, assistant: false, versions: true }
 };
 
+const MIN_EXPANDED_PANEL_HEIGHT = 160;
+const DEFAULT_SCORE_ASSISTANT_SPLIT = 32;
+
+export function constrainStudioSplit(value: number, containerHeight: number, minimumPanelHeight = MIN_EXPANDED_PANEL_HEIGHT) {
+  if (!Number.isFinite(value)) return 50;
+  const availableHeight = Math.max(1, containerHeight - 12);
+  const minimumShare = Math.min(50, (minimumPanelHeight / availableHeight) * 100);
+  return Math.max(minimumShare, Math.min(100 - minimumShare, value));
+}
+
 function moveRightModule(order: RightModuleId[], moduleId: RightModuleId, direction: -1 | 1) {
   const index = order.indexOf(moduleId);
   const target = index + direction;
@@ -72,13 +83,13 @@ export function readStoredWorkspaceLayout(projectId: string): WorkspaceLayoutSta
     return {
       layoutVersion: 2,
       leftWidth: typeof parsed.leftWidth === "number" ? Math.max(280, Math.min(380, parsed.leftWidth)) : defaultWorkspaceLayout.leftWidth,
-      leftSplit: typeof parsed.leftSplit === "number" ? Math.max(35, Math.min(75, parsed.leftSplit)) : defaultWorkspaceLayout.leftSplit,
+      leftSplit: typeof parsed.leftSplit === "number" ? Math.max(15, Math.min(85, parsed.leftSplit)) : defaultWorkspaceLayout.leftSplit,
       unitLibraryCollapsed: Boolean(parsed.unitLibraryCollapsed),
       layersCollapsed: Boolean(parsed.layersCollapsed),
       rightCollapsed: Boolean(parsed.rightCollapsed),
       viewMode: parsed.viewMode === "2d" || parsed.viewMode === "3d" || parsed.viewMode === "axonometric" || parsed.viewMode === "split" ? parsed.viewMode : defaultWorkspaceLayout.viewMode,
       rightOrder,
-      scoreAssistantSplit: !legacy && typeof parsed.scoreAssistantSplit === "number" ? Math.max(18, Math.min(45, parsed.scoreAssistantSplit)) : undefined,
+      scoreAssistantSplit: !legacy && typeof parsed.scoreAssistantSplit === "number" ? Math.max(15, Math.min(85, parsed.scoreAssistantSplit)) : undefined,
       rightCollapsedModules: collapsed
     };
   } catch (error) {
@@ -91,7 +102,24 @@ function CollapsedPanelButton({ label, onClick }: { label: string; onClick: () =
   return <button type="button" onClick={onClick} className="flex w-full items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-blue-50 hover:text-blue-700"><span>{label}</span><ChevronRight size={14} /></button>;
 }
 
-type RightSplitDrag = { startY: number; startShare: number };
+type SplitDrag = {
+  side: SplitSide;
+  pointerId: number;
+  startY: number;
+  startShare: number;
+  direction: 1 | -1;
+  handle: HTMLElement;
+};
+
+function HorizontalSplitter({ label, testId, active, onPointerDown, onKeyDown }: {
+  label: string;
+  testId: string;
+  active: boolean;
+  onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => void;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
+}) {
+  return <button type="button" aria-label={label} data-testid={testId} onPointerDown={onPointerDown} onKeyDown={onKeyDown} className={`flex h-3 w-full shrink-0 touch-none cursor-row-resize items-center justify-center border-y border-slate-200 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500 ${active ? "bg-blue-100 text-blue-700" : "bg-slate-100 text-slate-400 hover:bg-blue-50 hover:text-blue-600"}`}><GripHorizontal size={14} /></button>;
+}
 
 export function StudioLayout({ project, onSave, onRestoreDefault }: { project: Project; onSave: () => void; onRestoreDefault: () => void }) {
   const { locale } = useLocale();
@@ -100,12 +128,12 @@ export function StudioLayout({ project, onSave, onRestoreDefault }: { project: P
   const resetViewportScale = useStudioStore((state) => state.resetViewportScale);
   const [layout, setLayout] = useState<WorkspaceLayoutState>(defaultWorkspaceLayout);
   const [hydrated, setHydrated] = useState(false);
-  const [draggingSplit, setDraggingSplit] = useState(false);
-  const [draggingRightSplit, setDraggingRightSplit] = useState<RightSplitDrag>();
+  const [draggingSide, setDraggingSide] = useState<SplitSide>();
   const [draggingRightModule, setDraggingRightModule] = useState<RightModuleId>();
   useStudioShortcuts(project);
   const leftSidebarRef = useRef<HTMLElement>(null);
   const rightRailRef = useRef<HTMLElement>(null);
+  const splitDragRef = useRef<SplitDrag | undefined>(undefined);
 
   const labels = {
     expandUnits: locale === "zh" ? "展开空间单元库" : "Expand units",
@@ -138,34 +166,54 @@ export function StudioLayout({ project, onSave, onRestoreDefault }: { project: P
   }, [hydrated, layout, project.id, viewMode]);
 
   useEffect(() => {
-    if (!draggingSplit) return;
-    function onPointerMove(event: PointerEvent) {
-      const rect = leftSidebarRef.current?.getBoundingClientRect();
-      if (!rect || rect.height <= 0) return;
-      const nextSplit = ((event.clientY - rect.top) / rect.height) * 100;
-      setLayout((current) => ({ ...current, leftSplit: Math.max(35, Math.min(75, nextSplit)) }));
+    if (!draggingSide) return;
+    function finishDrag() {
+      const drag = splitDragRef.current;
+      if (drag?.handle.hasPointerCapture(drag.pointerId)) drag.handle.releasePointerCapture(drag.pointerId);
+      splitDragRef.current = undefined;
+      setDraggingSide(undefined);
     }
-    function onPointerUp() { setDraggingSplit(false); }
+    function onPointerMove(event: PointerEvent) {
+      const drag = splitDragRef.current;
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      const container = drag.side === "left" ? leftSidebarRef.current : rightRailRef.current;
+      const height = container?.getBoundingClientRect().height ?? 0;
+      if (height <= 0) return;
+      const next = constrainStudioSplit(drag.startShare + ((event.clientY - drag.startY) / height) * 100 * drag.direction, height);
+      setLayout((current) => drag.side === "left" ? { ...current, leftSplit: next } : { ...current, scoreAssistantSplit: next });
+    }
+    function onPointerEnd(event: PointerEvent) {
+      if (splitDragRef.current?.pointerId === event.pointerId) finishDrag();
+    }
     window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
-    return () => { window.removeEventListener("pointermove", onPointerMove); window.removeEventListener("pointerup", onPointerUp); };
-  }, [draggingSplit]);
+    window.addEventListener("pointerup", onPointerEnd);
+    window.addEventListener("pointercancel", onPointerEnd);
+    window.addEventListener("blur", finishDrag);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerEnd);
+      window.removeEventListener("pointercancel", onPointerEnd);
+      window.removeEventListener("blur", finishDrag);
+      finishDrag();
+    };
+  }, [draggingSide]);
 
   useEffect(() => {
-    if (!draggingRightSplit) return;
-    function onPointerMove(event: PointerEvent) {
-      const drag = draggingRightSplit;
-      if (!drag) return;
-      const rect = rightRailRef.current?.getBoundingClientRect();
-      if (!rect || rect.height <= 0) return;
-      const delta = ((event.clientY - drag.startY) / rect.height) * 100;
-      setLayout((current) => ({ ...current, scoreAssistantSplit: Math.max(18, Math.min(45, drag.startShare + delta)) }));
-    }
-    function onPointerUp() { setDraggingRightSplit(undefined); }
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
-    return () => { window.removeEventListener("pointermove", onPointerMove); window.removeEventListener("pointerup", onPointerUp); };
-  }, [draggingRightSplit]);
+    if (!hydrated || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      const leftHeight = leftSidebarRef.current?.getBoundingClientRect().height ?? 0;
+      const rightHeight = rightRailRef.current?.getBoundingClientRect().height ?? 0;
+      setLayout((current) => {
+        const leftSplit = leftHeight > 0 ? constrainStudioSplit(current.leftSplit, leftHeight) : current.leftSplit;
+        const currentRight = current.scoreAssistantSplit;
+        const scoreAssistantSplit = currentRight !== undefined && rightHeight > 0 ? constrainStudioSplit(currentRight, rightHeight) : currentRight;
+        return leftSplit === current.leftSplit && scoreAssistantSplit === currentRight ? current : { ...current, leftSplit, scoreAssistantSplit };
+      });
+    });
+    if (leftSidebarRef.current) observer.observe(leftSidebarRef.current);
+    if (rightRailRef.current) observer.observe(rightRailRef.current);
+    return () => observer.disconnect();
+  }, [hydrated]);
 
   const updateLayout = useCallback((patch: Partial<WorkspaceLayoutState>) => { setLayout((current) => ({ ...current, ...patch })); }, []);
   const toggleRightModule = useCallback((moduleId: RightModuleId) => {
@@ -174,11 +222,21 @@ export function StudioLayout({ project, onSave, onRestoreDefault }: { project: P
       return { ...current, rightCollapsedModules };
     });
   }, []);
-  const beginRightResize = useCallback((event: ReactPointerEvent) => {
+  const beginResize = useCallback((side: SplitSide, event: ReactPointerEvent<HTMLButtonElement>, startShare: number, direction: 1 | -1 = 1) => {
     event.preventDefault();
-    setDraggingRightSplit({ startY: event.clientY, startShare: layout.scoreAssistantSplit ?? 30 });
-  }, [layout.scoreAssistantSplit]);
-  const resizeRightByKeyboard = useCallback((delta: number) => { setLayout((current) => ({ ...current, scoreAssistantSplit: Math.max(18, Math.min(45, (current.scoreAssistantSplit ?? 30) + delta)) })); }, []);
+    event.currentTarget.setPointerCapture(event.pointerId);
+    splitDragRef.current = { side, pointerId: event.pointerId, startY: event.clientY, startShare, direction, handle: event.currentTarget };
+    setDraggingSide(side);
+  }, []);
+  const resizeByKeyboard = useCallback((side: SplitSide, delta: number, direction: 1 | -1 = 1) => {
+    const container = side === "left" ? leftSidebarRef.current : rightRailRef.current;
+    const height = container?.getBoundingClientRect().height ?? 0;
+    setLayout((current) => {
+      const currentValue = side === "left" ? current.leftSplit : current.scoreAssistantSplit ?? DEFAULT_SCORE_ASSISTANT_SPLIT;
+      const next = constrainStudioSplit(currentValue + delta * direction, height || 800);
+      return side === "left" ? { ...current, leftSplit: next } : { ...current, scoreAssistantSplit: next };
+    });
+  }, []);
   const reorderRightModule = useCallback((moduleId: RightModuleId, direction: -1 | 1) => { setLayout((current) => ({ ...current, rightOrder: moveRightModule(current.rightOrder, moduleId, direction) })); }, []);
   const dropRightModule = useCallback((target: RightModuleId, event: ReactDragEvent) => {
     event.preventDefault();
@@ -202,14 +260,16 @@ export function StudioLayout({ project, onSave, onRestoreDefault }: { project: P
 
   const rightColumn = layout.rightCollapsed ? "44px" : "340px";
   const rightModuleTitle = (id: RightModuleId) => id === "score" ? labels.scorePanel : id === "assistant" ? labels.assistant : labels.versions;
+  const scoreAssistantExpanded = !layout.rightCollapsedModules.score && !layout.rightCollapsedModules.assistant;
+  const scoreAssistantSplit = layout.scoreAssistantSplit ?? DEFAULT_SCORE_ASSISTANT_SPLIT;
 
   return <>
     <ProjectNav project={project} />
     <div className="flex h-[calc(100vh-132px)] min-h-[360px] flex-col overflow-hidden bg-slate-50">
       <div className="grid min-h-0 flex-1 overflow-hidden" style={{ gridTemplateColumns: `${layout.leftWidth}px minmax(320px,1fr) ${rightColumn}` }}>
         <aside ref={leftSidebarRef} className="flex min-h-0 flex-col border-r border-slate-200 bg-white">
-          {layout.unitLibraryCollapsed ? <CollapsedPanelButton label={labels.expandUnits} onClick={() => updateLayout({ unitLibraryCollapsed: false })} /> : <section className="flex min-h-[180px] flex-col overflow-hidden" style={layout.layersCollapsed ? { flex: 1 } : { flexBasis: `${layout.leftSplit}%` }}><div className="flex items-center justify-between border-b border-slate-200 bg-white px-3 py-1.5"><span className="text-xs font-bold text-slate-500">{labels.unitLibrary}</span><button type="button" onClick={() => updateLayout({ unitLibraryCollapsed: true })} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold text-slate-500 hover:bg-slate-100"><ChevronDown size={13} /> {labels.collapse}</button></div><div className="min-h-0 flex-1"><UnitLibrary project={project} /></div></section>}
-          {!layout.unitLibraryCollapsed && !layout.layersCollapsed ? <button type="button" aria-label={labels.splitHandle} onPointerDown={(event) => { event.preventDefault(); setDraggingSplit(true); }} className={`flex h-3 shrink-0 cursor-row-resize items-center justify-center border-y border-slate-200 ${draggingSplit ? "bg-blue-100 text-blue-700" : "bg-slate-100 text-slate-400 hover:bg-blue-50 hover:text-blue-600"}`}><GripHorizontal size={14} /></button> : null}
+          {layout.unitLibraryCollapsed ? <CollapsedPanelButton label={labels.expandUnits} onClick={() => updateLayout({ unitLibraryCollapsed: false })} /> : <section className="flex min-h-[160px] flex-col overflow-hidden" style={layout.layersCollapsed ? { flex: 1 } : { flex: `0 0 ${layout.leftSplit}%` }}><div className="flex items-center justify-between border-b border-slate-200 bg-white px-3 py-1.5"><span className="text-xs font-bold text-slate-500">{labels.unitLibrary}</span><button type="button" onClick={() => updateLayout({ unitLibraryCollapsed: true })} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold text-slate-500 hover:bg-slate-100"><ChevronDown size={13} /> {labels.collapse}</button></div><div className="min-h-0 flex-1"><UnitLibrary project={project} /></div></section>}
+          {!layout.unitLibraryCollapsed && !layout.layersCollapsed ? <HorizontalSplitter label={labels.splitHandle} testId="left-sidebar-resize-units-layers" active={draggingSide === "left"} onPointerDown={(event) => beginResize("left", event, layout.leftSplit)} onKeyDown={(event) => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); resizeByKeyboard("left", event.key === "ArrowUp" ? -2 : 2); } }} /> : null}
           {layout.layersCollapsed ? <CollapsedPanelButton label={labels.expandLayers} onClick={() => updateLayout({ layersCollapsed: false })} /> : <section className="flex min-h-[160px] flex-1 flex-col overflow-hidden"><div className="flex items-center justify-between border-b border-slate-200 bg-white px-3 py-1.5"><span className="text-xs font-bold text-slate-500">{labels.layerControl}</span><button type="button" onClick={() => updateLayout({ layersCollapsed: true })} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold text-slate-500 hover:bg-slate-100"><ChevronDown size={13} /> {labels.collapse}</button></div><div className="min-h-0 flex-1 overflow-hidden"><LayerPanel project={project} /></div></section>}
         </aside>
         <section className="relative min-h-0 overflow-hidden bg-slate-100"><StudioToolbar project={project} onSave={onSave} onResetLayout={resetLayout} /><ViewportContainer project={project} /><SpaceUnitContextMenu project={project} /></section>
@@ -218,18 +278,21 @@ export function StudioLayout({ project, onSave, onRestoreDefault }: { project: P
             {layout.rightOrder.map((moduleId, index) => {
               const collapsed = layout.rightCollapsedModules[moduleId];
               const nextId = layout.rightOrder[index + 1];
-              const scoreAssistantPair = Boolean(nextId === "assistant" && moduleId === "score" && !collapsed && !layout.rightCollapsedModules[nextId]);
+              const scoreAssistantPair = Boolean(scoreAssistantExpanded && ((moduleId === "score" && nextId === "assistant") || (moduleId === "assistant" && nextId === "score")));
+              const splitDirection: 1 | -1 = moduleId === "score" ? 1 : -1;
               const content = moduleId === "score" ? <ScoreDashboard project={project} /> : moduleId === "assistant" ? <DecisionAssistantPanel project={project} /> : <VersionHistoryPanel project={project} />;
               const expandedStyle = moduleId === "assistant"
-                ? { flex: "1 1 240px", minHeight: 180 }
+                ? { flex: "1 1 0", minHeight: MIN_EXPANDED_PANEL_HEIGHT }
                 : moduleId === "score"
-                  ? layout.scoreAssistantSplit ? { flex: `0 0 ${layout.scoreAssistantSplit}%`, maxHeight: "45%" } : { flex: "0 1 auto", maxHeight: "360px" }
+                  ? scoreAssistantExpanded ? { flex: `0 0 ${scoreAssistantSplit}%`, minHeight: MIN_EXPANDED_PANEL_HEIGHT } : { flex: "1 1 0", minHeight: MIN_EXPANDED_PANEL_HEIGHT }
                   : { flex: "0 1 auto", maxHeight: "220px" };
-              return <div key={moduleId} draggable onDragStart={() => setDraggingRightModule(moduleId)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => dropRightModule(moduleId, event)} data-testid={`right-rail-module-${moduleId}`} className="relative flex min-h-0 flex-col border-b border-slate-200" style={collapsed ? { flex: "0 0 auto" } : expandedStyle}>
-                <div className="flex shrink-0 items-center gap-1 border-b border-slate-100 bg-white px-2 py-1.5"><GripVertical size={13} className="cursor-grab text-slate-400" /><span data-testid={moduleId === "versions" ? "workspace-versions-tab" : undefined} className="min-w-0 flex-1 truncate text-xs font-bold text-slate-600">{rightModuleTitle(moduleId)}</span><button type="button" data-testid={"right-rail-move-up-" + moduleId} aria-label={labels.moveUp} disabled={index === 0} onClick={() => reorderRightModule(moduleId, -1)} className="rounded p-1 text-slate-400 hover:bg-slate-100 disabled:opacity-30"><ArrowUp size={12} /></button><button type="button" data-testid={"right-rail-move-down-" + moduleId} aria-label={labels.moveDown} disabled={index === layout.rightOrder.length - 1} onClick={() => reorderRightModule(moduleId, 1)} className="rounded p-1 text-slate-400 hover:bg-slate-100 disabled:opacity-30"><ArrowDown size={12} /></button><button type="button" data-testid={"right-rail-toggle-" + moduleId} aria-label={collapsed ? labels.expandModule : labels.collapseModule} onClick={() => toggleRightModule(moduleId)} className="rounded p-1 text-slate-400 hover:bg-slate-100">{collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}</button></div>
-                {!collapsed ? <div className={`min-h-0 flex-1 ${moduleId === "assistant" ? "overflow-hidden" : "overflow-y-auto"}`}>{content}</div> : null}
-                {scoreAssistantPair ? <button type="button" tabIndex={0} aria-label={labels.resize} data-testid={`right-rail-resize-${moduleId}-${nextId}`} onPointerDown={beginRightResize} onKeyDown={(event) => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); resizeRightByKeyboard(event.key === "ArrowUp" ? -2 : 2); } }} className="absolute -bottom-1.5 left-0 z-20 flex h-3 w-full cursor-row-resize items-center justify-center text-slate-300 focus:bg-blue-50 focus:text-blue-600 hover:bg-blue-50 hover:text-blue-600"><GripHorizontal size={14} /></button> : null}
-              </div>;
+              return <Fragment key={moduleId}>
+                <div onDragOver={(event) => event.preventDefault()} onDrop={(event) => dropRightModule(moduleId, event)} data-testid={`right-rail-module-${moduleId}`} className="relative flex min-h-0 flex-col border-b border-slate-200" style={collapsed ? { flex: "0 0 auto" } : expandedStyle}>
+                  <div className="flex shrink-0 items-center gap-1 border-b border-slate-100 bg-white px-2 py-1.5"><button type="button" draggable aria-label={`${rightModuleTitle(moduleId)} ${locale === "zh" ? "拖动排序" : "drag to reorder"}`} onDragStart={(event) => { event.dataTransfer.effectAllowed = "move"; setDraggingRightModule(moduleId); }} onDragEnd={() => setDraggingRightModule(undefined)} className="select-none rounded p-0.5 text-slate-400 hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"><GripVertical size={13} className="cursor-grab" /></button><span data-testid={moduleId === "versions" ? "workspace-versions-tab" : undefined} className="min-w-0 flex-1 truncate text-xs font-bold text-slate-600">{rightModuleTitle(moduleId)}</span><button type="button" data-testid={"right-rail-move-up-" + moduleId} aria-label={labels.moveUp} disabled={index === 0} onClick={() => reorderRightModule(moduleId, -1)} className="rounded p-1 text-slate-400 hover:bg-slate-100 disabled:opacity-30"><ArrowUp size={12} /></button><button type="button" data-testid={"right-rail-move-down-" + moduleId} aria-label={labels.moveDown} disabled={index === layout.rightOrder.length - 1} onClick={() => reorderRightModule(moduleId, 1)} className="rounded p-1 text-slate-400 hover:bg-slate-100 disabled:opacity-30"><ArrowDown size={12} /></button><button type="button" data-testid={"right-rail-toggle-" + moduleId} aria-label={collapsed ? labels.expandModule : labels.collapseModule} onClick={() => toggleRightModule(moduleId)} className="rounded p-1 text-slate-400 hover:bg-slate-100">{collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}</button></div>
+                  {!collapsed ? <div className={`min-h-0 flex-1 ${moduleId === "assistant" ? "overflow-hidden" : "overflow-y-auto"}`}>{content}</div> : null}
+                </div>
+                {scoreAssistantPair ? <HorizontalSplitter label={labels.resize} testId={`right-rail-resize-${moduleId}-${nextId}`} active={draggingSide === "right"} onPointerDown={(event) => beginResize("right", event, scoreAssistantSplit, splitDirection)} onKeyDown={(event) => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); resizeByKeyboard("right", event.key === "ArrowUp" ? -2 : 2, splitDirection); } }} /> : null}
+              </Fragment>;
             })}
           </div>}
         </aside>

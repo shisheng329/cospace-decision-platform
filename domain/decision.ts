@@ -217,6 +217,7 @@ export type DecisionInsight = {
   description: string;
   evidence: DecisionEvidence[];
   suggestedIntent?: string;
+  suggestedIntentMode?: "analysis" | "adjustment";
   relatedPlacementIds: string[];
 };
 

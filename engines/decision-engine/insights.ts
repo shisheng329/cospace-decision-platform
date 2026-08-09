@@ -41,6 +41,7 @@ export function generateDecisionInsights(input: {
         description: "新空间单元已加入当前方案，相关空间分析正在依据最新布局刷新。",
         evidence,
         suggestedIntent: "检查新增单元对绿化、日照和通行空间的影响。",
+        suggestedIntentMode: "analysis",
         relatedPlacementIds
       });
     } else if (operation.kind === "remove") {
@@ -51,6 +52,7 @@ export function generateDecisionInsights(input: {
         description: "当前方案已删除一个空间单元，建议查看受影响区域的空间分析变化。",
         evidence,
         suggestedIntent: "检查删除位置是否需要新的公共空间或景观单元。",
+        suggestedIntentMode: "analysis",
         relatedPlacementIds
       });
     } else if (operation.kind === "move" || operation.kind === "rotate") {
@@ -62,7 +64,8 @@ export function generateDecisionInsights(input: {
           ? `当前综合表现${scoreDelta >= 0 ? "提高" : "下降"} ${Math.abs(scoreDelta).toFixed(1)} 分，建议继续检查局部影响。`
           : "布局关系已改变，建议查看最新的空间分析结果。",
         evidence: scoreDelta === undefined ? evidence : [...evidence, { kind: "computed", label: "综合表现变化", before: beforeScore, after: afterScore, unit: "分" }],
-        suggestedIntent: "查看调整建议",
+        suggestedIntent: `检查${operation.kind === "move" ? "移动后位置" : "旋转后位置"}的空间分析`,
+        suggestedIntentMode: "analysis",
         relatedPlacementIds
       });
     }

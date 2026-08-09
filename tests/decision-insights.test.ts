@@ -38,4 +38,12 @@ describe("DecisionInsight generation", () => {
     const transaction: LayoutTransaction = { id: "tx-2", label: "Batch", source: "candidate", createdAt: "2026-08-02T00:00:00.000Z", operations: operations.map((kind, index) => kind === "add" || kind === "remove" ? { id: `op-${index}`, kind, placement: { id: `p-${index}`, spaceUnitId: "u1", row: index, col: 0, rotationDeg: 0 } } : { id: `op-${index}`, kind, before: { id: `p-${index}`, spaceUnitId: "u1", row: index, col: 0, rotationDeg: 0 }, after: { id: `p-${index}`, spaceUnitId: "u1", row: index, col: 1, rotationDeg: 0 } }) } as LayoutTransaction;
     expect(generateDecisionInsights({ after: bundle(60), transaction }).length).toBeLessThanOrEqual(3);
   });
+
+  it("marks non-mutating impact checks as analysis intents", () => {
+    const addTransaction: LayoutTransaction = { id: "tx-add", label: "Add", source: "user", createdAt: "2026-08-09T00:00:00.000Z", operations: [{ id: "add-1", kind: "add", placement: { id: "p-add", spaceUnitId: "u1", row: 0, col: 0, rotationDeg: 0 } }] };
+    expect(generateDecisionInsights({ after: bundle(60), transaction: addTransaction })[0]).toMatchObject({ suggestedIntentMode: "analysis" });
+
+    const moveTransaction: LayoutTransaction = { id: "tx-move", label: "Move", source: "user", createdAt: "2026-08-09T00:00:00.000Z", operations: [{ id: "move-1", kind: "move", before: { id: "p1", spaceUnitId: "u1", row: 0, col: 0, rotationDeg: 0 }, after: { id: "p1", spaceUnitId: "u1", row: 1, col: 1, rotationDeg: 0 } }] };
+    expect(generateDecisionInsights({ after: bundle(60), transaction: moveTransaction })[0]).toMatchObject({ suggestedIntentMode: "analysis" });
+  });
 });

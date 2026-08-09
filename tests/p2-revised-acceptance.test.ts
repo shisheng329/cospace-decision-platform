@@ -8,7 +8,7 @@ import { LocalDecisionProvider } from "@/engines/decision-engine/local-provider"
 import { resolveIntentTarget } from "@/engines/decision-engine/intent-target";
 import { canonicalSerialize, sha256Fingerprint } from "@/engines/decision-engine/fingerprint";
 import { getAnalysisColorScale } from "@/features/studio/analysis-color-scale";
-import { readStoredWorkspaceLayout, studioWorkspaceLayoutStorageKey } from "@/features/studio/StudioLayout";
+import { constrainStudioSplit, readStoredWorkspaceLayout, studioWorkspaceLayoutStorageKey } from "@/features/studio/StudioLayout";
 import { resolveProjectSpaceUnitCodes } from "@/engines/placement-code-engine";
 import { JsonProjectRepository } from "@/repositories";
 import { DESIGN_STORAGE_KEY, LocalStorageDesignRepository } from "@/repositories/local-storage/LocalStorageDesignRepository";
@@ -272,6 +272,21 @@ describe("P2 revised Studio preference contract", () => {
     expect(layout.scoreAssistantSplit).toBeUndefined();
     expect(layout.rightCollapsedModules.score).toBe(true);
     expect(layout.rightCollapsedModules.versions).toBe(true);
+    Object.defineProperty(globalThis, "window", { configurable: true, value: previous });
+  });
+
+  it("keeps normalized splitter preferences while dynamically protecting both expanded panes", () => {
+    expect(constrainStudioSplit(20, 812)).toBe(20);
+    expect(constrainStudioSplit(5, 812)).toBeCloseTo(20, 0);
+    expect(constrainStudioSplit(90, 812)).toBeCloseTo(80, 0);
+    expect(constrainStudioSplit(20, 332)).toBe(50);
+
+    const values: Record<string, string> = { [studioWorkspaceLayoutStorageKey("split")]: JSON.stringify({ layoutVersion: 2, leftSplit: 82, scoreAssistantSplit: 68 }) };
+    const previous = globalThis.window;
+    Object.defineProperty(globalThis, "window", { configurable: true, value: { localStorage: { getItem: (key: string) => values[key] ?? null } } });
+    const layout = readStoredWorkspaceLayout("split");
+    expect(layout.leftSplit).toBe(82);
+    expect(layout.scoreAssistantSplit).toBe(68);
     Object.defineProperty(globalThis, "window", { configurable: true, value: previous });
   });
 });

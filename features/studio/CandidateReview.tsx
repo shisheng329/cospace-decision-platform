@@ -39,6 +39,7 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
   const pending = useMemo(() => active ? candidate.operations.filter((item) => candidateOperationStatus(candidate, item.operation.id) === "pending") : [], [active, candidate]);
   const acceptedCount = candidate?.operations.filter((item) => candidateOperationStatus(candidate, item.operation.id) === "accepted").length ?? 0;
   const rejectedCount = candidate?.operations.filter((item) => candidateOperationStatus(candidate, item.operation.id) === "rejected").length ?? 0;
+  const invalidCount = candidate?.operations.filter((item) => candidateOperationStatus(candidate, item.operation.id) === "invalid").length ?? 0;
 
   useEffect(() => {
     let mounted = true;
@@ -51,14 +52,48 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
 
   async function accept(operationId: string) {
     setBusy(operationId); setFeedback(undefined);
-    const status = await acceptOne(project, operationId);
-    setFeedback(resultMessage(status, chinese)); setBusy(undefined);
+    try {
+      const status = await acceptOne(project, operationId);
+      setFeedback(resultMessage(status, chinese));
+    } catch {
+      setFeedback(resultMessage("invalid_transaction", chinese));
+    } finally {
+      setBusy(undefined);
+    }
   }
 
   async function acceptAvailable() {
     setBusy("all"); setFeedback(undefined);
-    const status = await acceptAll(project);
-    setFeedback(resultMessage(status, chinese)); setBusy(undefined);
+    try {
+      const status = await acceptAll(project);
+      setFeedback(resultMessage(status, chinese));
+    } catch {
+      setFeedback(resultMessage("invalid_transaction", chinese));
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  function reject(operationId: string) {
+    setBusy(operationId); setFeedback(undefined);
+    try {
+      setFeedback(resultMessage(rejectOne(project, operationId), chinese));
+    } catch {
+      setFeedback(resultMessage("invalid_transaction", chinese));
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  function abandonRemaining() {
+    setBusy("abandon"); setFeedback(undefined);
+    try {
+      setFeedback(resultMessage(abandon(), chinese));
+    } catch {
+      setFeedback(resultMessage("invalid_transaction", chinese));
+    } finally {
+      setBusy(undefined);
+    }
   }
 
   const proposalBelongsToCandidate = Boolean(proposal && candidate?.decisionProposalSnapshot?.userRequirement === proposal.userRequirement);
@@ -72,7 +107,7 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
   if (candidate.status === "stale") return <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-800" role="status" data-testid="candidate-stale-message">{chinese ? "当前方案已经变化，请重新生成调整建议。" : "The layout has changed. Generate a new adjustment suggestion."}</div>;
 
   if (!active) return <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-[11px] text-emerald-800" data-testid="candidate-completion-summary">
-    <div className="flex items-start justify-between gap-2"><div><p className="font-extrabold">{chinese ? "本次建议已处理" : "Suggestion processed"}</p><p className="mt-0.5">{chinese ? `接受 ${acceptedCount} 项，拒绝 ${rejectedCount} 项。${acceptedCount > 0 ? "当前方案已更新。" : "当前方案未改变。"}` : `${acceptedCount} accepted, ${rejectedCount} rejected. ${acceptedCount > 0 ? "The layout is up to date." : "The layout is unchanged."}`}</p></div><button type="button" aria-label={chinese ? "关闭处理结果" : "Dismiss result"} onClick={onDismissCompletion} className="rounded p-1 hover:bg-emerald-100"><X size={13} /></button></div>
+    <div className="flex items-start justify-between gap-2"><div><p className="font-extrabold">{chinese ? "本次建议已处理" : "Suggestion processed"}</p><p className="mt-0.5">{chinese ? `接受 ${acceptedCount} 项，拒绝 ${rejectedCount} 项${invalidCount > 0 ? `，${invalidCount} 项无法执行` : ""}。${acceptedCount > 0 ? "当前方案已更新。" : "当前方案未改变。"}` : `${acceptedCount} accepted, ${rejectedCount} rejected${invalidCount > 0 ? `, ${invalidCount} unavailable` : ""}. ${acceptedCount > 0 ? "The layout is up to date." : "The layout is unchanged."}`}</p></div><button type="button" aria-label={chinese ? "关闭处理结果" : "Dismiss result"} onClick={onDismissCompletion} className="rounded p-1 hover:bg-emerald-100"><X size={13} /></button></div>
   </div>;
 
   const primaryDelta = primaryCandidateDelta(comparison);
@@ -88,14 +123,14 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
         const presentation = presentCandidateOperation(project, item.operation, locale);
         const source = proposal?.operations.find((operation) => operation.operation.id === item.operation.id) ?? candidate.decisionProposalSnapshot?.operations.find((operation) => operation.operation.id === item.operation.id);
         const detailsOpen = expanded[item.operation.id] === true;
-        return <article key={item.operation.id} data-candidate-operation-card={item.operation.id} onMouseEnter={() => setHovered(item.operation.id)} onMouseLeave={() => setHovered(undefined)} className="rounded-md border border-slate-200 bg-slate-50 p-2.5 text-[11px]">
+        return <article key={item.operation.id} data-candidate-operation-card={item.operation.id} onMouseEnter={() => setHovered(item.operation.id)} onMouseLeave={() => setHovered(undefined)} onFocusCapture={() => setHovered(item.operation.id)} onBlurCapture={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHovered(undefined); }} className="rounded-md border border-slate-200 bg-slate-50 p-2.5 text-[11px]">
           <div className="font-extrabold text-slate-800">{presentation.title}</div>
           <div className="mt-0.5 text-[10px] text-slate-500">{presentation.location}</div>
           {source?.reason ? <p className="mt-1.5 leading-4 text-slate-700">{source.reason}</p> : null}
           {primaryDelta ? <p className="mt-1 rounded bg-cyan-50 px-2 py-1 font-semibold text-cyan-900">{targetLabel ? `${targetLabel} · ` : ""}{presentDelta(primaryDelta, locale)}</p> : null}
           <div className="mt-2 flex gap-1.5">
             <button type="button" disabled={Boolean(busy)} onClick={() => void accept(item.operation.id)} className="flex-1 rounded bg-cyan-600 px-2 py-1.5 font-bold text-white disabled:bg-slate-300">{busy === item.operation.id ? (chinese ? "保存中…" : "Saving…") : (chinese ? "接受此项" : "Accept")}</button>
-            <button type="button" disabled={Boolean(busy)} onClick={() => { const status = rejectOne(project, item.operation.id); setFeedback(resultMessage(status, chinese)); }} className="flex-1 rounded bg-white px-2 py-1.5 font-bold text-rose-600 ring-1 ring-rose-200 disabled:text-slate-300">{chinese ? "拒绝此项" : "Reject"}</button>
+            <button type="button" disabled={Boolean(busy)} onClick={() => reject(item.operation.id)} className="flex-1 rounded bg-white px-2 py-1.5 font-bold text-rose-600 ring-1 ring-rose-200 disabled:text-slate-300">{chinese ? "拒绝此项" : "Reject"}</button>
           </div>
           <button type="button" aria-expanded={detailsOpen} onClick={() => setExpanded((current) => ({ ...current, [item.operation.id]: !detailsOpen }))} className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">{detailsOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}{chinese ? "查看详情" : "Details"}</button>
           {detailsOpen ? <div className="mt-1.5 space-y-1 border-t border-slate-200 pt-1.5 text-[10px] text-slate-600">{source?.expectedImpact ? <p>{source.expectedImpact}</p> : null}{source?.risk ? <p>{chinese ? "注意：" : "Risk: "}{source.risk}</p> : null}{comparison?.deltas.filter((delta) => delta.delta !== null).map((delta) => <p key={delta.layerId}>{chinese ? "全局 · " : "Global · "}{presentDelta(delta, locale)}</p>)}</div> : null}
@@ -106,7 +141,7 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
     </div>
     {pending.length > 0 ? <div className="sticky bottom-0 z-10 flex shrink-0 gap-1.5 border-t border-slate-200 bg-white p-2 shadow-[0_-4px_12px_rgba(15,23,42,0.08)]" data-testid="candidate-sticky-actions">
       <button type="button" disabled={Boolean(busy)} onClick={() => void acceptAvailable()} className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-cyan-600 px-2 py-1.5 text-[11px] font-bold text-white disabled:bg-slate-300"><Check size={12} />{busy === "all" ? (chinese ? "保存中…" : "Saving…") : (chinese ? "接受全部" : "Accept all")}</button>
-      <button type="button" disabled={Boolean(busy)} onClick={abandon} className="flex-1 rounded bg-white px-2 py-1.5 text-[11px] font-bold text-rose-600 ring-1 ring-rose-200">{chinese ? "放弃剩余" : "Abandon"}</button>
+      <button type="button" disabled={Boolean(busy)} onClick={abandonRemaining} className="flex-1 rounded bg-white px-2 py-1.5 text-[11px] font-bold text-rose-600 ring-1 ring-rose-200">{chinese ? "放弃剩余" : "Abandon"}</button>
     </div> : null}
   </div>;
 }

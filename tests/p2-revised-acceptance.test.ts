@@ -100,6 +100,21 @@ describe("P2 revised persistence and registry contracts", () => {
     expect(failing.getItem(DESIGN_STORAGE_KEY)).toBe(before);
   });
 
+  it("does not advance the authoritative Design allocator when an add commit fails", () => {
+    const failOptions = { failWrites: false };
+    const failing = storage(failOptions);
+    const repository = new LocalStorageDesignRepository(failing);
+    const saved = repository.saveDesignWithWorkingRevision(layout({ placedUnits: [] }), { projectId: "project-authority", designId: "design-authority", placedUnits: [] });
+    const allocatorBefore = repository.getDesignRecord("design-authority")?.nextInstanceNumberBySpaceUnitId;
+    const envelopeBefore = failing.getItem(DESIGN_STORAGE_KEY);
+    failOptions.failWrites = true;
+
+    expect(() => repository.commitWorkingLayout(commitInput("project-authority", "design-authority", "revision-failed", [placed("failed-add")], saved.revision.id))).toThrow();
+    expect(failing.getItem(DESIGN_STORAGE_KEY)).toBe(envelopeBefore);
+    failOptions.failWrites = false;
+    expect(repository.getDesignRecord("design-authority")?.nextInstanceNumberBySpaceUnitId).toEqual(allocatorBefore);
+  });
+
   it("recovers a stale revision snapshot into the Design allocator once", () => {
     const storageValue = storage();
     storageValue.setItem(DESIGN_STORAGE_KEY, JSON.stringify({

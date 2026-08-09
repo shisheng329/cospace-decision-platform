@@ -20,6 +20,15 @@ export function isActiveCandidate(candidate: CandidateLayout | undefined): candi
   return candidate.operations.some((item) => candidateOperationStatus(candidate, item.operation.id) === "pending");
 }
 
+export function resolveCandidateLayoutStatus(candidate: CandidateLayout): CandidateLayout["status"] {
+  const normalized = normalizeCandidate(candidate);
+  const statuses = normalized.operations.map((item) => candidateOperationStatus(normalized, item.operation.id));
+  if (statuses.includes("pending")) return statuses.some((status) => status !== "pending") ? "partially_accepted" : "pending";
+  if (statuses.length > 0 && statuses.every((status) => status === "accepted")) return "accepted";
+  if (statuses.length > 0 && statuses.every((status) => status === "rejected")) return "rejected";
+  return "completed";
+}
+
 export function normalizeCandidate(candidate: CandidateLayout): CandidateLayout {
   const operationStatuses = Object.fromEntries(candidate.operations.map((item) => [item.operation.id, candidate.operationStatuses?.[item.operation.id] ?? item.state ?? "invalid"]));
   return {

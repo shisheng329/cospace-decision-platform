@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CandidateLayout } from "@/domain/design";
 import type { LayoutOperation } from "@/domain/layout";
-import { candidateOperationStatus, createCandidateLayout, normalizeCandidate } from "@/engines/candidate-layout-engine";
+import { candidateOperationStatus, createCandidateLayout, isActiveCandidate, normalizeCandidate, resolveCandidateLayoutStatus } from "@/engines/candidate-layout-engine";
 import { compareCandidateAnalysis } from "@/engines/decision-engine/candidate-validation";
 import { JsonProjectRepository, LocalStorageDesignRepository } from "@/repositories";
 import { useStudioStore } from "@/features/studio/studio-store";
+import { DESIGN_STORAGE_KEY } from "@/repositories/local-storage/LocalStorageDesignRepository";
 
-function storage() {
+function storage(options: { failWrites?: boolean } = {}) {
   const values = new Map<string, string>();
   return {
     get length() { return values.size; },
@@ -14,7 +15,10 @@ function storage() {
     getItem: (key: string) => values.get(key) ?? null,
     key: (index: number) => Array.from(values.keys())[index] ?? null,
     removeItem: (key: string) => values.delete(key),
-    setItem: (key: string, value: string) => values.set(key, value)
+    setItem: (key: string, value: string) => {
+      if (options.failWrites && key === DESIGN_STORAGE_KEY) throw new DOMException("quota", "QuotaExceededError");
+      values.set(key, value);
+    }
   } satisfies Storage;
 }
 
@@ -96,6 +100,18 @@ describe("P2 candidate review contracts", () => {
     expect(repository.getActiveCandidate("project-1", "design-1")).toBeUndefined();
   });
 
+  it("treats accepted plus newly invalid operations as a non-active completed Candidate", () => {
+    const first = addOperation("accepted-operation");
+    const second = addOperation("invalid-operation");
+    const candidate = {
+      ...createCandidateLayout({ projectId: "project-1", baseRevisionId: "revision-1", title: "Partially processed", operations: [first, second] }),
+      status: "partially_accepted" as const,
+      operationStatuses: { [first.id]: "accepted" as const, [second.id]: "invalid" as const }
+    };
+    expect(resolveCandidateLayoutStatus(candidate)).toBe("completed");
+    expect(isActiveCandidate(candidate)).toBe(false);
+  });
+
   it("allocates a formal number only when an add candidate is accepted and refreshes its fingerprints", async () => {
     const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
     useStudioStore.getState().setInitialLayout(project, []);
@@ -113,6 +129,42 @@ describe("P2 candidate review contracts", () => {
     expect(acceptedOperation.kind === "add" ? acceptedOperation.placement.instanceNumber : undefined).toBe(1);
     expect(accepted.baseLayoutFingerprint).toMatch(/^[0-9a-f]{64}$/);
     expect(accepted.baseContextFingerprint).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("keeps Candidate, allocator, history and interaction state unchanged when the coordinated write fails", async () => {
+    const writeFailure = { failWrites: false };
+    vi.stubGlobal("window", { localStorage: storage(writeFailure) });
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const before = useStudioStore.getState();
+    const candidateBefore = structuredClone(before.candidate);
+    const storageBefore = window.localStorage.getItem(DESIGN_STORAGE_KEY);
+    const operationId = before.candidate?.operations[0]?.operation.id;
+    if (!operationId) throw new Error("Expected a Candidate operation");
+
+    writeFailure.failWrites = true;
+    await expect(useStudioStore.getState().acceptCandidateOperationAsync(project, operationId)).resolves.toBe("invalid_transaction");
+    const after = useStudioStore.getState();
+    expect(after.placedUnits).toEqual(before.placedUnits);
+    expect(after.nextInstanceNumberBySpaceUnitId).toEqual(before.nextInstanceNumberBySpaceUnitId);
+    expect(after.candidate).toEqual(candidateBefore);
+    expect(after.historyDepth).toBe(before.historyDepth);
+    expect(after.canvasInteractionMode).toBe("candidate_review");
+    expect(window.localStorage.getItem(DESIGN_STORAGE_KEY)).toBe(storageBefore);
+  });
+
+  it("clears a terminal completion summary after the next independent formal edit", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    await expect(useStudioStore.getState().acceptAllCandidateOperationsAsync(project)).resolves.toBe("valid");
+    expect(isActiveCandidate(useStudioStore.getState().candidate)).toBe(false);
+    const placedId = useStudioStore.getState().placedUnits[0]?.id;
+    if (!placedId) throw new Error("Expected an accepted placement");
+    useStudioStore.getState().selectPlacedUnit(placedId);
+    expect(useStudioStore.getState().deleteSelectedSpaceUnit(project)).toBe("valid");
+    expect(useStudioStore.getState().candidate).toBeUndefined();
   });
 
   it("establishes the persisted WorkingRevision before a draft Proposal baseline is fingerprinted", async () => {

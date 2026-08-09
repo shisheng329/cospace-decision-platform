@@ -82,3 +82,9 @@
 - [x] Classify analysis, explicit operations, green optimization, and clarification before deterministic proposal generation; remove the generic first-unit move fallback.
 - [x] Keep analysis explanations and clarification issues outside Candidate creation, and distinguish analysis from adjustment Insight actions.
 - [x] Re-run the Node 22 quality, E2E, independent build, strict OpenSpec, diff, and status gates for this directed repair.
+
+## P2.10: final Candidate mutation hardening
+
+- [x] Release Candidate busy state and normalize repository failures without advancing layout, allocator, Candidate, history, or interaction mode.
+- [x] Derive terminal Candidate status from pending operations and clear completion summaries after independent formal edits.
+- [x] Keep display-code identity, frozen target cells, and keyboard/focus Ghost linkage covered by regression tests.

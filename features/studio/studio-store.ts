@@ -137,7 +137,7 @@ type StudioState = {
   acceptAllCandidateOperationsAsync: (project: Project) => Promise<LayoutOperationStatus>;
   acceptAllCandidateOperations: (project: Project) => LayoutOperationStatus;
   rejectCandidateOperation: (project: Project, operationId: string) => LayoutOperationStatus;
-  rejectCandidate: () => void;
+  rejectCandidate: () => LayoutOperationStatus;
   resumeCandidateReview: () => void;
   exitCandidatePreview: () => void;
   restoreDesignVersion: (project: Project, version: DesignVersion) => LayoutOperationStatus;
@@ -293,6 +293,11 @@ function markCandidateStaleForExternalChange(candidate: CandidateLayout | undefi
   if (!candidate || !["pending", "partially_accepted"].includes(candidate.status)) return candidate;
   return { ...normalizeCandidate(candidate), status: "stale" as const, updatedAt: new Date().toISOString() };
 }
+
+function candidateForIndependentLayoutChange(candidate: CandidateLayout | undefined): CandidateLayout | null | undefined {
+  if (!candidate) return undefined;
+  return isActiveCandidate(candidate) ? markCandidateStaleForExternalChange(candidate) : null;
+}
 function applyHistoryStep(direction: "undo" | "redo", project: Project) {
   const beforeState = useStudioStore.getState();
   const current = beforeState.placedUnits;
@@ -308,7 +313,7 @@ function applyHistoryStep(direction: "undo" | "redo", project: Project) {
   const placedUnits = layoutsEqual(operationStep.placedUnits, legacyStep.placedUnits)
     ? operationStep.placedUnits
     : legacyStep.placedUnits;
-  const staleCandidate = markCandidateStaleForExternalChange(beforeState.candidate);
+  const staleCandidate = candidateForIndependentLayoutChange(beforeState.candidate);
   let committed: ReturnType<typeof persistWorkingRevisionAfterOperation>;
   try {
     committed = persistWorkingRevisionAfterOperation(project, placedUnits, { candidate: staleCandidate });
@@ -319,7 +324,7 @@ function applyHistoryStep(direction: "undo" | "redo", project: Project) {
     return;
   }
   const committedPlacedUnits = committed.revision.placedUnits;
-  const committedCandidate = committed.candidate ?? staleCandidate;
+  const committedCandidate = staleCandidate === null ? undefined : committed.candidate ?? staleCandidate;
   useDecisionAssistantStore.getState().invalidateForLayoutChange();
   useStudioStore.setState({
     placedUnits: committedPlacedUnits,
@@ -342,7 +347,7 @@ function applyHistoryStep(direction: "undo" | "redo", project: Project) {
 function persistWorkingRevisionAfterOperation(
   project: Project,
   placedUnits: PlacedSpaceUnit[],
-  options: { candidate?: CandidateLayout; revisionId?: string } = {}
+  options: { candidate?: CandidateLayout | null; revisionId?: string } = {}
 ): CoordinatedWorkingCommitResult {
   const state: StudioState = useStudioStore.getState();
   const repository = new LocalStorageDesignRepository();
@@ -360,6 +365,7 @@ function persistWorkingRevisionAfterOperation(
     },
     createdAt: new Date().toISOString()
   };
+  const candidate = options.candidate === null ? undefined : options.candidate ?? state.candidate;
   return repository.commitWorkingLayout({
     projectId: project.id,
     designId: state.activeLayoutId,
@@ -367,8 +373,8 @@ function persistWorkingRevisionAfterOperation(
     revision,
     nextInstanceNumberBySpaceUnitId: state.nextInstanceNumberBySpaceUnitId,
     draftId: state.activeLayoutId ?? project.id,
-    candidate: options.candidate ?? state.candidate,
-    expectedCandidateUpdatedAt: state.candidate?.updatedAt
+    candidate,
+    expectedCandidateUpdatedAt: candidate ? state.candidate?.updatedAt : undefined
   });
 }
 
@@ -413,7 +419,7 @@ function commitTransaction(
   }
   const staleCandidate = candidateOverride ?? (transaction.source === "candidate"
     ? beforeState.candidate
-    : markCandidateStaleForExternalChange(beforeState.candidate));
+    : candidateForIndependentLayoutChange(beforeState.candidate));
   let committed: ReturnType<typeof persistWorkingRevisionAfterOperation>;
   try {
     committed = persistWorkingRevisionAfterOperation(project, result.placedUnits, { candidate: staleCandidate, revisionId });
@@ -422,7 +428,7 @@ function commitTransaction(
     return "invalid_transaction";
   }
   const committedPlacedUnits = committed.revision.placedUnits;
-  const committedCandidate = committed.candidate ?? staleCandidate;
+  const committedCandidate = staleCandidate === null ? undefined : committed.candidate ?? staleCandidate;
   useDecisionAssistantStore.getState().invalidateForLayoutChange();
   operationHistory.record(before, committedPlacedUnits, transaction);
   legacySnapshotHistory.record(before, committedPlacedUnits, transaction);
@@ -738,7 +744,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   acceptAllCandidateOperationsAsync: (project) => acceptAllCandidateOperationsActionAsync(project, get, set),
   acceptAllCandidateOperations: (project) => acceptAllCandidateOperationsAction(project, get, set),
   rejectCandidateOperation: (project, operationId) => rejectCandidateOperationAction(project, operationId, get, set),
-  rejectCandidate: () => { rejectCandidateAction(get, set); set({ canvasInteractionMode: "select", hoveredCandidateOperationId: undefined }); },
+  rejectCandidate: () => rejectCandidateAction(get, set),
   resumeCandidateReview: () => { if (isActiveCandidate(get().candidate)) set({ candidatePreviewOpen: true, canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, hoveredCandidateOperationId: undefined }); },
   exitCandidatePreview: () => set({ candidatePreviewOpen: false, canvasInteractionMode: "select", hoveredCandidateOperationId: undefined }),
   restoreDesignVersion: (project, version) => restoreDesignVersionAction(project, version, get, set)

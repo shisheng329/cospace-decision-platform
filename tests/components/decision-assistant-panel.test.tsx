@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { LocaleProvider } from "@/components/layout/LocaleProvider";
 import type { DecisionProposal } from "@/domain/decision";
@@ -11,11 +11,14 @@ import { useDecisionAssistantStore } from "@/features/studio/decision-assistant-
 import { useStudioStore } from "@/features/studio/studio-store";
 import { JsonProjectRepository } from "@/repositories";
 
+const originalAcceptCandidateOperationAsync = useStudioStore.getState().acceptCandidateOperationAsync;
+
 describe("DecisionAssistantPanel", () => {
   let project: Project;
   beforeEach(async () => {
     project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
-    useStudioStore.setState({ placedUnits: [], activeLayoutId: undefined, workingRevisionId: undefined, visibilityProbes: [], activeProbeId: undefined, spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } } });
+    window.localStorage.clear();
+    useStudioStore.setState({ placedUnits: [], activeLayoutId: undefined, workingRevisionId: undefined, candidate: undefined, candidatePreviewOpen: false, hoveredCandidateOperationId: undefined, acceptCandidateOperationAsync: originalAcceptCandidateOperationAsync, visibilityProbes: [], activeProbeId: undefined, spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } } });
     useDecisionAssistantStore.setState({ insights: [], insightStatus: "idle", insightError: undefined, proposalInput: "", proposal: undefined, proposalStatus: "idle", proposalError: undefined });
   });
   afterEach(cleanup);
@@ -72,5 +75,23 @@ describe("DecisionAssistantPanel", () => {
     useDecisionAssistantStore.setState({ insights: [{ insightId: "adjustment-insight", severity: "attention", title: "布局已移动", description: "已刷新", evidence: [], suggestedIntent: "改善移动后位置", suggestedIntentMode: "adjustment", relatedPlacementIds: [] }] });
     render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
     expect(screen.getByRole("button", { name: "查看调整建议" })).toBeInTheDocument();
+  });
+
+  it("releases Candidate busy state after an unexpected rejection and links keyboard focus to its Ghost", async () => {
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const operationId = useStudioStore.getState().candidate?.operations[0]?.operation.id;
+    if (!operationId) throw new Error("Expected a Candidate operation");
+    useStudioStore.setState({ acceptCandidateOperationAsync: async () => { throw new Error("persist failed"); } });
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+
+    const accept = screen.getAllByRole("button", { name: "接受此项" })[0];
+    fireEvent.focus(accept);
+    expect(useStudioStore.getState().hoveredCandidateOperationId).toBe(operationId);
+    fireEvent.click(accept);
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("本次调整未能保存"));
+    expect(accept).toBeEnabled();
+    fireEvent.blur(accept, { relatedTarget: null });
+    expect(useStudioStore.getState().hoveredCandidateOperationId).toBeUndefined();
   });
 });

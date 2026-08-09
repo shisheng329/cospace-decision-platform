@@ -156,3 +156,19 @@ The deterministic local Provider SHALL classify a request before resolving opera
 
 - **WHEN** no legal landscape add improves the frozen central target cells
 - **THEN** the Provider explains the constraint without producing a zero-delta Candidate.
+
+### Requirement: Candidate mutation failures remain recoverable
+
+Candidate accept, reject, and abandon actions SHALL expose a bounded failure result and SHALL always release UI busy state. A Candidate with no pending operation SHALL be terminal even when revalidation invalidates a remaining operation.
+
+#### Scenario: Candidate persistence fails
+
+- **WHEN** the coordinated Envelope write fails while accepting one or all operations
+- **THEN** the formal layout, Design allocator, Candidate statuses, history, and interaction mode remain unchanged
+- **AND** the controls become usable again with a product-facing error.
+
+#### Scenario: An independent edit follows a completed Candidate
+
+- **WHEN** the user performs a new formal layout transaction after Candidate completion
+- **THEN** the non-interactive completion summary is cleared from the current Studio session
+- **AND** the persisted terminal Candidate does not become active or stale.

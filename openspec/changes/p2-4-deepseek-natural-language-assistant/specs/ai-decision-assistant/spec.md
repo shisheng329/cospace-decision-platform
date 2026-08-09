@@ -1,0 +1,120 @@
+# AI Decision Assistant Delta
+
+## ADDED Requirements
+
+### Requirement: Remote language interpretation cannot bypass deterministic planning
+
+The platform SHALL use the remote model only to produce a strictly validated high-level response or `DecisionIntent`. Coordinates, layout operations, Candidate state, formal numbering, validation, persistence, and history SHALL remain local and deterministic.
+
+#### Scenario: The model returns an executable intent
+
+- **WHEN** a remote response requests a supported adjustment and passes schema and semantic validation
+- **THEN** the local deterministic planner derives any operations from the current `DecisionContext`
+- **AND** no formal layout changes before explicit Candidate acceptance.
+
+#### Scenario: The model returns implementation fields
+
+- **WHEN** a response includes a row, column, placement ID, layout operation, Candidate status, formal instance number, or unknown field
+- **THEN** the response is repaired or rejected
+- **AND** no Candidate is created from that data.
+
+### Requirement: DeepSeek requests use a bounded versioned JSON contract
+
+The server SHALL use a versioned system prompt that explicitly requires one JSON object, includes complete examples for every response type, forbids Markdown fences, and supplies current capabilities and evidence. One user request SHALL share a maximum 25-second budget and at most one repair attempt.
+
+#### Scenario: The first response is empty or invalid
+
+- **WHEN** attempt one returns empty content, invalid JSON, or schema-invalid data
+- **THEN** attempt two contains compact repair guidance rather than an identical request
+- **AND** both attempts remain inside the shared budget and abort signal.
+
+#### Scenario: The service rejects authorization
+
+- **WHEN** DeepSeek returns an authentication or ordinary client error
+- **THEN** the server does not retry
+- **AND** the product reports temporary unavailability without exposing key terminology.
+
+### Requirement: Remote semantic context is minimized
+
+Internal request identity SHALL remain inside CoSpace while the model prompt receives only business-facing semantic data necessary to interpret the request. The platform SHALL NOT send complete contexts, grids, repository records, history, internal IDs, fingerprints, Candidate internals, or workspace preferences.
+
+#### Scenario: A Studio request is interpreted
+
+- **WHEN** the browser submits project, design, revision, fingerprint, and request identifiers for stale protection
+- **THEN** those identifiers are not included in the DeepSeek prompt
+- **AND** only bounded selection, reference, region, score/analysis, evidence, capability, and SpaceUnit summaries are sent.
+
+### Requirement: Evidence and facts remain system owned
+
+Model evidence references and claims SHALL be subsets of the request `EvidenceCatalog`. CoSpace SHALL render exact values, units, statuses, and Candidate deltas from local evidence and analysis rather than trusting copied model numbers.
+
+#### Scenario: A response invents evidence
+
+- **WHEN** an answer or intent references an unknown evidence ID, display code, metric, region, or SpaceUnit
+- **THEN** semantic validation requests repair or rejects the response
+- **AND** unsupported facts are not shown as system evidence.
+
+### Requirement: Safe obvious interpretations minimize clarification
+
+For non-destructive language, the interpreter SHALL use current selection, conversation referents, known regions, the target resolver, display codes, and current analysis when one obvious safe interpretation exists. It SHALL expose that interpretation as an assumption instead of asking for unnecessary optional details.
+
+#### Scenario: The user describes a crowded middle
+
+- **WHEN** the project has a resolvable central region and the user says the middle feels crowded
+- **THEN** the response interprets the target as the central region with a non-confirming assumption
+- **AND** it does not ask which region the user means.
+
+#### Scenario: Ambiguity blocks safe action
+
+- **WHEN** a destructive target is unclear or a move pronoun has no selection or conversation referent
+- **THEN** the response requests the minimum required clarification
+- **AND** it creates no Candidate.
+
+### Requirement: Discussed behavior and executable requests are independent
+
+`DecisionIntent.mode` SHALL identify the discussed spatial behavior while `executableRequested` SHALL independently identify whether the user currently requests a Candidate. Only a complete, valid, executable intent MAY enter the planner immediately.
+
+#### Scenario: A user asks a hypothetical move question
+
+- **WHEN** the user asks whether moving A3 north would improve the design
+- **THEN** the result may use move mode but remains non-executable
+- **AND** the Assistant answers first and offers a local action to generate an adjustment without another model request.
+
+### Requirement: Destructive intent retains user provenance across turns
+
+A remove plan SHALL require destructive intent originating in a user message and a user-confirmed formal target. The model SHALL NOT upgrade a non-destructive optimization into removal.
+
+#### Scenario: The user confirms a clarified remove target
+
+- **WHEN** the user first requests removal of an ambiguous residential unit and later confirms A3
+- **THEN** session state may combine the original destructive request with the confirmed display code
+- **AND** locked, protected, display-code, and layout validators still run before a Candidate is created.
+
+### Requirement: Model results are guarded against layout changes
+
+The browser SHALL associate each request with the current project, design, revision, context fingerprint, and request ID and SHALL recheck them after interpretation before planning.
+
+#### Scenario: The layout changes during interpretation
+
+- **WHEN** any request-context identifier differs when the response returns
+- **THEN** the response is discarded without creating a Candidate
+- **AND** the user is asked to regenerate for the updated design.
+
+### Requirement: Basic parsing is an explicit degradation
+
+Remote-service failure SHALL NOT silently invoke the local keyword parser. The user MAY explicitly choose the bounded basic parser after being told the natural-language assistant is temporarily unavailable.
+
+#### Scenario: Server configuration is absent
+
+- **WHEN** the server has no DeepSeek key
+- **THEN** normal UI shows only that the natural-language assistant is temporarily unavailable
+- **AND** development diagnostics may identify missing server configuration without exposing secrets.
+
+### Requirement: Planner output remains deterministic
+
+The local planner SHALL apply hard constraints and stable target-first ranking to a validated normalized intent. An identical intent and `DecisionContext` SHALL produce an identical Proposal independent of model wording.
+
+#### Scenario: Equivalent model prose normalizes identically
+
+- **WHEN** two valid responses produce the same normalized `DecisionIntent`
+- **THEN** the deterministic planner emits the same operation order, evidence, issues, and Candidate input.

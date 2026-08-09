@@ -1,0 +1,179 @@
+import { z } from "zod";
+import type {
+  AssistantDecisionResponse,
+  DecisionAssistantRequestEnvelope
+} from "@/domain/decision-assistant";
+
+const boundedText = (max: number) => z.string().trim().min(1).max(max);
+const displayCodeSchema = z.string().regex(/^[A-Z]+[1-9][0-9]*$/);
+const projectCodeSchema = z.string().regex(/^[A-Z]+$/);
+const decisionModeSchema = z.enum(["analyze", "optimize", "add", "move", "rotate", "remove"]);
+const operationModeSchema = z.enum(["add", "move", "rotate", "remove"]);
+const assumptionSchema = z.object({
+  description: boundedText(500),
+  requiresConfirmation: z.boolean()
+}).strict();
+const intentSchema = z.object({
+  mode: decisionModeSchema,
+  goals: z.array(z.object({
+    metricId: boundedText(100),
+    direction: z.enum(["increase", "decrease", "preserve", "assess"]),
+    priority: z.enum(["primary", "secondary"]),
+    regionId: boundedText(100).optional()
+  }).strict()).max(8),
+  regionIds: z.array(boundedText(100)).max(8),
+  referencedDisplayCodes: z.array(displayCodeSchema).max(20),
+  protectedDisplayCodes: z.array(displayCodeSchema).max(20),
+  forbiddenOperations: z.array(operationModeSchema).max(4),
+  preferredOperations: z.array(operationModeSchema).max(4),
+  maxOverallScoreDecrease: z.number().finite().min(0).max(100).optional(),
+  spaceUnitReferences: z.array(z.object({
+    projectCode: projectCodeSchema.optional(),
+    name: boundedText(200).optional()
+  }).strict().refine((value) => value.projectCode || value.name, "SpaceUnit reference requires a code or name")).max(12)
+}).strict();
+const evidenceSchema = z.object({
+  evidenceId: boundedText(120),
+  kind: z.enum(["score", "dimension", "indicator", "analysis", "selection", "constraint"]),
+  label: boundedText(200),
+  value: z.union([z.string().max(300), z.number().finite(), z.null()]).optional(),
+  unit: z.string().max(40).optional(),
+  status: z.string().max(100).optional()
+}).strict();
+const capabilitySchema = z.object({
+  capabilityId: boundedText(100),
+  label: boundedText(200),
+  description: boundedText(500),
+  supported: z.boolean(),
+  modes: z.array(decisionModeSchema).max(6)
+}).strict();
+const semanticContextSchema = z.object({
+  locale: z.enum(["zh", "en"]),
+  projectName: boundedText(200),
+  designName: z.string().max(200).optional(),
+  selection: z.object({ displayCode: displayCodeSchema, name: boundedText(200), category: boundedText(100) }).strict().optional(),
+  references: z.array(z.object({ displayCode: displayCodeSchema, name: boundedText(200), category: boundedText(100) }).strict()).max(100),
+  regions: z.array(z.object({ regionId: boundedText(100), label: boundedText(200), aliases: z.array(boundedText(100)).max(20) }).strict()).max(30),
+  evaluation: z.object({
+    overall: z.object({ label: boundedText(200), value: z.number().finite(), unit: z.string().max(40).optional(), evidenceId: boundedText(120) }).strict().optional(),
+    dimensions: z.array(z.object({ metricId: boundedText(100), label: boundedText(200), value: z.number().finite(), unit: z.string().max(40).optional(), evidenceId: boundedText(120) }).strict()).max(20),
+    indicators: z.array(z.object({ metricId: boundedText(100), label: boundedText(200), value: z.number().finite(), unit: z.string().max(40).optional(), evidenceId: boundedText(120) }).strict()).max(50)
+  }).strict(),
+  analysis: z.array(z.object({ metricId: boundedText(100), label: boundedText(200), value: z.number().finite().nullable(), unit: z.string().max(40), status: z.string().max(100), evidenceId: boundedText(120) }).strict()).max(20),
+  evidenceCatalog: z.array(evidenceSchema).max(100),
+  capabilityCatalog: z.array(capabilitySchema).max(30),
+  availableSpaceUnits: z.array(z.object({ projectCode: projectCodeSchema.optional(), name: boundedText(200), category: boundedText(100) }).strict()).max(100)
+}).strict();
+
+export const DecisionAssistantRequestEnvelopeSchema = z.object({
+  projectId: boundedText(200),
+  designId: z.string().max(200).optional(),
+  workingRevisionId: boundedText(200),
+  contextFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  requestId: boundedText(200),
+  message: boundedText(2000),
+  recentConversation: z.array(z.object({
+    turnId: boundedText(200),
+    role: z.enum(["user", "assistant"]),
+    content: boundedText(1000)
+  }).strict()).max(12),
+  semanticContext: semanticContextSchema
+}).strict().superRefine((value, context) => {
+  const totalHistoryLength = value.recentConversation.reduce((total, message) => total + message.content.length, 0);
+  if (totalHistoryLength > 6000) context.addIssue({ code: "custom", path: ["recentConversation"], message: "Conversation exceeds the 6000 character limit" });
+});
+
+const claimSchema = z.object({
+  evidenceId: boundedText(120),
+  claimType: z.enum(["supports", "weakness", "strength", "constraint", "selection"])
+}).strict();
+
+export const AssistantDecisionResponseSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("answer"),
+    message: boundedText(2000),
+    evidenceRefs: z.array(boundedText(120)).max(30),
+    claims: z.array(claimSchema).max(30)
+  }).strict(),
+  z.object({
+    type: z.literal("clarification"),
+    message: boundedText(2000),
+    missingFields: z.array(boundedText(100)).max(20),
+    assumptions: z.array(assumptionSchema).max(20),
+    intentDraft: intentSchema.optional()
+  }).strict(),
+  z.object({
+    type: z.literal("intent"),
+    message: boundedText(2000),
+    executableRequested: z.boolean(),
+    evidenceRefs: z.array(boundedText(120)).max(30),
+    claims: z.array(claimSchema).max(30),
+    assumptions: z.array(assumptionSchema).max(20),
+    intent: intentSchema
+  }).strict()
+]);
+
+export class DecisionAssistantValidationError extends Error {
+  readonly code = "DECISION_ASSISTANT_INVALID" as const;
+  constructor(message: string, readonly issues: string[]) {
+    super(message);
+    this.name = "DecisionAssistantValidationError";
+  }
+}
+
+function compactZodIssues(error: z.ZodError) {
+  return error.issues.slice(0, 12).map((issue) => {
+    const field = issue.path.join(".") || "response";
+    if (issue.code === "unrecognized_keys") return `unknown field at ${field}: ${issue.keys.join(", ")}`;
+    if (issue.code === "invalid_type") return `invalid type at ${field}: expected ${issue.expected}`;
+    if (issue.code === "invalid_value") return `invalid enum at ${field}`;
+    return `invalid field at ${field}: ${issue.message}`;
+  });
+}
+
+export function parseDecisionAssistantRequest(value: unknown): DecisionAssistantRequestEnvelope {
+  const result = DecisionAssistantRequestEnvelopeSchema.safeParse(value);
+  if (!result.success) throw new DecisionAssistantValidationError("Invalid decision assistant request", compactZodIssues(result.error));
+  return result.data;
+}
+
+export function parseAssistantDecisionResponse(value: unknown): AssistantDecisionResponse {
+  const result = AssistantDecisionResponseSchema.safeParse(value);
+  if (!result.success) throw new DecisionAssistantValidationError("Invalid decision assistant response", compactZodIssues(result.error));
+  return result.data;
+}
+
+export function validateAssistantDecisionSemantics(response: AssistantDecisionResponse, request: DecisionAssistantRequestEnvelope): AssistantDecisionResponse {
+  const evidenceIds = new Set(request.semanticContext.evidenceCatalog.map((item) => item.evidenceId));
+  const displayCodes = new Set(request.semanticContext.references.map((item) => item.displayCode));
+  if (request.semanticContext.selection) displayCodes.add(request.semanticContext.selection.displayCode);
+  const metricIds = new Set([
+    ...request.semanticContext.evaluation.dimensions.map((item) => item.metricId),
+    ...request.semanticContext.evaluation.indicators.map((item) => item.metricId),
+    ...request.semanticContext.analysis.map((item) => item.metricId)
+  ]);
+  const regionIds = new Set(request.semanticContext.regions.map((item) => item.regionId));
+  const spaceUnitCodes = new Set(request.semanticContext.availableSpaceUnits.flatMap((item) => item.projectCode ? [item.projectCode] : []));
+  const spaceUnitNames = new Set(request.semanticContext.availableSpaceUnits.map((item) => item.name));
+  const issues: string[] = [];
+  const checkEvidence = (ids: string[]) => ids.forEach((id) => { if (!evidenceIds.has(id)) issues.push(`unknown evidenceId: ${id}`); });
+  if (response.type !== "clarification") {
+    checkEvidence(response.evidenceRefs);
+    checkEvidence(response.claims.map((claim) => claim.evidenceId));
+  }
+  const intent = response.type === "intent" ? response.intent : response.type === "clarification" ? response.intentDraft : undefined;
+  if (intent) {
+    intent.goals.forEach((goal) => {
+      if (!metricIds.has(goal.metricId)) issues.push(`unknown metricId: ${goal.metricId}`);
+      if (goal.regionId && !regionIds.has(goal.regionId)) issues.push(`unknown regionId: ${goal.regionId}`);
+    });
+    intent.regionIds.forEach((id) => { if (!regionIds.has(id)) issues.push(`unknown regionId: ${id}`); });
+    [...intent.referencedDisplayCodes, ...intent.protectedDisplayCodes].forEach((code) => { if (!displayCodes.has(code)) issues.push(`unknown displayCode: ${code}`); });
+    intent.spaceUnitReferences.forEach((reference) => {
+      if (reference.projectCode && !spaceUnitCodes.has(reference.projectCode)) issues.push(`unknown SpaceUnit projectCode: ${reference.projectCode}`);
+      if (reference.name && !spaceUnitNames.has(reference.name)) issues.push(`unknown SpaceUnit name: ${reference.name}`);
+    });
+  }
+  if (issues.length > 0) throw new DecisionAssistantValidationError("Decision assistant response references unknown catalog data", [...new Set(issues)].slice(0, 12));
+  return response;
+}

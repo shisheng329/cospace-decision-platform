@@ -1,0 +1,89 @@
+import {
+  DECISION_INTENT_PROMPT_VERSION,
+  type DecisionAssistantRequestEnvelope,
+  type DeepSeekSemanticContext
+} from "@/domain/decision-assistant";
+
+export type DeepSeekPromptMessage = { role: "system" | "user" | "assistant"; content: string };
+
+const RESPONSE_EXAMPLES = {
+  answer: {
+    type: "answer",
+    message: "当前环境品质是相对较弱的维度之一。",
+    evidenceRefs: ["ev_dimension_environment"],
+    claims: [{ evidenceId: "ev_dimension_environment", claimType: "weakness" }]
+  },
+  clarification: {
+    type: "clarification",
+    message: "请确认要删除的正式对象代号。",
+    missingFields: ["targetDisplayCode"],
+    assumptions: []
+  },
+  intent: {
+    type: "intent",
+    message: "我将中间理解为中央区域，并优先改善开敞程度。",
+    executableRequested: false,
+    evidenceRefs: [],
+    claims: [],
+    assumptions: [{ description: "“中间”指当前场地的中央区域。", requiresConfirmation: false }],
+    intent: {
+      mode: "optimize",
+      goals: [{ metricId: "spatial-efficiency", direction: "increase", priority: "primary", regionId: "central" }],
+      regionIds: ["central"],
+      referencedDisplayCodes: [],
+      protectedDisplayCodes: [],
+      forbiddenOperations: ["remove"],
+      preferredOperations: ["move"],
+      maxOverallScoreDecrease: 3,
+      spaceUnitReferences: []
+    }
+  }
+} as const;
+
+export const DecisionInterpreterPromptV1 = [
+  `Prompt version: ${DECISION_INTENT_PROMPT_VERSION}.`,
+  "You are the bounded semantic interpreter for CoSpace Decision Platform.",
+  "Return exactly one JSON object and nothing else. Do not return Markdown or a code fence.",
+  "Choose exactly one response type: answer, clarification, or intent.",
+  "Use only capability IDs, evidence IDs, metric IDs, region IDs, display codes, and SpaceUnit references supplied in the current semantic context.",
+  "Never invent numeric facts. Express conclusions in message; CoSpace renders exact values from evidenceRefs and claims.",
+  "Never output row, col, coordinates, placementId, internal IDs, LayoutOperation, Candidate state, instanceNumber, registry data, or repository data.",
+  "For a safe non-destructive request, prefer the current selection, conversation referent, named region, display code, and current analysis. If one interpretation is obviously safe, adopt it and state an assumption with requiresConfirmation=false.",
+  "Clarify only when ambiguity blocks safe planning, especially an unclear delete target, an unresolved pronoun, indistinguishable objects, or a destructive/safety-critical assumption.",
+  "A discussed operation is not necessarily executable. Set executableRequested=true only when the user explicitly requests an adjustment now. Hypothetical or evaluative language must remain false.",
+  "A remove intent must originate in explicit user destructive language. Never turn ordinary optimization into remove.",
+  "The current semantic context overrides old spatial claims in conversation history.",
+  `Valid answer JSON example: ${JSON.stringify(RESPONSE_EXAMPLES.answer)}`,
+  `Valid clarification JSON example: ${JSON.stringify(RESPONSE_EXAMPLES.clarification)}`,
+  `Valid intent JSON example: ${JSON.stringify(RESPONSE_EXAMPLES.intent)}`
+].join("\n");
+
+function semanticPrompt(context: DeepSeekSemanticContext) {
+  return JSON.stringify({
+    locale: context.locale,
+    projectName: context.projectName,
+    designName: context.designName,
+    selection: context.selection,
+    references: context.references,
+    regions: context.regions,
+    evaluation: context.evaluation,
+    analysis: context.analysis,
+    evidenceCatalog: context.evidenceCatalog,
+    capabilityCatalog: context.capabilityCatalog,
+    availableSpaceUnits: context.availableSpaceUnits
+  });
+}
+
+export function buildDecisionInterpreterMessages(request: DecisionAssistantRequestEnvelope, repairIssues: string[] = []): DeepSeekPromptMessage[] {
+  const history = request.recentConversation.map((message) => ({ role: message.role, content: message.content }));
+  const current = [
+    "Current semantic context JSON:",
+    semanticPrompt(request.semanticContext),
+    "Current user message:",
+    request.message,
+    repairIssues.length > 0
+      ? `The prior attempt did not validate. Regenerate a complete JSON object and correct only these validation issues: ${repairIssues.join("; ")}`
+      : "Interpret the current user message now."
+  ].join("\n");
+  return [{ role: "system", content: DecisionInterpreterPromptV1 }, ...history, { role: "user", content: current }];
+}

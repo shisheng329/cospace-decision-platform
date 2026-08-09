@@ -119,6 +119,20 @@ export type DecisionContext = {
     lockedPlacementIds: string[];
   };
   scoringRuleVersion: string;
+  evaluation?: {
+    overallScore: number | null;
+    dimensions: Array<{
+      dimensionId: string;
+      score: number | null;
+      indicators: Array<{
+        indicatorId: string;
+        score: number | null;
+        rawValue: number | null;
+        rawUnit: string;
+        status: string;
+      }>;
+    }>;
+  };
   analysisResults: DecisionAnalysisSummary[];
   intentTargetAggregate?: IntentTargetAggregate;
 };
@@ -142,6 +156,7 @@ export type DecisionRequestEnvelope = {
     valid: boolean;
     globalDeltas: Record<string, number | null>;
     targetDeltas: Record<string, number | null>;
+    scoreDeltas?: Record<string, number | null>;
   }>;
 };
 

@@ -8,11 +8,12 @@ import type {
 } from "@/domain/decision";
 import type { LayoutOperation } from "@/domain/layout";
 import type { PlacedSpaceUnit } from "@/domain/types";
-import { fingerprintDecisionContext, fingerprintLayout, sha256Fingerprint } from "./fingerprint";
+import type { DecisionIntent } from "@/domain/decision-assistant";
+import { canonicalSerialize, fingerprintDecisionContext, fingerprintLayout, sha256Fingerprint } from "./fingerprint";
 import { LOCAL_DECISION_BUDGET } from "@/domain/decision";
 import { parseDecisionContext, parseDecisionProposal } from "./schema";
-import { resolveIntentTarget } from "./intent-target";
-import { classifyLocalDecisionIntent } from "./intent-classifier";
+import { resolveDecisionIntentTarget, resolveIntentTarget } from "./intent-target";
+import { classifyLocalDecisionIntent, type LocalDecisionIntent } from "./intent-classifier";
 import { getPlacedGridCells, getRectFootprintCells, rotatePlacementAroundCenter } from "@/engines/grid-edit-engine";
 
 export function normalizeRequirement(value: string) {
@@ -50,11 +51,56 @@ async function withOperationId(operation: OperationWithoutId, requirement: strin
   if (operation.kind === "add" || operation.kind === "remove") return { ...operation, id };
   return { ...operation, id };
 }
-export class LocalDecisionProvider implements DecisionProvider {
+
+type PlannerInput = {
+  requirement: string;
+  deterministicSeed: string;
+  intent: LocalDecisionIntent;
+  structuredIntent?: DecisionIntent;
+};
+
+function plannerIntent(intent: DecisionIntent): LocalDecisionIntent {
+  if (intent.mode === "analyze") return { kind: "analysis" };
+  if (intent.mode === "optimize") return intent.goals.some((goal) => goal.metricId === "green-ratio") ? { kind: "green-optimize" } : { kind: "optimize" };
+  return { kind: intent.mode };
+}
+
+function resolveStructuredPlacement(context: DecisionContext, intent: DecisionIntent) {
+  const code = intent.referencedDisplayCodes[0];
+  const matches = code ? context.placements.filter((placement) => placement.displayCode === code) : [];
+  const placement = code
+    ? matches.length === 1 ? matches[0] : undefined
+    : context.selectedPlacementId ? context.placements.find((item) => item.id === context.selectedPlacementId) : undefined;
+  return { code, matches, placement };
+}
+
+function scoreDeltaForGoal(scoreDeltas: Record<string, number | null> | undefined, intent: DecisionIntent | undefined) {
+  const primary = intent?.goals.find((goal) => goal.priority === "primary") ?? intent?.goals[0];
+  if (!primary) return 0;
+  const delta = scoreDeltas?.[primary.metricId] ?? 0;
+  return primary.direction === "decrease" ? -delta : delta;
+}
+
+export class DeterministicDecisionPlanner {
   constructor(private readonly budget: LocalDecisionBudget = LOCAL_DECISION_BUDGET) {}
 
-  async generate(request: DecisionRequestEnvelope): Promise<DecisionProposal> {
-    const requirement = normalizeRequirement(request.input.normalizedRequirement);
+  async generate(request: DecisionRequestEnvelope, intent: DecisionIntent, sourceRequirement: string): Promise<DecisionProposal> {
+    const requirement = normalizeRequirement(sourceRequirement);
+    return this.generatePlanned(request, {
+      requirement,
+      deterministicSeed: canonicalSerialize(intent),
+      intent: plannerIntent(intent),
+      structuredIntent: intent
+    });
+  }
+
+  async generateLocal(request: DecisionRequestEnvelope, intent: LocalDecisionIntent, sourceRequirement: string): Promise<DecisionProposal> {
+    const requirement = normalizeRequirement(sourceRequirement);
+    return this.generatePlanned(request, { requirement, deterministicSeed: requirement, intent });
+  }
+
+  private async generatePlanned(request: DecisionRequestEnvelope, planning: PlannerInput): Promise<DecisionProposal> {
+    const { requirement, deterministicSeed, intent, structuredIntent } = planning;
     if (!requirement) throw new Error("DECISION_REQUIREMENT_EMPTY");
     abortIfNeeded(request);
     const context = parseDecisionContext(request.input.context);
@@ -64,7 +110,6 @@ export class LocalDecisionProvider implements DecisionProvider {
     const unresolvedConstraints: string[] = [];
     const issues: DecisionProposal["issues"] = [];
     const warnings: string[] = [];
-    const intent = classifyLocalDecisionIntent(requirement);
     const analysisExplanation = currentAnalysisExplanation(context);
     let inspected = 0;
 
@@ -72,9 +117,9 @@ export class LocalDecisionProvider implements DecisionProvider {
     const legalCells = context.grid.surfaces
       .filter((cell) => cell.analysisEnabled && (cell.surface === "ground" || cell.surface === "road"))
       .sort((a, b) => a.row - b.row || a.col - b.col);
-    const intentTarget = resolveIntentTarget(context, requirement);
+    const intentTarget = structuredIntent ? resolveDecisionIntentTarget(context, structuredIntent) : resolveIntentTarget(context, requirement);
     const targetKeys = new Set(intentTarget.cells.map((cell) => cellKey(cell.row, cell.col)));
-    const wantsGreen = intent.kind === "green-optimize" || (intent.kind === "add" && /绿化|绿色|植物|景观/.test(requirement));
+    const wantsGreen = intent.kind === "green-optimize" || structuredIntent?.goals.some((goal) => goal.metricId === "green-ratio") === true || (intent.kind === "add" && /绿化|绿色|植物|景观/.test(requirement));
     const greenSummary = context.analysisResults.find((summary) => summary.layerId === "green-ratio");
     const greenValues = new Map((greenSummary?.cells ?? []).map((cell) => [cellKey(cell.row, cell.col), cell.value]));
     const greenCellCount = Math.max(1, greenSummary?.aggregate?.cellCount ?? greenSummary?.cells?.length ?? legalCells.length);
@@ -109,7 +154,7 @@ export class LocalDecisionProvider implements DecisionProvider {
       unresolvedConstraints.push(message);
       issues.push({ issueId: "intent-clarification", kind: "clarification", message });
     } else if (explicitRemove) {
-      const { code: requestedCode, matches: codeMatches, placement: target } = resolveRequestedPlacement(context, requirement);
+      const { code: requestedCode, matches: codeMatches, placement: target } = structuredIntent ? resolveStructuredPlacement(context, structuredIntent) : resolveRequestedPlacement(context, requirement);
       if (!target) {
         const message = requestedCode && codeMatches.length === 0
           ? `未找到正式显示代号 ${requestedCode}。`
@@ -118,6 +163,10 @@ export class LocalDecisionProvider implements DecisionProvider {
             : "请使用正式显示代号或先选择要删除的空间单元。";
         unresolvedConstraints.push(message);
         issues.push({ issueId: "remove-target", kind: "clarification", message });
+      } else if (target.displayCode && structuredIntent?.protectedDisplayCodes.includes(target.displayCode)) {
+        const message = `${target.displayCode} 已被设为保护对象，不能删除。`;
+        unresolvedConstraints.push(message);
+        issues.push({ issueId: "remove-protected", kind: "constraint", message });
       } else if (target.locked) {
         const message = "目标空间单元已锁定，不能删除。";
         unresolvedConstraints.push(message);
@@ -133,7 +182,7 @@ export class LocalDecisionProvider implements DecisionProvider {
           instanceNumber: target.instanceNumber
         } };
         operations.push({
-          operation: await withOperationId(operationWithoutId, requirement),
+          operation: await withOperationId(operationWithoutId, deterministicSeed),
           reason: `按你的明确要求移除 ${target.displayCode ?? "所选空间单元"}。`,
           expectedImpact: "减少一个当前布局单元，其他单元保持不变。",
           risk: "该单元将从当前方案中移除，可通过布局撤销恢复。",
@@ -144,13 +193,14 @@ export class LocalDecisionProvider implements DecisionProvider {
     } else {
       const wantsRotate = intent.kind === "rotate";
       const explicitMove = intent.kind === "move";
-      const wantsMove = explicitMove;
+      const isOptimize = intent.kind === "optimize";
+      const wantsMove = explicitMove || isOptimize;
       const isAddIntent = intent.kind === "add" || intent.kind === "green-optimize";
-      if (intentTarget.clarification && (explicitMove || isAddIntent) && !requestedDisplayCode(requirement)) {
+      if (intentTarget.clarification && (explicitMove || isOptimize || isAddIntent)) {
         unresolvedConstraints.push(intentTarget.clarification);
         issues.push({ issueId: `target-${intentTarget.issueKind ?? "clarification"}`, kind: intentTarget.issueKind ?? "clarification", message: intentTarget.clarification });
       }
-      const { code: requestedCode, matches: requestedMatches, placement: requestedPlacement } = resolveRequestedPlacement(context, requirement);
+      const { code: requestedCode, matches: requestedMatches, placement: requestedPlacement } = structuredIntent ? resolveStructuredPlacement(context, structuredIntent) : resolveRequestedPlacement(context, requirement);
       if (requestedCode && requestedMatches.length !== 1) {
         const message = requestedMatches.length === 0 ? `未找到正式显示代号 ${requestedCode}。` : `${requestedCode} 对应多个空间单元，请进一步指定。`;
         if (!unresolvedConstraints.includes(message)) unresolvedConstraints.push(message);
@@ -161,13 +211,24 @@ export class LocalDecisionProvider implements DecisionProvider {
         unresolvedConstraints.push(message);
         issues.push({ issueId: "placement-locked", kind: "constraint", message });
       }
+      if (requestedPlacement?.displayCode && structuredIntent?.protectedDisplayCodes.includes(requestedPlacement.displayCode)) {
+        const message = `${requestedPlacement.displayCode} 已被设为保护对象，不能执行该调整。`;
+        unresolvedConstraints.push(message);
+        issues.push({ issueId: "placement-protected", kind: "constraint", message });
+      }
       const landscape = context.availableSpaceUnits.find((unit) => unit.category === "landscape");
       const namedSpaceUnit = context.availableSpaceUnits.find((unit) => requirement.includes(unit.name.zh) || requirement.toLocaleLowerCase().includes(unit.name.en.toLocaleLowerCase()) || (unit.displayCode ? requirement.toLocaleUpperCase().includes(unit.displayCode.toLocaleUpperCase()) : false));
+      const structuredSpaceUnit = structuredIntent?.spaceUnitReferences.length ? context.availableSpaceUnits.find((unit) => structuredIntent.spaceUnitReferences.some((reference) => reference.projectCode === unit.displayCode || reference.name === unit.name.zh || reference.name === unit.name.en)) : undefined;
       const selectedSpaceUnit = context.selectedSpaceUnitId ? context.availableSpaceUnits.find((unit) => unit.id === context.selectedSpaceUnitId) : undefined;
       const addUnit = intent.kind === "green-optimize"
         ? landscape
-        : selectedSpaceUnit ?? namedSpaceUnit ?? (/景观|绿化|绿色|植物/.test(requirement) ? landscape : undefined);
-      const targetPlacement = requestedPlacement;
+        : structuredSpaceUnit ?? selectedSpaceUnit ?? namedSpaceUnit ?? (/景观|绿化|绿色|植物/.test(requirement) ? landscape : undefined);
+      const protectedCodes = new Set(structuredIntent?.protectedDisplayCodes ?? []);
+      const optimizationPlacement = isOptimize ? context.placements
+        .filter((placement) => !placement.locked && (!placement.displayCode || !protectedCodes.has(placement.displayCode)))
+        .filter((placement) => !targetKeys.size || placement.footprint.some((cell) => targetKeys.has(cellKey(cell.row, cell.col))))
+        .sort((left, right) => (left.displayCode ?? left.id).localeCompare(right.displayCode ?? right.id))[0] : undefined;
+      const targetPlacement = requestedPlacement ?? optimizationPlacement;
       const candidateCells = addUnit ? rankedCells(addUnit) : [];
       const positiveGreenCandidate = (candidate: (typeof candidateCells)[number]) => targetKeys.size > 0 ? candidate.targetDelta > 0 : candidate.globalDelta > 0;
       let evaluatedCandidates = isAddIntent
@@ -179,8 +240,8 @@ export class LocalDecisionProvider implements DecisionProvider {
         inspected += 1;
         const candidate = evaluatedCandidates[candidateIndex];
         if (candidate && addUnit && request.evaluateCandidate) {
-          const placement = { id: await makePlacementId(requirement, addUnit.id, candidate.cell.row, candidate.cell.col), spaceUnitId: addUnit.id, row: candidate.cell.row, col: candidate.cell.col, rotationDeg: 0 };
-          const operation = await withOperationId({ kind: "add", placement }, requirement);
+          const placement = { id: await makePlacementId(deterministicSeed, addUnit.id, candidate.cell.row, candidate.cell.col), spaceUnitId: addUnit.id, row: candidate.cell.row, col: candidate.cell.col, rotationDeg: 0 };
+          const operation = await withOperationId({ kind: "add", placement }, deterministicSeed);
           const evaluation = await request.evaluateCandidate(operation, intentTarget.region);
           if (evaluation.valid) {
             const analyzedTargetDelta = evaluation.targetDeltas["green-ratio"] ?? Number.NEGATIVE_INFINITY;
@@ -195,13 +256,13 @@ export class LocalDecisionProvider implements DecisionProvider {
       if (request.evaluateCandidate) evaluatedCandidates = analyzedCandidates.sort((left, right) => right.analyzedTargetDelta - left.analyzedTargetDelta || right.analyzedGlobalDelta - left.analyzedGlobalDelta || left.cell.row - right.cell.row || left.cell.col - right.cell.col);
       const candidateCell = unresolvedConstraints.length === 0 ? evaluatedCandidates[0]?.cell : undefined;
       let moveCandidate: ProposedOperation | undefined;
-      const implicitCodeNeighborhood = intentTarget.region?.targetType === "space-unit" && !/附近|周边/.test(requirement);
+      const implicitCodeNeighborhood = !structuredIntent && intentTarget.region?.targetType === "space-unit" && !/附近|周边/.test(requirement);
       const explicitMoveTarget = Boolean(intentTarget.region && !implicitCodeNeighborhood);
       if (wantsMove && !targetPlacement && !requestedCode && unresolvedConstraints.length === 0) {
         const message = "请使用正式显示代号或先选择要移动的空间单元。";
         unresolvedConstraints.push(message);
         issues.push({ issueId: "move-object", kind: "clarification", message });
-      } else if (wantsMove && !explicitMoveTarget && unresolvedConstraints.length === 0) {
+      } else if (explicitMove && !structuredIntent && !explicitMoveTarget && unresolvedConstraints.length === 0) {
         const message = "请明确移动目标区域，例如“移动 A3 到中央区域”或“移动 A3 到北侧”。";
         unresolvedConstraints.push(message);
         issues.push({ issueId: "move-destination", kind: "clarification", message });
@@ -213,22 +274,24 @@ export class LocalDecisionProvider implements DecisionProvider {
           const allowedKeys = new Set(legalCells.map((cell) => cellKey(cell.row, cell.col)));
           const occupiedByOthers = new Set(context.placements.filter((placement) => placement.id !== targetPlacement.id).flatMap((placement) => placement.footprint.map((cell) => cellKey(cell.row, cell.col))));
           const anchors = legalCells
-            .filter((cell) => !targetKeys.size || targetKeys.has(cellKey(cell.row, cell.col)))
+            .filter((cell) => isOptimize && targetKeys.size ? !targetKeys.has(cellKey(cell.row, cell.col)) : !targetKeys.size || targetKeys.has(cellKey(cell.row, cell.col)))
             .filter((cell) => cell.row !== before.row || cell.col !== before.col)
             .filter((cell) => getPlacedGridCells(getRectFootprintCells(unit.footprint), unit.footprint, { ...before, row: cell.row, col: cell.col }).every((placedCell) => allowedKeys.has(cellKey(placedCell.row, placedCell.col)) && !occupiedByOthers.has(cellKey(placedCell.row, placedCell.col))))
             .slice(0, this.budget.maxPlacementCandidates);
-          const validMoves: Array<{ proposed: ProposedOperation; row: number; col: number; targetDelta: number; globalDelta: number }> = [];
+          const validMoves: Array<{ proposed: ProposedOperation; row: number; col: number; goalDelta: number; targetDelta: number; globalDelta: number; overallDelta: number }> = [];
           for (const cell of anchors.slice(0, this.budget.maxFullAnalysisEvaluations)) {
             abortIfNeeded(request);
             const after = { ...before, row: cell.row, col: cell.col };
-            const operation = await withOperationId({ kind: "move", before, after }, requirement);
+            const operation = await withOperationId({ kind: "move", before, after }, deterministicSeed);
             const evaluation = request.evaluateCandidate ? await request.evaluateCandidate(operation, intentTarget.region) : { valid: true, globalDeltas: {}, targetDeltas: {} };
             inspected += 1;
-            if (evaluation.valid) {
+            const maxOverallDecrease = structuredIntent?.maxOverallScoreDecrease ?? 3;
+            const overallDelta = evaluation.scoreDeltas?.overall ?? 0;
+            if (evaluation.valid && overallDelta >= -maxOverallDecrease) {
               validMoves.push({
                 proposed: {
                   operation,
-                  reason: `将 ${targetPlacement.displayCode ?? "所选空间单元"} 移动到符合当前目标的可用位置。`,
+                  reason: isOptimize ? `将 ${targetPlacement.displayCode ?? "目标单元"} 移出拥挤目标区域，改善当前主要目标。` : `将 ${targetPlacement.displayCode ?? "所选空间单元"} 移动到符合当前目标的可用位置。`,
                   expectedImpact: "为当前目标释放或改善一个可用位置，具体影响会在调整建议中列出。",
                   risk: "移动会改变该单元与周边单元的关系，并重新计算空间分析。",
                   evidence: [{ kind: "heuristic", label: "候选网格", value: `${cell.row + 1}-${cell.col + 1}` }],
@@ -236,13 +299,15 @@ export class LocalDecisionProvider implements DecisionProvider {
                 },
                 row: cell.row,
                 col: cell.col,
+                goalDelta: scoreDeltaForGoal(evaluation.scoreDeltas, structuredIntent),
                 targetDelta: evaluation.targetDeltas["green-ratio"] ?? 0,
-                globalDelta: evaluation.globalDeltas["green-ratio"] ?? 0
+                globalDelta: evaluation.globalDeltas["green-ratio"] ?? 0,
+                overallDelta
               });
             }
             if (inspected % this.budget.yieldEveryCandidates === 0) await yieldToMainThread();
           }
-          moveCandidate = validMoves.sort((left, right) => right.targetDelta - left.targetDelta || right.globalDelta - left.globalDelta || left.row - right.row || left.col - right.col)[0]?.proposed;
+          moveCandidate = validMoves.sort((left, right) => right.goalDelta - left.goalDelta || right.targetDelta - left.targetDelta || right.globalDelta - left.globalDelta || right.overallDelta - left.overallDelta || left.row - right.row || left.col - right.col)[0]?.proposed;
           if (!moveCandidate) {
             const message = `${targetPlacement.displayCode ?? "目标单元"} 在指定区域内没有可安全移动的位置。`;
             unresolvedConstraints.push(message);
@@ -271,7 +336,7 @@ export class LocalDecisionProvider implements DecisionProvider {
             afterRotation
           );
           const operationWithoutId: OperationWithoutId = { kind: "rotate", before, after };
-          const operation = await withOperationId(operationWithoutId, requirement);
+          const operation = await withOperationId(operationWithoutId, deterministicSeed);
           const proposedOperation: ProposedOperation = { operation, reason: `旋转 ${targetPlacement.displayCode ?? "所选空间单元"}，比较新朝向的空间表现。`, expectedImpact: `朝向由 ${targetPlacement.rotationDeg}° 调整为 ${afterRotation}°。`, risk: "旋转后的占地范围必须继续满足当前布局约束。", evidence: [{ kind: "constraint", label: "目标单元", value: targetPlacement.displayCode ?? "所选空间单元" }], assumptions: [] };
           const evaluation = request.evaluateCandidate ? await request.evaluateCandidate(operation, intentTarget.region) : { valid: true };
           if (!evaluation.valid) {
@@ -286,7 +351,7 @@ export class LocalDecisionProvider implements DecisionProvider {
         operations.push(moveCandidate);
       } else if (isAddIntent && addUnit && candidateCell && context.allowedOperations.includes("add") && context.placements.length < context.constraints.maxPlacedUnits) {
         const placement = {
-          id: await makePlacementId(requirement, addUnit.id, candidateCell.row, candidateCell.col),
+          id: await makePlacementId(deterministicSeed, addUnit.id, candidateCell.row, candidateCell.col),
           spaceUnitId: addUnit.id,
           row: candidateCell.row,
           col: candidateCell.col,
@@ -294,7 +359,7 @@ export class LocalDecisionProvider implements DecisionProvider {
         };
         const operationWithoutId: OperationWithoutId = { kind: "add", placement };
         operations.push({
-          operation: await withOperationId(operationWithoutId, requirement),
+          operation: await withOperationId(operationWithoutId, deterministicSeed),
           reason: wantsGreen ? "在当前可用网格中增加景观单元，提高绿化覆盖。" : `在当前可用网格中新增${addUnit.name.zh}。`,
           expectedImpact: wantsGreen ? "预计提高可用区域的绿化覆盖，同时占用一个网格位置。" : "新增单元将进入候选审阅，接受后才会写入当前方案。",
           risk: "新增单元会改变局部通行和其他空间分析结果。",
@@ -369,6 +434,19 @@ export class LocalDecisionProvider implements DecisionProvider {
       }
     };
     return parseDecisionProposal(proposal);
+  }
+}
+
+export class LocalDecisionProvider implements DecisionProvider {
+  private readonly planner: DeterministicDecisionPlanner;
+
+  constructor(budget: LocalDecisionBudget = LOCAL_DECISION_BUDGET) {
+    this.planner = new DeterministicDecisionPlanner(budget);
+  }
+
+  generate(request: DecisionRequestEnvelope) {
+    const requirement = normalizeRequirement(request.input.normalizedRequirement);
+    return this.planner.generateLocal(request, classifyLocalDecisionIntent(requirement), requirement);
   }
 }
 

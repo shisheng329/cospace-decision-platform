@@ -11,13 +11,13 @@
 
 ## P2.4-2: deterministic planning connection
 
-- [ ] Separate `DecisionLanguageInterpreter` from `DeterministicDecisionPlanner` while preserving explicit local basic parsing.
-- [ ] Build the compact semantic context, `EvidenceCatalog`, and `CapabilityCatalog` from current local facts.
-- [ ] Validate all evidence, claims, display-code, metric, region, and SpaceUnit references before planning.
-- [ ] Implement minimal clarification, mode/executable separation, locally reused planning CTA, protected placements, and default score-degradation assumptions.
-- [ ] Add session-only destructive-intent provenance and six-exchange bounded conversation rules.
-- [ ] Recheck project, Design, revision, fingerprint, and request ID after interpretation and discard stale responses.
-- [ ] Prove identical normalized intent and `DecisionContext` produce identical Proposals.
+- [x] Separate `DecisionLanguageInterpreter` from `DeterministicDecisionPlanner` while preserving explicit local basic parsing.
+- [x] Build the compact semantic context, `EvidenceCatalog`, and `CapabilityCatalog` from current local facts.
+- [x] Validate all evidence, claims, display-code, metric, region, and SpaceUnit references before planning.
+- [x] Implement minimal clarification, mode/executable separation, locally reused planning CTA, protected placements, and default score-degradation assumptions.
+- [x] Add session-only destructive-intent provenance and six-exchange bounded conversation rules.
+- [x] Recheck project, Design, revision, fingerprint, and request ID after interpretation and discard stale responses.
+- [x] Prove identical normalized intent and `DecisionContext` produce identical Proposals.
 
 ## P2.4-3: Studio conversation experience
 

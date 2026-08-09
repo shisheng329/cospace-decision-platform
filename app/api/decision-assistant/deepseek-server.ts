@@ -9,6 +9,7 @@ import {
   parseAssistantDecisionResponse,
   validateAssistantDecisionSemantics
 } from "@/engines/decision-engine/assistant-schema";
+import { applyMinimalClarificationPolicy } from "@/engines/decision-engine/semantic-policy";
 
 const DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions";
 const DEEPSEEK_MODEL = "deepseek-v4-flash";
@@ -133,7 +134,7 @@ export async function interpretDecisionRequest(request: DecisionAssistantRequest
       if (!content) throw new DecisionAssistantValidationError("DeepSeek returned empty content", ["empty content"]);
       try {
         const parsed = parseAssistantDecisionResponse(JSON.parse(content));
-        return validateAssistantDecisionSemantics(parsed, request);
+        return validateAssistantDecisionSemantics(applyMinimalClarificationPolicy(parsed, request), request);
       } catch (error) {
         if (!(error instanceof DecisionAssistantValidationError) && !(error instanceof SyntaxError)) throw error;
         lastValidationError = error;

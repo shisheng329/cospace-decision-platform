@@ -165,6 +165,20 @@ export async function buildDecisionContext(input: DecisionContextBuildInput): Pr
       lockedPlacementIds: placements.filter((placement) => placement.locked).map((placement) => placement.id)
     },
     scoringRuleVersion: input.project.scoringRuleSet.version,
+    evaluation: {
+      overallScore: bundle.evaluationResult.overallScore,
+      dimensions: bundle.evaluationResult.dimensions.map((dimension) => ({
+        dimensionId: dimension.dimensionId,
+        score: dimension.score,
+        indicators: dimension.indicators.map((indicator) => ({
+          indicatorId: indicator.indicatorId,
+          score: indicator.score,
+          rawValue: indicator.rawValue,
+          rawUnit: indicator.rawUnit,
+          status: indicator.status
+        }))
+      }))
+    },
     analysisResults: analysisResults.sort((a, b) => a.layerId.localeCompare(b.layerId))
   };
 

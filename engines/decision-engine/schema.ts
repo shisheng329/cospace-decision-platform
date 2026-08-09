@@ -151,6 +151,20 @@ export const DecisionContextSchema = z.object({
     lockedPlacementIds: z.array(z.string().min(1))
   }),
   scoringRuleVersion: z.string().min(1),
+  evaluation: z.object({
+    overallScore: finiteNumber.nullable(),
+    dimensions: z.array(z.object({
+      dimensionId: z.string().min(1),
+      score: finiteNumber.nullable(),
+      indicators: z.array(z.object({
+        indicatorId: z.string().min(1),
+        score: finiteNumber.nullable(),
+        rawValue: finiteNumber.nullable(),
+        rawUnit: z.string(),
+        status: z.string().min(1)
+      }))
+    }))
+  }).optional(),
   analysisResults: z.array(analysisSummarySchema),
   intentTargetAggregate: targetAggregateSchema.optional()
 });

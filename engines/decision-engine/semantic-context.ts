@@ -1,0 +1,131 @@
+import type {
+  AssistantLocale,
+  DecisionCapabilityCatalogItem,
+  DecisionEvidenceCatalogItem,
+  DeepSeekSemanticContext
+} from "@/domain/decision-assistant";
+import type { DecisionContext } from "@/domain/decision";
+import type { Project } from "@/domain/types";
+
+const analysisLabels: Record<string, { zh: string; en: string }> = {
+  "green-ratio": { zh: "绿化率", en: "Green ratio" },
+  sunlight: { zh: "日照", en: "Sunlight" },
+  wind: { zh: "相对风强", en: "Relative wind strength" },
+  visibility: { zh: "可见性", en: "Visibility" }
+};
+
+function localized(value: { zh: string; en: string }, locale: AssistantLocale) {
+  return locale === "zh" ? value.zh : value.en;
+}
+
+export function buildDecisionCapabilityCatalog(locale: AssistantLocale): DecisionCapabilityCatalogItem[] {
+  const chinese = locale === "zh";
+  return [
+    { capabilityId: "analyze-current-layout", label: chinese ? "分析当前方案" : "Analyze the current layout", description: chinese ? "解释评分、指标和空间分析表现。" : "Explain scores, indicators, and spatial analysis.", supported: true, modes: ["analyze"] },
+    { capabilityId: "interpret-natural-goals", label: chinese ? "理解自然语言目标" : "Interpret natural-language goals", description: chinese ? "将模糊的空间感受转换为明确目标和假设。" : "Turn imprecise spatial concerns into goals and assumptions.", supported: true, modes: ["analyze", "optimize"] },
+    { capabilityId: "plan-layout-adjustments", label: chinese ? "计算布局调整" : "Plan layout adjustments", description: chinese ? "计算新增、移动、旋转和用户明确要求的删除候选。" : "Plan add, move, rotate, and explicitly requested remove Candidates.", supported: true, modes: ["add", "move", "rotate", "remove", "optimize"] },
+    { capabilityId: "protect-placements", label: chinese ? "保护指定对象" : "Protect named placements", description: chinese ? "在多目标调整中保持指定正式代号不变。" : "Keep named formal display codes unchanged during multi-goal planning.", supported: true, modes: ["optimize", "add", "move", "rotate", "remove"] },
+    { capabilityId: "generate-building-form", label: chinese ? "生成建筑形态" : "Generate building form", description: chinese ? "不支持修改模块几何或自由生成建筑形态；可改为计算布局调整。" : "Geometry and free-form building generation are unsupported; layout adjustments can be planned instead.", supported: false, modes: [] }
+  ];
+}
+
+function uniqueById<T>(items: T[], id: (item: T) => string) {
+  return [...new Map(items.map((item) => [id(item), item])).values()];
+}
+
+export function buildDeepSeekSemanticContext(input: {
+  project: Project;
+  context: DecisionContext;
+  locale: AssistantLocale;
+  designName?: string;
+}): DeepSeekSemanticContext {
+  const { project, context, locale } = input;
+  const references = context.placements.flatMap((placement) => {
+    if (!placement.displayCode) return [];
+    const unit = project.spaceUnits.find((candidate) => candidate.id === placement.spaceUnitId);
+    return unit ? [{ displayCode: placement.displayCode, name: localized(unit.name, locale), category: unit.category }] : [];
+  }).sort((left, right) => left.displayCode.localeCompare(right.displayCode));
+  const selectedPlacement = context.placements.find((placement) => placement.id === context.selectedPlacementId);
+  const selectionReference = selectedPlacement?.displayCode ? references.find((reference) => reference.displayCode === selectedPlacement.displayCode) : undefined;
+  const regions = uniqueById([
+    ...(context.targetRegions ?? []).map((region) => ({ regionId: region.id, label: localized(region.name, locale), aliases: [...region.aliases] })),
+    { regionId: "central", label: locale === "zh" ? "中央区域" : "Central region", aliases: locale === "zh" ? ["中央", "中心", "中间"] : ["central", "center", "middle"] },
+    { regionId: "north", label: locale === "zh" ? "北侧" : "North side", aliases: locale === "zh" ? ["北边"] : ["north"] },
+    { regionId: "south", label: locale === "zh" ? "南侧" : "South side", aliases: locale === "zh" ? ["南边"] : ["south"] },
+    { regionId: "east", label: locale === "zh" ? "东侧" : "East side", aliases: locale === "zh" ? ["东边"] : ["east"] },
+    { regionId: "west", label: locale === "zh" ? "西侧" : "West side", aliases: locale === "zh" ? ["西边"] : ["west"] },
+    ...(selectionReference ? [{ regionId: "selected-neighborhood", label: locale === "zh" ? `${selectionReference.displayCode} 附近` : `Near ${selectionReference.displayCode}`, aliases: locale === "zh" ? ["这里", "附近", "周边"] : ["here", "nearby"] }] : [])
+  ], (region) => region.regionId);
+
+  const evidenceCatalog: DecisionEvidenceCatalogItem[] = [];
+  const overall = context.evaluation?.overallScore === null || context.evaluation?.overallScore === undefined ? undefined : {
+    label: locale === "zh" ? "综合评分" : "Overall score",
+    value: context.evaluation.overallScore,
+    evidenceId: "ev_score_overall"
+  };
+  if (overall) evidenceCatalog.push({ evidenceId: overall.evidenceId, kind: "score", label: overall.label, value: overall.value });
+  const dimensions = (context.evaluation?.dimensions ?? []).flatMap((result) => {
+    if (result.score === null) return [];
+    const rule = project.scoringRuleSet.dimensions.find((dimension) => dimension.id === result.dimensionId);
+    const label = rule ? localized(rule.name, locale) : result.dimensionId;
+    const evidenceId = `ev_dimension_${result.dimensionId}`;
+    evidenceCatalog.push({ evidenceId, kind: "dimension", label, value: result.score });
+    return [{ metricId: result.dimensionId, label, value: result.score, evidenceId }];
+  });
+  const indicators = (context.evaluation?.dimensions ?? []).flatMap((dimensionResult) => dimensionResult.indicators.flatMap((result) => {
+    if (result.score === null) return [];
+    const dimension = project.scoringRuleSet.dimensions.find((candidate) => candidate.id === dimensionResult.dimensionId);
+    const rule = dimension?.indicators.find((indicator) => indicator.id === result.indicatorId);
+    const label = rule ? localized(rule.name, locale) : result.indicatorId;
+    const evidenceId = `ev_indicator_${result.indicatorId}`;
+    evidenceCatalog.push({ evidenceId, kind: "indicator", label, value: result.score });
+    return [{ metricId: result.indicatorId, label, value: result.score, evidenceId }];
+  }));
+  const analysis = context.analysisResults.map((result) => {
+    const label = localized(analysisLabels[result.layerId] ?? { zh: result.layerId, en: result.layerId }, locale);
+    const value = result.aggregate?.value ?? null;
+    const unit = result.aggregate?.unit ?? (typeof result.summary.unit === "string" ? result.summary.unit : "");
+    const evidenceId = `ev_analysis_${result.layerId}`;
+    evidenceCatalog.push({ evidenceId, kind: "analysis", label, value, unit, status: result.status });
+    return { metricId: result.layerId, label, value, unit, status: result.status, evidenceId };
+  });
+  if (selectionReference) evidenceCatalog.push({ evidenceId: `ev_selected_${selectionReference.displayCode}`, kind: "selection", label: locale === "zh" ? "当前选中对象" : "Current selection", value: selectionReference.displayCode });
+  evidenceCatalog.push({ evidenceId: "ev_constraint_max_units", kind: "constraint", label: locale === "zh" ? "最大放置数量" : "Maximum placed units", value: context.constraints.maxPlacedUnits, unit: locale === "zh" ? "个" : "units" });
+
+  return {
+    locale,
+    projectName: localized(project.name, locale),
+    designName: input.designName,
+    selection: selectionReference,
+    references,
+    regions,
+    evaluation: { overall, dimensions, indicators },
+    analysis,
+    evidenceCatalog,
+    capabilityCatalog: buildDecisionCapabilityCatalog(locale),
+    availableSpaceUnits: project.spaceUnits.map((unit) => ({
+      projectCode: project.spaceUnitCodeRegistry.codeBySpaceUnitId[unit.id],
+      name: localized(unit.name, locale),
+      category: unit.category
+    })).sort((left, right) => (left.projectCode ?? "").localeCompare(right.projectCode ?? "") || left.name.localeCompare(right.name))
+  };
+}
+
+export function buildCapabilityAnswer(context: DeepSeekSemanticContext) {
+  const supported = context.capabilityCatalog.filter((item) => item.supported).map((item) => item.label);
+  const unsupported = context.capabilityCatalog.filter((item) => !item.supported).map((item) => item.label);
+  const chinese = context.locale === "zh";
+  return {
+    type: "answer" as const,
+    message: chinese
+      ? `我可以${supported.join("、")}。所有可执行调整都会先形成候选方案，由你确认后才修改布局。${unsupported.length ? ` 当前不支持：${unsupported.join("、")}。` : ""}`
+      : `I can ${supported.join(", ")}. Every executable adjustment becomes a Candidate and changes the layout only after your confirmation.${unsupported.length ? ` Currently unsupported: ${unsupported.join(", ")}.` : ""}`,
+    evidenceRefs: [],
+    claims: []
+  };
+}
+
+export function isCapabilityQuestion(message: string) {
+  const normalized = message.trim().toLocaleLowerCase();
+  return ["你能帮我做什么", "我可以输入什么", "你可以怎么帮我", "智能建议可以做什么", "what can you do", "what can i ask", "how can you help"].some((phrase) => normalized.includes(phrase));
+}

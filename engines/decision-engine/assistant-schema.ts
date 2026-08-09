@@ -163,6 +163,11 @@ export function validateAssistantDecisionSemantics(response: AssistantDecisionRe
   }
   const intent = response.type === "intent" ? response.intent : response.type === "clarification" ? response.intentDraft : undefined;
   if (intent) {
+    const supportedModes = new Set(request.semanticContext.capabilityCatalog.filter((item) => item.supported).flatMap((item) => item.modes));
+    if (!supportedModes.has(intent.mode)) issues.push(`unsupported intent mode: ${intent.mode}`);
+    const forbidden = new Set(intent.forbiddenOperations);
+    intent.preferredOperations.forEach((operation) => { if (forbidden.has(operation)) issues.push(`operation is both preferred and forbidden: ${operation}`); });
+    if ((intent.mode === "add" || intent.mode === "move" || intent.mode === "rotate" || intent.mode === "remove") && forbidden.has(intent.mode)) issues.push(`intent mode is forbidden: ${intent.mode}`);
     intent.goals.forEach((goal) => {
       if (!metricIds.has(goal.metricId)) issues.push(`unknown metricId: ${goal.metricId}`);
       if (goal.regionId && !regionIds.has(goal.regionId)) issues.push(`unknown regionId: ${goal.regionId}`);

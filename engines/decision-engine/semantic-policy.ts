@@ -1,0 +1,58 @@
+import type {
+  AssistantDecisionResponse,
+  DecisionAssistantRequestEnvelope,
+  DecisionIntent,
+  DecisionIntentGoal
+} from "@/domain/decision-assistant";
+
+function hasRegion(request: DecisionAssistantRequestEnvelope, regionId: string) {
+  return request.semanticContext.regions.some((region) => region.regionId === regionId);
+}
+
+function explicitAdjustmentRequest(message: string) {
+  return /帮我.*(优化|调整)|请.*(优化|调整)|直接.*(优化|调整)|\b(optimize|adjust)\b/i.test(message);
+}
+
+function inferredGoal(request: DecisionAssistantRequestEnvelope): DecisionIntentGoal | undefined {
+  if (/绿化|绿色|植物|green/i.test(request.message)) return { metricId: "green-ratio", direction: "increase", priority: "primary" };
+  if (/挤|拥挤|开敞|效率|crowded|open|efficien/i.test(request.message)) return { metricId: "spatial-efficiency", direction: "increase", priority: "primary" };
+  return undefined;
+}
+
+function inferSafeRegion(request: DecisionAssistantRequestEnvelope) {
+  if (/中间|中央|中心|middle|central|center/i.test(request.message) && hasRegion(request, "central")) {
+    return { regionId: "central", description: "“中间”按当前场地的中央区域理解。" };
+  }
+  if (/这里|附近|周边|\bhere\b|nearby/i.test(request.message) && request.semanticContext.selection && hasRegion(request, "selected-neighborhood")) {
+    return { regionId: "selected-neighborhood", description: `“这里”按当前选中对象 ${request.semanticContext.selection.displayCode} 附近理解。` };
+  }
+  return undefined;
+}
+
+export function applyMinimalClarificationPolicy(response: AssistantDecisionResponse, request: DecisionAssistantRequestEnvelope): AssistantDecisionResponse {
+  if (response.type !== "clarification") return response;
+  const inferredRegion = inferSafeRegion(request);
+  const goal = inferredGoal(request);
+  if (!inferredRegion || (!response.intentDraft && !goal)) return response;
+  const draft: DecisionIntent = response.intentDraft ?? {
+    mode: "optimize",
+    goals: goal ? [goal] : [],
+    regionIds: [],
+    referencedDisplayCodes: [],
+    protectedDisplayCodes: [],
+    forbiddenOperations: ["remove"],
+    preferredOperations: [goal?.metricId === "green-ratio" ? "add" : "move"],
+    maxOverallScoreDecrease: 3,
+    spaceUnitReferences: []
+  };
+  const goals = draft.goals.length > 0 ? draft.goals.map((item, index) => index === 0 && !item.regionId ? { ...item, regionId: inferredRegion.regionId } : item) : goal ? [{ ...goal, regionId: inferredRegion.regionId }] : [];
+  return {
+    type: "intent",
+    message: response.message,
+    executableRequested: explicitAdjustmentRequest(request.message),
+    evidenceRefs: [],
+    claims: [],
+    assumptions: [...response.assumptions, { description: inferredRegion.description, requiresConfirmation: false }],
+    intent: { ...draft, goals, regionIds: draft.regionIds.length > 0 ? draft.regionIds : [inferredRegion.regionId] }
+  };
+}

@@ -147,3 +147,12 @@ export type DecisionAssistantApiFailure = {
     message: string;
   };
 };
+
+export type DestructiveIntentState = {
+  operation: "remove";
+  sourceUserTurnId: string;
+  sourceUserMessage: string;
+  targetPendingConfirmation: boolean;
+  confirmedTargetCode?: string;
+  confirmedByUserTurnId?: string;
+};

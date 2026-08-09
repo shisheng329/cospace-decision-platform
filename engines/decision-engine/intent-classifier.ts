@@ -5,6 +5,7 @@ export type LocalDecisionIntent =
   | { kind: "move" }
   | { kind: "add" }
   | { kind: "green-optimize" }
+  | { kind: "optimize" }
   | { kind: "clarification" };
 
 function includesAny(value: string, words: readonly string[]) {

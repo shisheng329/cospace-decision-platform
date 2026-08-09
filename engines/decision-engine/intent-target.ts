@@ -1,4 +1,5 @@
 import type { DecisionContext, IntentTargetAggregate, TargetRegionSnapshot } from "@/domain/decision";
+import type { DecisionIntent } from "@/domain/decision-assistant";
 
 export type IntentTargetResolution = {
   aggregate?: IntentTargetAggregate;
@@ -130,6 +131,44 @@ export function resolveIntentTarget(context: DecisionContext, requirement: strin
     const cells = targetNeighborhood(surfaces, placement.row, placement.col, radius);
     if (cells.length === 0) return { cells: [], issueKind: "region_unavailable", clarification: "目标单元周边没有可分析网格。" };
     return finish(context, { targetType: requestedCode ? "space-unit" : "selected-placement", label: requestedCode ? `${requestedCode} 周边` : "当前选中对象周边", source: "geometry", cells });
+  }
+  return { cells: [] };
+}
+
+export function resolveDecisionIntentTarget(context: DecisionContext, intent: DecisionIntent): IntentTargetResolution {
+  const surfaces = stableCells(context.grid.surfaces.filter((cell) => cell.analysisEnabled && cell.surface !== "outside").map(({ row, col }) => ({ row, col })));
+  const validKeys = new Set(surfaces.map((cell) => cellKey(cell.row, cell.col)));
+  const requestedRegionId = intent.regionIds[0] ?? intent.goals.find((goal) => goal.regionId)?.regionId;
+  if (requestedRegionId) {
+    const named = [...(context.targetRegions ?? [])]
+      .sort((left, right) => (left.source === right.source ? left.id.localeCompare(right.id) : left.source === "project" ? -1 : 1))
+      .find((region) => region.id === requestedRegionId);
+    if (named) {
+      const cells = named.cells.filter((cell) => validKeys.has(cellKey(cell.row, cell.col)));
+      if (cells.length === 0) return { cells: [], issueKind: "region_unavailable", clarification: `目标区域“${named.name.zh}”没有可分析网格。` };
+      return finish(context, { targetType: "direction", label: named.name.zh, source: named.source, cells });
+    }
+    if (requestedRegionId === "central") {
+      if (surfaces.length === 0) return { cells: [], issueKind: "region_unavailable", clarification: "当前场地没有可用于中央区域分析的网格。" };
+      return finish(context, { targetType: "central", label: "中央区域", source: "geometry", cells: centralCells(surfaces) });
+    }
+    const directions: Record<string, "北侧" | "南侧" | "东侧" | "西侧"> = { north: "北侧", south: "南侧", east: "东侧", west: "西侧" };
+    const direction = directions[requestedRegionId];
+    if (direction) {
+      if (surfaces.length === 0) return { cells: [], issueKind: "region_unavailable", clarification: `当前场地没有可用于${direction}分析的网格。` };
+      return finish(context, { targetType: "direction", label: direction, source: "geometry", cells: directionCells(surfaces, direction, context.grid.northAngleDeg) });
+    }
+    if (requestedRegionId === "entrance") return { cells: [], issueKind: "clarification", clarification: "当前项目没有可信的入口数据，请指定其他空间范围。" };
+    const neighborhoodCode = requestedRegionId.startsWith("near-") ? requestedRegionId.slice(5).toLocaleUpperCase() : undefined;
+    const selected = requestedRegionId === "selected-neighborhood"
+      ? context.placements.find((placement) => placement.id === context.selectedPlacementId)
+      : neighborhoodCode ? context.placements.find((placement) => placement.displayCode === neighborhoodCode) : undefined;
+    if (selected) {
+      const radius = Math.max(1, Math.ceil(10 / context.grid.cellSizeM));
+      const cells = targetNeighborhood(surfaces, selected.row, selected.col, radius);
+      if (cells.length === 0) return { cells: [], issueKind: "region_unavailable", clarification: "目标单元周边没有可分析网格。" };
+      return finish(context, { targetType: neighborhoodCode ? "space-unit" : "selected-placement", label: neighborhoodCode ? `${neighborhoodCode} 周边` : "当前选中对象周边", source: "geometry", cells });
+    }
   }
   return { cells: [] };
 }

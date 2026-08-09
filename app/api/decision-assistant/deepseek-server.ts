@@ -10,6 +10,7 @@ import {
   validateAssistantDecisionSemantics
 } from "@/engines/decision-engine/assistant-schema";
 import { applyMinimalClarificationPolicy } from "@/engines/decision-engine/semantic-policy";
+import type { DecisionModelProvider, DecisionModelProviderCapabilities, DecisionModelProviderRequestOptions } from "@/engines/decision-engine/model-provider";
 
 const DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions";
 const DEEPSEEK_MODEL = "deepseek-v4-flash";
@@ -18,6 +19,18 @@ type FetchLike = typeof fetch;
 type InterpreterOptions = {
   apiKey: string;
   signal?: AbortSignal;
+  fetchImpl?: FetchLike;
+  totalBudgetMs?: number;
+  firstAttemptMaxMs?: number;
+  now?: () => number;
+};
+
+export type OpenAICompatibleDecisionProviderProfile = {
+  providerId: string;
+  modelId: string;
+  baseUrl: string;
+  apiKey: string;
+  capabilities: DecisionModelProviderCapabilities;
   fetchImpl?: FetchLike;
   totalBudgetMs?: number;
   firstAttemptMaxMs?: number;
@@ -82,19 +95,38 @@ function compactRepairIssues(error: unknown) {
   return ["empty content"];
 }
 
-function modelRequestBody(request: DecisionAssistantRequestEnvelope, repairIssues: string[]) {
+function completionEndpoint(baseUrl: string) {
+  const normalized = baseUrl.replace(/\/+$/, "");
+  return normalized.endsWith("/chat/completions") ? normalized : `${normalized}/chat/completions`;
+}
+
+function modelRequestBody(request: DecisionAssistantRequestEnvelope, repairIssues: string[], profile: Pick<OpenAICompatibleDecisionProviderProfile, "modelId" | "capabilities">) {
+  const promptMessages = buildDecisionInterpreterMessages(request, repairIssues);
+  const messages = profile.capabilities.supportsSystemPrompt
+    ? promptMessages
+    : promptMessages.map((message, index) => index === 0 && message.role === "system"
+      ? { role: "user" as const, content: `Provider instructions:\n${message.content}` }
+      : message);
   return {
-    model: DEEPSEEK_MODEL,
-    messages: buildDecisionInterpreterMessages(request, repairIssues),
-    response_format: { type: "json_object" },
-    thinking: { type: "disabled" },
+    model: profile.modelId,
+    messages,
+    ...(profile.capabilities.supportsJsonMode ? { response_format: { type: "json_object" } } : {}),
+    ...(profile.capabilities.supportsThinkingControl ? { thinking: { type: "disabled" } } : {}),
     stream: false,
     temperature: 0,
     max_tokens: 1200
   };
 }
 
-export async function interpretDecisionRequest(request: DecisionAssistantRequestEnvelope, options: InterpreterOptions): Promise<AssistantDecisionResponse> {
+async function interpretWithProfile(request: DecisionAssistantRequestEnvelope, profile: OpenAICompatibleDecisionProviderProfile, signal?: AbortSignal): Promise<AssistantDecisionResponse> {
+  const options: InterpreterOptions = {
+    apiKey: profile.apiKey,
+    signal,
+    fetchImpl: profile.fetchImpl,
+    totalBudgetMs: profile.totalBudgetMs,
+    firstAttemptMaxMs: profile.firstAttemptMaxMs,
+    now: profile.now
+  };
   const fetchImpl = options.fetchImpl ?? fetch;
   const now = options.now ?? Date.now;
   const totalBudgetMs = options.totalBudgetMs ?? 25_000;
@@ -110,10 +142,10 @@ export async function interpretDecisionRequest(request: DecisionAssistantRequest
     const attemptBudget = Math.max(1, attempt === 0 ? Math.min(firstAttemptMaxMs, remaining) : remaining);
     const attemptSignal = createAttemptSignal(options.signal, attemptBudget);
     try {
-      const response = await fetchImpl(DEEPSEEK_ENDPOINT, {
+      const response = await fetchImpl(completionEndpoint(profile.baseUrl), {
         method: "POST",
         headers: { Authorization: `Bearer ${options.apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify(modelRequestBody(request, repairIssues)),
+        body: JSON.stringify(modelRequestBody(request, repairIssues, profile)),
         signal: attemptSignal.signal
       });
       if (!response.ok) {
@@ -131,12 +163,15 @@ export async function interpretDecisionRequest(request: DecisionAssistantRequest
       }
       const payload = await response.json() as DeepSeekPayload;
       const content = payload.choices?.[0]?.message?.content?.trim();
-      if (!content) throw new DecisionAssistantValidationError("DeepSeek returned empty content", ["empty content"]);
+      if (!content) throw new DecisionAssistantValidationError("Decision model returned empty content", ["empty content"]);
       try {
         const parsed = parseAssistantDecisionResponse(JSON.parse(content));
         return validateAssistantDecisionSemantics(applyMinimalClarificationPolicy(parsed, request), request);
       } catch (error) {
         if (!(error instanceof DecisionAssistantValidationError) && !(error instanceof SyntaxError)) throw error;
+        if (!profile.capabilities.supportsStructuredRepair) {
+          throw new DecisionAssistantServiceError("invalid_response", "validation", error.message);
+        }
         lastValidationError = error;
         repairIssues = compactRepairIssues(error);
       }
@@ -147,6 +182,9 @@ export async function interpretDecisionRequest(request: DecisionAssistantRequest
       }
       if (error instanceof DecisionAssistantServiceError) throw error;
       if (error instanceof DecisionAssistantValidationError || error instanceof SyntaxError) {
+        if (!profile.capabilities.supportsStructuredRepair) {
+          throw new DecisionAssistantServiceError("invalid_response", "validation", error.message);
+        }
         lastValidationError = error;
         repairIssues = compactRepairIssues(error);
       } else {
@@ -161,6 +199,63 @@ export async function interpretDecisionRequest(request: DecisionAssistantRequest
     "validation",
     lastValidationError instanceof Error ? lastValidationError.message : "Decision assistant returned an invalid response"
   );
+}
+
+export class OpenAICompatibleDecisionProvider implements DecisionModelProvider {
+  readonly providerId: string;
+  readonly modelId: string;
+  readonly capabilities: DecisionModelProviderCapabilities;
+
+  constructor(private readonly profile: OpenAICompatibleDecisionProviderProfile) {
+    this.providerId = profile.providerId;
+    this.modelId = profile.modelId;
+    this.capabilities = profile.capabilities;
+  }
+
+  interpretTurn(request: DecisionAssistantRequestEnvelope, options: DecisionModelProviderRequestOptions = {}) {
+    return interpretWithProfile(request, this.profile, options.signal);
+  }
+}
+
+const deepSeekCapabilities: DecisionModelProviderCapabilities = {
+  supportsJsonMode: true,
+  supportsThinkingControl: true,
+  supportsSystemPrompt: true,
+  supportsStructuredRepair: true
+};
+
+export function createConfiguredDecisionProvider(environment: NodeJS.ProcessEnv = process.env) {
+  const providerId = environment.DECISION_ASSISTANT_PROVIDER?.trim() || "deepseek";
+  const modelId = environment.DECISION_ASSISTANT_MODEL?.trim() || (providerId === "deepseek" ? DEEPSEEK_MODEL : "");
+  const baseUrl = environment.DECISION_ASSISTANT_BASE_URL?.trim() || (providerId === "deepseek" ? "https://api.deepseek.com" : "");
+  const apiKey = environment.DECISION_ASSISTANT_API_KEY?.trim() || (providerId === "deepseek" ? environment.DEEPSEEK_API_KEY?.trim() : undefined);
+  if (!modelId || !baseUrl || !apiKey) return undefined;
+  return new OpenAICompatibleDecisionProvider({
+    providerId,
+    modelId,
+    baseUrl,
+    apiKey,
+    capabilities: providerId === "deepseek" ? deepSeekCapabilities : {
+      supportsJsonMode: true,
+      supportsThinkingControl: false,
+      supportsSystemPrompt: true,
+      supportsStructuredRepair: true
+    }
+  });
+}
+
+export async function interpretDecisionRequest(request: DecisionAssistantRequestEnvelope, options: InterpreterOptions): Promise<AssistantDecisionResponse> {
+  return interpretWithProfile(request, {
+    providerId: "deepseek",
+    modelId: DEEPSEEK_MODEL,
+    baseUrl: "https://api.deepseek.com",
+    apiKey: options.apiKey,
+    capabilities: deepSeekCapabilities,
+    fetchImpl: options.fetchImpl,
+    totalBudgetMs: options.totalBudgetMs,
+    firstAttemptMaxMs: options.firstAttemptMaxMs,
+    now: options.now
+  }, options.signal);
 }
 
 export const decisionInterpreterRuntime = {

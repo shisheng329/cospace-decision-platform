@@ -27,6 +27,24 @@ export function assistantRequestFixture(overrides: Partial<DecisionAssistantRequ
         { evidenceId: "ev_dimension_spatial", kind: "dimension", label: "空间效率", value: 55 },
         { evidenceId: "ev_green_central", kind: "analysis", label: "中央区域绿化率", value: 32, unit: "%" }
       ],
+      metricCatalog: [
+        {
+          metricId: "spatial-efficiency",
+          label: "空间效率",
+          aliases: ["空间效率", "拥挤"],
+          valueBasis: "score",
+          objectiveKind: "score-optimize",
+          planningSupport: "composite"
+        },
+        {
+          metricId: "green-ratio",
+          label: "绿化率",
+          aliases: ["绿化率", "绿化"],
+          valueBasis: "analysis",
+          objectiveKind: "maximize",
+          planningSupport: "actionable"
+        }
+      ],
       capabilityCatalog: [{ capabilityId: "layout-adjustment", label: "布局调整", description: "新增、移动、旋转和明确删除空间单元", supported: true, modes: ["analyze", "optimize", "add", "move", "rotate", "remove"] }],
       availableSpaceUnits: [{ projectCode: "A", name: "学习与活动空间", category: "building" }]
     },

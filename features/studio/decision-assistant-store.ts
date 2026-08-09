@@ -6,6 +6,7 @@ import type {
   AssistantDecisionResponse,
   AssistantLocale,
   DecisionAssistantRequestEnvelope,
+  DecisionAssistantTimelineEntry,
   DecisionConversationMessage,
   DecisionEvidenceCatalogItem,
   DecisionIntent,
@@ -20,7 +21,7 @@ import { generateDecisionInsights } from "@/engines/decision-engine/insights";
 import { LocalDecisionProvider, normalizeRequirement } from "@/engines/decision-engine/local-provider";
 import { getDecisionCryptoReadiness } from "@/engines/decision-engine/fingerprint";
 import { applyLayoutTransaction, createLayoutTransaction } from "@/engines/layout-operation-engine";
-import { buildDeepSeekSemanticContext } from "@/engines/decision-engine/semantic-context";
+import { buildDecisionAssistantSemanticContext } from "@/engines/decision-engine/semantic-context";
 import { RemoteDecisionLanguageInterpreter, DecisionLanguageInterpreterError } from "@/engines/decision-engine/language-interpreter";
 import {
   DecisionAssistantSession,
@@ -30,6 +31,8 @@ import {
   type DecisionAssistantSessionResult
 } from "@/engines/decision-engine/assistant-session";
 import { appendConversationExchange } from "@/engines/decision-engine/conversation-policy";
+import { decisionMetricObservations, decisionScoreDeltas } from "@/engines/decision-engine/metric-evaluation";
+import type { LocalCandidateConversationSummary } from "@/engines/decision-engine/conversation-router";
 
 export type InsightRequestInput = {
   beforePlacedUnits: PlacedSpaceUnit[];
@@ -57,6 +60,7 @@ type ProposalRequestInput = {
   selectedSpaceUnitId?: string;
   locale?: AssistantLocale;
   designName?: string;
+  activeCandidate?: LocalCandidateConversationSummary;
   isCurrent?: () => boolean;
 };
 
@@ -79,6 +83,7 @@ type AssistantState = {
   assistantResponse?: AssistantDecisionResponse;
   assistantEvidenceCatalog: DecisionEvidenceCatalogItem[];
   conversation: DecisionConversationMessage[];
+  timeline: DecisionAssistantTimelineEntry[];
   retainedIntent?: DecisionIntent;
   retainedIntentBaseline?: DecisionAssistantRequestIdentity;
   retainedIntentRequirement?: string;
@@ -87,6 +92,7 @@ type AssistantState = {
   setProposalInput: (value: string) => void;
   setInterpreterMode: (mode: "natural" | "basic") => void;
   clearConversation: () => void;
+  appendCandidateReference: (candidateId: string, resumed?: boolean, content?: string) => void;
   clearProposal: () => void;
   restoreProposal: (proposal: DecisionProposal) => void;
   cancelProposal: () => void;
@@ -131,38 +137,52 @@ function productFailureMessage(phase: "proposal" | "insight") {
 }
 
 function createPlannerRequest(input: ProposalRequestInput, bundle: DecisionContextBundle, requestId: string, requestedAt: string, controller: AbortController): DecisionRequestEnvelope {
+  const evaluateOperations = async (operations: import("@/domain/layout").LayoutOperation[], targetRegion?: import("@/domain/decision").TargetRegionSnapshot) => {
+    const applied = applyLayoutTransaction(input.project, input.placedUnits, createLayoutTransaction("Evaluate decision plan", operations, "candidate"));
+    if (!applied.ok) return { valid: false, globalDeltas: {}, targetDeltas: {}, scoreDeltas: {}, metricObservations: {} };
+    const projected = await buildDecisionContext({ project: input.project, placedUnits: applied.placedUnits, workingRevisionId: `${input.workingRevisionId}:candidate-evaluation`, designId: input.designId, analysisState: input.analysisState, signal: controller.signal });
+    const currentByLayer = new Map(bundle.context.analysisResults.map((result) => [result.layerId, result.aggregate?.value ?? null]));
+    const globalDeltas = Object.fromEntries(projected.context.analysisResults.map((result) => {
+      const before = currentByLayer.get(result.layerId) ?? null;
+      const after = result.aggregate?.value ?? null;
+      return [result.layerId, before !== null && after !== null ? after - before : null];
+    }));
+    const targetDeltas = targetRegion ? (() => {
+      const beforeTarget = buildIntentTargetAggregate(bundle.context, targetRegion);
+      const afterTarget = buildIntentTargetAggregate(projected.context, targetRegion);
+      const layerIds = new Set([...Object.keys(beforeTarget.layers), ...Object.keys(afterTarget.layers)]);
+      return Object.fromEntries([...layerIds].map((layerId) => {
+        const before = beforeTarget.layers[layerId]?.value ?? null;
+        const after = afterTarget.layers[layerId]?.value ?? null;
+        return [layerId, before !== null && after !== null ? after - before : null];
+      }));
+    })() : {};
+    return {
+      valid: true,
+      globalDeltas,
+      targetDeltas,
+      scoreDeltas: decisionScoreDeltas(bundle.context, projected.context),
+      metricObservations: decisionMetricObservations(bundle.context, projected.context, targetRegion)
+    };
+  };
   return {
     requestId,
     requestedAt,
     signal: controller.signal,
     input: { context: bundle.context, normalizedRequirement: "structured-intent" },
-    evaluateCandidate: async (operation, targetRegion) => {
-      const applied = applyLayoutTransaction(input.project, input.placedUnits, createLayoutTransaction("Evaluate decision candidate", [operation], "candidate"));
-      if (!applied.ok) return { valid: false, globalDeltas: {}, targetDeltas: {}, scoreDeltas: {} };
-      const projected = await buildDecisionContext({ project: input.project, placedUnits: applied.placedUnits, workingRevisionId: `${input.workingRevisionId}:candidate-evaluation`, designId: input.designId, analysisState: input.analysisState, signal: controller.signal });
-      const currentByLayer = new Map(bundle.context.analysisResults.map((result) => [result.layerId, result.aggregate?.value ?? null]));
-      const globalDeltas = Object.fromEntries(projected.context.analysisResults.map((result) => {
-        const before = currentByLayer.get(result.layerId) ?? null;
-        const after = result.aggregate?.value ?? null;
-        return [result.layerId, before !== null && after !== null ? after - before : null];
-      }));
-      const targetDeltas = targetRegion ? (() => {
-        const beforeTarget = buildIntentTargetAggregate(bundle.context, targetRegion);
-        const afterTarget = buildIntentTargetAggregate(projected.context, targetRegion);
-        const layerIds = new Set([...Object.keys(beforeTarget.layers), ...Object.keys(afterTarget.layers)]);
-        return Object.fromEntries([...layerIds].map((layerId) => {
-          const before = beforeTarget.layers[layerId]?.value ?? null;
-          const after = afterTarget.layers[layerId]?.value ?? null;
-          return [layerId, before !== null && after !== null ? after - before : null];
-        }));
-      })() : {};
-      return { valid: true, globalDeltas, targetDeltas, scoreDeltas: decisionEvaluationDeltas(bundle.context, projected.context) };
-    }
+    evaluateCandidate: (operation, targetRegion) => evaluateOperations([operation], targetRegion),
+    evaluatePlan: evaluateOperations
   };
 }
 
 function assistantMessage(response: AssistantDecisionResponse) {
   return response.message.slice(0, 1000);
+}
+
+const TIMELINE_LIMIT = 100;
+
+function appendTimeline(current: DecisionAssistantTimelineEntry[], ...entries: DecisionAssistantTimelineEntry[]) {
+  return [...current, ...entries].slice(-TIMELINE_LIMIT);
 }
 
 export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
@@ -181,6 +201,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
   assistantResponse: undefined,
   assistantEvidenceCatalog: [],
   conversation: [],
+  timeline: [],
   retainedIntent: undefined,
   retainedIntentBaseline: undefined,
   retainedIntentRequirement: undefined,
@@ -196,6 +217,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       assistantResponse: undefined,
       assistantEvidenceCatalog: [],
       conversation: [],
+      timeline: [],
       retainedIntent: undefined,
       retainedIntentBaseline: undefined,
       retainedIntentRequirement: undefined,
@@ -206,6 +228,17 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       proposalStatus: "idle",
       proposalError: undefined
     });
+  },
+  appendCandidateReference: (candidateId, resumed = false, content) => {
+    if (get().timeline.some((entry) => entry.candidateId === candidateId && (entry.kind === "candidate" || entry.kind === "resumed-candidate"))) return;
+    set({ timeline: appendTimeline(get().timeline, {
+      entryId: `${resumed ? "resumed" : "candidate"}-${candidateId}`,
+      kind: resumed ? "resumed-candidate" : "candidate",
+      role: "assistant",
+      content: content ?? (resumed ? "你有一组尚未处理的调整方案。" : "我已经根据当前目标生成了可比较的调整方案。"),
+      createdAt: new Date().toISOString(),
+      candidateId
+    }) });
   },
   clearProposal: () => set({ proposal: undefined, proposalStatus: "idle", proposalError: undefined }),
   restoreProposal: (proposal) => set({ proposal, proposalStatus: "ready", proposalError: undefined }),
@@ -243,11 +276,11 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       proposalStatus: assistantRequestWasActive ? "error" : "idle",
       proposalError: assistantRequestWasActive ? "方案已更新，请重新生成建议。" : undefined,
       interactionStatus: assistantRequestWasActive ? "error" : "idle",
-      assistantResponse: undefined,
-      assistantEvidenceCatalog: [],
-      retainedIntent: undefined,
-      retainedIntentBaseline: undefined,
-      retainedIntentRequirement: undefined,
+      assistantResponse: assistantRequestWasActive ? undefined : get().assistantResponse,
+      assistantEvidenceCatalog: assistantRequestWasActive ? [] : get().assistantEvidenceCatalog,
+      retainedIntent: assistantRequestWasActive ? undefined : get().retainedIntent,
+      retainedIntentBaseline: assistantRequestWasActive ? undefined : get().retainedIntentBaseline,
+      retainedIntentRequirement: assistantRequestWasActive ? undefined : get().retainedIntentRequirement,
       destructiveIntentState: undefined
     });
   },
@@ -330,6 +363,14 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       set({ interactionStatus: "error", proposalStatus: "error", proposalError: "请描述你想了解或调整的空间问题。" });
       return undefined;
     }
+    const userEntry: DecisionAssistantTimelineEntry = {
+      entryId: `${requestId}-user-entry`,
+      kind: "user",
+      role: "user",
+      content: message,
+      createdAt: requestedAt,
+      requestId
+    };
     set({
       interactionStatus: get().interpreterMode === "natural" ? "interpreting" : "planning",
       proposalStatus: "calculating",
@@ -337,7 +378,8 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       proposal: undefined,
       assistantResponse: undefined,
       assistantEvidenceCatalog: [],
-      modelUnavailable: false
+      modelUnavailable: false,
+      timeline: appendTimeline(get().timeline, userEntry)
     });
     try {
       const bundle = await buildDecisionContext({
@@ -351,7 +393,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         signal: controller.signal
       });
       if (controller.signal.aborted || (input.isCurrent && !input.isCurrent())) return undefined;
-      const semanticContext = buildDeepSeekSemanticContext({
+      const semanticContext = buildDecisionAssistantSemanticContext({
         project: input.project,
         context: bundle.context,
         locale: input.locale ?? "zh",
@@ -399,6 +441,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
           plannerRequest,
           userTurnId: `${requestId}-user`,
           previousDestructiveIntentState: get().destructiveIntentState,
+          activeCandidate: input.activeCandidate,
           getCurrentIdentity
         });
       }
@@ -412,6 +455,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         assistantResponse: result.response,
         assistantEvidenceCatalog: semanticContext.evidenceCatalog,
         conversation,
+        proposalInput: "",
         proposal: result.proposal,
         proposalStatus: result.proposal ? "ready" : "idle",
         proposalError: undefined,
@@ -420,7 +464,15 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         retainedIntentBaseline: result.retainedIntent ? baseline : undefined,
         retainedIntentRequirement: result.retainedIntent ? message : undefined,
         destructiveIntentState: result.destructiveIntentState,
-        modelUnavailable: false
+        modelUnavailable: false,
+        timeline: appendTimeline(get().timeline, {
+          entryId: `${requestId}-assistant-entry`,
+          kind: "assistant",
+          role: "assistant",
+          content: assistantMessage(result.response),
+          createdAt: new Date().toISOString(),
+          requestId
+        })
       });
       return result;
     } catch (error) {
@@ -436,7 +488,15 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         modelUnavailable: unavailable,
         retainedIntent: undefined,
         retainedIntentBaseline: undefined,
-        retainedIntentRequirement: undefined
+        retainedIntentRequirement: undefined,
+        timeline: appendTimeline(get().timeline, {
+          entryId: `${requestId}-error-entry`,
+          kind: "error",
+          role: "system",
+          content: stale ? "方案已更新，请重新生成建议。" : unavailable ? error.message : productFailureMessage("proposal"),
+          createdAt: new Date().toISOString(),
+          requestId
+        })
       });
       return undefined;
     }

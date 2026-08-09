@@ -52,3 +52,39 @@ The browser SHALL call only the CoSpace decision-assistant route. DeepSeek crede
 - **WHEN** Studio submits natural-language input
 - **THEN** no browser request is sent directly to `api.deepseek.com`
 - **AND** Console, page errors, and unexpected network requests remain absent in the mocked E2E path.
+
+### Requirement: The Assistant is one continuous Conversation Timeline
+
+The Studio SHALL render one `智能助手` header, a chronological scrollable Conversation Timeline, and a sticky composer. Replies, goal understanding, feasibility, clarification, Insights, Candidate option references, completion, and errors SHALL appear in that timeline rather than separate result regions.
+
+#### Scenario: A user sends a message
+
+- **WHEN** the user submits a turn
+- **THEN** the user message appears immediately in chronological order
+- **AND** the Assistant response follows it without duplicating the module title or result.
+
+#### Scenario: A Candidate option is shown
+
+- **WHEN** planning creates one or more Candidate options
+- **THEN** the timeline renders Candidate cards by Candidate and option reference
+- **AND** Candidate repository state remains the sole formal authority.
+
+### Requirement: Conversation recovery does not fabricate history
+
+Conversation SHALL remain session-only and bounded to 100 visible entries. A persisted active Candidate SHALL remain reachable after refresh even though prior chat text is not restored.
+
+#### Scenario: Studio reloads with an active Candidate
+
+- **WHEN** the new session timeline is empty and an active Candidate exists
+- **THEN** Studio adds a non-persisted resumed-Candidate message and renders the current options
+- **AND** it does not recreate historical user or Assistant text.
+
+### Requirement: Composer and examples preserve workspace usability
+
+The composer SHALL remain sticky at the bottom, preserve native text selection, and show at most two locally generated example prompts. New messages SHALL auto-scroll only while the user is already near the bottom.
+
+#### Scenario: The user reads older messages
+
+- **WHEN** a new response arrives while the user has scrolled upward
+- **THEN** the timeline does not force the viewport to the bottom
+- **AND** a lightweight new-message control is offered.

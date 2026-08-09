@@ -6,20 +6,48 @@ P2.4 adds one semantic boundary without weakening the P2 execution boundary:
 
 ```text
 user language
-  -> DecisionLanguageInterpreter
-  -> validated AssistantDecisionResponse / DecisionIntent
-  -> DeterministicDecisionPlanner + existing analysis and validators
-  -> DecisionProposal
-  -> Candidate
+  -> LocalConversationFastPath or DecisionModelProvider
+  -> validated AssistantTurnIntent / SemanticDecisionIntent
+  -> ConversationOrchestrator
+  -> GoalGrounder + MetricCatalog
+  -> FeasibilityAnalyzer + PlanningStrategyRegistry
+  -> bounded CandidateOption evaluation and ranking
+  -> DecisionProposal / Candidate
   -> explicit user acceptance
   -> LayoutTransaction
 ```
 
-`domain/` owns the request, response, intent, evidence, assumption, capability, and conversation contracts. `engines/decision-engine/` owns semantic-context construction, validation, local basic interpretation, deterministic planning, and destructive/stale policy. `app/api/decision-assistant/route.ts` owns the server-only DeepSeek transport. `features/studio/` owns conversation presentation and orchestration. Repository and layout transaction responsibilities do not move.
+`domain/` owns the request, response, semantic and grounded intent, metric, option, evidence, assumption, capability, provider, and conversation contracts. `engines/decision-engine/` owns semantic-context construction, validation, local fast routing, goal grounding, feasibility, deterministic strategies, ranking, and destructive/stale policy. `app/api/decision-assistant/route.ts` owns the server-only provider registry and transport. `features/studio/` owns the session timeline and orchestration. Repository and layout transaction responsibilities do not move.
 
-## Server-only DeepSeek boundary
+## Metric grounding and objective semantics
 
-The route uses Node 22 native `fetch` and `DEEPSEEK_API_KEY` only on the server. It calls `https://api.deepseek.com/chat/completions` with `deepseek-v4-flash`, non-streaming JSON Output, `thinking: { type: "disabled" }`, `temperature: 0`, and `max_tokens: 1200`. No OpenAI-compatible SDK is added.
+`MetricCatalog` is the single semantic source for plannable dimensions, indicators, analysis layers, and geometry-derived goals. Entries declare business names and aliases, raw/score value basis, domain and unit, objective semantics (`maximize`, `minimize`, `toward-target`, `within-range`, or `score-optimize`), dependency metadata, evidence mapping, planning support, and operation sensitivity. Composite dimensions decompose through their actual scoring-rule children; an unreliable decomposition is analyze-only.
+
+An `ExplicitMetricAnchorValidator` extracts unambiguous catalog aliases from the user turn and rejects or repairs a provider response that omits or substitutes them. `GoalGrounder` binds the validated semantic intent to a `GroundedGoalSet` containing primary and secondary goals, hard and soft constraints, protected objects, operation preferences, and assumptions. Generic language such as “improve wind” follows the configured score or target objective and never assumes that a raw value should simply increase.
+
+## Feasibility, strategies, and Candidate options
+
+Before search, `FeasibilityAnalyzer` intersects grounded goals, allowed user operations, operation sensitivity, locked/protected objects, capacity, and legal geometry. An empty intersection returns a truthful explanation or alternative goal rather than an unrelated Candidate.
+
+`PlanningStrategyRegistry` selects bounded Add, Relocation, Rotation, ExplicitRemoval, and Combined strategies from grounded goals rather than user phrases. Combined search has maximum depth two and runs only when no legal single-step option satisfies every primary goal. The shared budget remains 24 lightweight candidates and at most 12 full evaluations, including at most eight single-step and four two-step evaluations.
+
+`CandidateOption` is a mutually exclusive complete plan containing one or two unique operation references plus local `GoalSatisfaction` results. Ranking applies hard constraints, satisfaction of primary goals, normalized primary deltas, secondary satisfaction and deltas, overall/dimension safety, then stable operation and coordinate tie-breaks. `operationStatuses` remains the only persisted status authority; option state is derived. Accepting one option persists all its operations as one transaction and one Undo entry, while other option operations become terminal with an explicit reason.
+
+## Provider abstraction and conversation routing
+
+The Agent core depends on `DecisionModelProvider`, `DecisionModelProviderRegistry`, and declared provider capabilities, not on DeepSeek request details. The generic OpenAI-compatible adapter owns JSON mode, optional thinking control, system messages, repair behavior, base URL, and model configuration. The DeepSeek preset remains backward compatible with `DEEPSEEK_API_KEY`, while server-only `DECISION_ASSISTANT_*` configuration can replace provider, model, base URL, and key without changing grounding, planning, Candidate, or Studio code.
+
+Conversation routing is two-stage: `LocalConversationFastPath` handles deterministic capability questions, pending clarification answers, confirmations, and cancellations; unresolved turns go to the configured provider and then the `ConversationOrchestrator`. Only design goals, execution requests, and refinements enter grounding and planning. Active Candidates do not block capability, analysis, explanation, or general project questions.
+
+## Conversation Timeline and recovery
+
+Studio renders one `DecisionAssistantConversation`: a single header, a scrollable chronological timeline, and a sticky composer. Timeline entries include user and assistant messages, goal understanding, feasibility explanations, clarifications, Insights, Candidate option references, completions, and errors. Candidate data is never copied into the conversation store. The session keeps at most 100 visible entries, while only the latest six complete exchanges are sent to the model.
+
+Conversation remains session-only. When Studio starts with an active persisted Candidate and an empty timeline, it synthesizes a non-persisted `resumed-candidate` entry instead of inventing old chat text. Reusable planning and capability-translation actions bind project, Design, revision, context fingerprint, metric/rule revision, and grounded-goal identity. A stale action re-grounds against the current context rather than applying an old plan silently.
+
+## Server-only model-provider boundary
+
+The route uses Node 22 native `fetch` through a server-only `DecisionModelProvider`. The default DeepSeek preset calls `https://api.deepseek.com/chat/completions` with `deepseek-v4-flash`, non-streaming JSON Output, `thinking: { type: "disabled" }`, `temperature: 0`, and `max_tokens: 1200`. A generic OpenAI-compatible adapter owns request-shape differences and declared capabilities; no OpenAI-compatible SDK is added. Provider, model, base URL, and API key are selected by server-only `DECISION_ASSISTANT_*` configuration, with `DEEPSEEK_API_KEY` retained only as a backward-compatible DeepSeek preset input.
 
 `DecisionInterpreterPromptV1` has prompt version `decision-intent-v1`. The system prompt explicitly requires one JSON object, supplies complete `answer`, `clarification`, and `intent` examples, forbids Markdown fences and implementation fields, includes current capability and evidence catalogs, instructs the model to adopt safe obvious interpretations as assumptions, and makes current semantic context authoritative over conversation history.
 
@@ -27,7 +55,7 @@ One request has a 25-second wall-clock budget. Attempt one receives at most 15 s
 
 ## Request envelope and data minimization
 
-`DecisionAssistantRequestEnvelope` contains `projectId`, `designId`, `workingRevisionId`, `contextFingerprint`, and `requestId` for CoSpace request correlation and stale checks, plus bounded conversation and `DeepSeekSemanticContext`. The internal identifiers never enter the model prompt.
+`DecisionAssistantRequestEnvelope` contains `projectId`, `designId`, `workingRevisionId`, `contextFingerprint`, and `requestId` for CoSpace request correlation and stale checks, plus bounded conversation and `DecisionAssistantSemanticContext`. The internal identifiers never enter the model prompt.
 
 The semantic context contains business-facing selection data, formal display codes and names, known regions and directions, compact score/indicator/analysis summaries, an `EvidenceCatalog`, a `CapabilityCatalog`, and available SpaceUnit names/codes/categories. It excludes the full `DecisionContext`, precise candidate-search coordinates, per-cell grids, BaseUnit records, registry internals, storage envelopes, Candidate internals, workspace preferences, historical versions, and internal IDs. The route rejects bodies over 64 KiB; current input is limited to 2,000 characters and conversation messages have per-message and total limits.
 
@@ -79,4 +107,4 @@ The route checks same-origin metadata when present, caps request size, limits co
 
 Automated tests mock the same-origin route and never contact DeepSeek. Unit and route tests cover prompt/version contracts, repair, budget/abort/429 behavior, data minimization, evidence/catalog checks, clarification policy, mode/executable separation, CTA reuse, destructive provenance, capability answers, stale results, deterministic planning, and log/secret boundaries. Component and E2E tests cover conversational states and assert no browser-direct model traffic.
 
-Implementation is split into three local commits: the server/schema boundary, deterministic planner connection, and Studio experience. Node 22.23.1 runs quality, E2E, an independent build, strict OpenSpec validation, and diff/status checks. Real-model acceptance is a separate gate using a user-provided ignored `.env.local` key; absence of a key is not a code failure.
+The generalized follow-up is split into two local commits: generalized grounding/Candidate planning and the provider-independent conversational Studio experience. Node 22.23.1 runs quality, E2E, an independent build, strict OpenSpec validation, and diff/status checks. Real-model acceptance is a separate gate using a user-provided ignored `.env.local` key; absence of a key is not a code failure.

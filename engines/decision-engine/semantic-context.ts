@@ -2,7 +2,7 @@ import type {
   AssistantLocale,
   DecisionCapabilityCatalogItem,
   DecisionEvidenceCatalogItem,
-  DeepSeekSemanticContext
+  DecisionAssistantSemanticContext
 } from "@/domain/decision-assistant";
 import type { DecisionContext } from "@/domain/decision";
 import type { Project } from "@/domain/types";
@@ -33,12 +33,12 @@ function uniqueById<T>(items: T[], id: (item: T) => string) {
   return [...new Map(items.map((item) => [id(item), item])).values()];
 }
 
-export function buildDeepSeekSemanticContext(input: {
+export function buildDecisionAssistantSemanticContext(input: {
   project: Project;
   context: DecisionContext;
   locale: AssistantLocale;
   designName?: string;
-}): DeepSeekSemanticContext {
+}): DecisionAssistantSemanticContext {
   const { project, context, locale } = input;
   const references = context.placements.flatMap((placement) => {
     if (!placement.displayCode) return [];
@@ -103,6 +103,14 @@ export function buildDeepSeekSemanticContext(input: {
     analysis,
     evidenceCatalog,
     capabilityCatalog: buildDecisionCapabilityCatalog(locale),
+    metricCatalog: context.metricCatalog.map((metric) => ({
+      metricId: metric.metricId,
+      label: localized(metric.businessName, locale),
+      aliases: [...metric.aliases],
+      valueBasis: metric.valueBasis,
+      objectiveKind: metric.objectiveKind,
+      planningSupport: metric.planningSupport
+    })),
     availableSpaceUnits: project.spaceUnits.map((unit) => ({
       projectCode: project.spaceUnitCodeRegistry.codeBySpaceUnitId[unit.id],
       name: localized(unit.name, locale),
@@ -111,7 +119,9 @@ export function buildDeepSeekSemanticContext(input: {
   };
 }
 
-export function buildCapabilityAnswer(context: DeepSeekSemanticContext) {
+export const buildDeepSeekSemanticContext = buildDecisionAssistantSemanticContext;
+
+export function buildCapabilityAnswer(context: DecisionAssistantSemanticContext) {
   const supported = context.capabilityCatalog.filter((item) => item.supported).map((item) => item.label);
   const unsupported = context.capabilityCatalog.filter((item) => !item.supported).map((item) => item.label);
   const chinese = context.locale === "zh";
@@ -127,7 +137,18 @@ export function buildCapabilityAnswer(context: DeepSeekSemanticContext) {
 
 export function isCapabilityQuestion(message: string) {
   const normalized = message.trim().toLocaleLowerCase();
-  return ["你能帮我做什么", "我可以输入什么", "你可以怎么帮我", "智能建议可以做什么", "what can you do", "what can i ask", "how can you help"].some((phrase) => normalized.includes(phrase));
+  return [
+    "你能帮我做什么",
+    "我可以输入什么",
+    "你可以怎么帮我",
+    "智能建议可以做什么",
+    "智能助手能干什么",
+    "我应该怎么跟你说",
+    "有哪些调整是你能直接帮我完成的",
+    "what can you do",
+    "what can i ask",
+    "how can you help"
+  ].some((phrase) => normalized.includes(phrase));
 }
 
 export function buildLocalAssistantExamples(input: {

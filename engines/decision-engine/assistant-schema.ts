@@ -62,6 +62,14 @@ const semanticContextSchema = z.object({
   analysis: z.array(z.object({ metricId: boundedText(100), label: boundedText(200), value: z.number().finite().nullable(), unit: z.string().max(40), status: z.string().max(100), evidenceId: boundedText(120) }).strict()).max(20),
   evidenceCatalog: z.array(evidenceSchema).max(100),
   capabilityCatalog: z.array(capabilitySchema).max(30),
+  metricCatalog: z.array(z.object({
+    metricId: boundedText(100),
+    label: boundedText(200),
+    aliases: z.array(boundedText(100)).max(20),
+    valueBasis: z.enum(["raw", "score", "analysis", "geometry"]),
+    objectiveKind: z.enum(["maximize", "minimize", "toward-target", "within-range", "score-optimize"]),
+    planningSupport: z.enum(["actionable", "composite", "analyze-only"])
+  }).strict()).max(50),
   availableSpaceUnits: z.array(z.object({ projectCode: projectCodeSchema.optional(), name: boundedText(200), category: boundedText(100) }).strict()).max(100)
 }).strict();
 
@@ -147,11 +155,7 @@ export function validateAssistantDecisionSemantics(response: AssistantDecisionRe
   const evidenceIds = new Set(request.semanticContext.evidenceCatalog.map((item) => item.evidenceId));
   const displayCodes = new Set(request.semanticContext.references.map((item) => item.displayCode));
   if (request.semanticContext.selection) displayCodes.add(request.semanticContext.selection.displayCode);
-  const metricIds = new Set([
-    ...request.semanticContext.evaluation.dimensions.map((item) => item.metricId),
-    ...request.semanticContext.evaluation.indicators.map((item) => item.metricId),
-    ...request.semanticContext.analysis.map((item) => item.metricId)
-  ]);
+  const metricIds = new Set(request.semanticContext.metricCatalog.map((item) => item.metricId));
   const regionIds = new Set(request.semanticContext.regions.map((item) => item.regionId));
   const spaceUnitCodes = new Set(request.semanticContext.availableSpaceUnits.flatMap((item) => item.projectCode ? [item.projectCode] : []));
   const spaceUnitNames = new Set(request.semanticContext.availableSpaceUnits.map((item) => item.name));
@@ -178,6 +182,18 @@ export function validateAssistantDecisionSemantics(response: AssistantDecisionRe
       if (reference.projectCode && !spaceUnitCodes.has(reference.projectCode)) issues.push(`unknown SpaceUnit projectCode: ${reference.projectCode}`);
       if (reference.name && !spaceUnitNames.has(reference.name)) issues.push(`unknown SpaceUnit name: ${reference.name}`);
     });
+  }
+  const normalizedMessage = request.message.toLocaleLowerCase().replace(/\s+/g, "");
+  const explicitMetricIds = request.semanticContext.metricCatalog.flatMap((metric) => metric.aliases.some((alias) => {
+    const normalizedAlias = alias.toLocaleLowerCase().replace(/\s+/g, "");
+    const position = normalizedMessage.indexOf(normalizedAlias);
+    if (normalizedAlias.length < 2 || position < 0) return false;
+    const prefix = normalizedMessage.slice(Math.max(0, position - 5), position);
+    return !/(不是|并非|而非|not)$/.test(prefix);
+  }) ? [metric.metricId] : []);
+  if (intent && explicitMetricIds.length > 0) {
+    const responseMetrics = new Set(intent.goals.map((goal) => goal.metricId));
+    explicitMetricIds.forEach((metricId) => { if (!responseMetrics.has(metricId)) issues.push(`explicit metric anchor omitted: ${metricId}`); });
   }
   if (issues.length > 0) throw new DecisionAssistantValidationError("Decision assistant response references unknown catalog data", [...new Set(issues)].slice(0, 12));
   return response;

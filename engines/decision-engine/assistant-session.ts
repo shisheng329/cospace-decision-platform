@@ -7,8 +7,9 @@ import type {
 import type { DecisionProposal, DecisionRequestEnvelope } from "@/domain/decision";
 import { DeterministicDecisionPlanner } from "./local-provider";
 import type { DecisionLanguageInterpreter } from "./language-interpreter";
-import { buildCapabilityAnswer, isCapabilityQuestion } from "./semantic-context";
+import { routeLocalConversationTurn, type LocalCandidateConversationSummary } from "./conversation-router";
 import { hasConfirmedDestructiveIntent, updateDestructiveIntentState } from "./conversation-policy";
+import { decisionScoreDeltas } from "./metric-evaluation";
 
 export type DecisionAssistantRequestIdentity = Pick<DecisionAssistantRequestEnvelope, "projectId" | "designId" | "workingRevisionId" | "contextFingerprint" | "requestId">;
 
@@ -67,11 +68,13 @@ export class DecisionAssistantSession {
     plannerRequest: DecisionRequestEnvelope;
     userTurnId: string;
     previousDestructiveIntentState?: DestructiveIntentState;
+    activeCandidate?: LocalCandidateConversationSummary;
     getCurrentIdentity: () => DecisionAssistantRequestIdentity | undefined;
   }): Promise<DecisionAssistantSessionResult> {
     const baseline = identityFrom(input.assistantRequest);
-    const response = isCapabilityQuestion(input.assistantRequest.message)
-      ? buildCapabilityAnswer(input.assistantRequest.semanticContext)
+    const fastPath = routeLocalConversationTurn({ message: input.assistantRequest.message, semanticContext: input.assistantRequest.semanticContext, activeCandidate: input.activeCandidate });
+    const response = fastPath.resolved
+      ? fastPath.response
       : await this.interpreter.interpret(input.assistantRequest, input.plannerRequest.signal);
     if (!sameIdentity(baseline, input.getCurrentIdentity())) throw new DecisionAssistantStaleError();
 
@@ -108,15 +111,5 @@ export class DecisionAssistantSession {
 }
 
 export function decisionEvaluationDeltas(current: DecisionRequestEnvelope["input"]["context"], projected: DecisionRequestEnvelope["input"]["context"]) {
-  const deltas: Record<string, number | null> = {};
-  const difference = (before: number | null | undefined, after: number | null | undefined) => before !== null && before !== undefined && after !== null && after !== undefined ? after - before : null;
-  deltas.overall = difference(current.evaluation?.overallScore, projected.evaluation?.overallScore);
-  const currentDimensions = new Map((current.evaluation?.dimensions ?? []).map((item) => [item.dimensionId, item]));
-  for (const dimension of projected.evaluation?.dimensions ?? []) {
-    const before = currentDimensions.get(dimension.dimensionId);
-    deltas[dimension.dimensionId] = difference(before?.score, dimension.score);
-    const currentIndicators = new Map((before?.indicators ?? []).map((item) => [item.indicatorId, item.score]));
-    for (const indicator of dimension.indicators) deltas[indicator.indicatorId] = difference(currentIndicators.get(indicator.indicatorId), indicator.score);
-  }
-  return deltas;
+  return decisionScoreDeltas(current, projected);
 }

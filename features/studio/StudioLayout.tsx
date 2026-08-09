@@ -144,7 +144,7 @@ export function StudioLayout({ project, onSave, onRestoreDefault }: { project: P
     layerControl: locale === "zh" ? "图层控制" : "Layers",
     expandScore: locale === "zh" ? "展开评分与分析" : "Expand workspace",
     scorePanel: locale === "zh" ? "评分与分析" : "Score & analysis",
-    assistant: locale === "zh" ? "智能建议" : "Suggestions",
+    assistant: locale === "zh" ? "智能助手" : "Decision assistant",
     versions: locale === "zh" ? "版本记录" : "Versions",
     moveUp: locale === "zh" ? "上移模块" : "Move module up",
     moveDown: locale === "zh" ? "下移模块" : "Move module down",
@@ -287,7 +287,7 @@ export function StudioLayout({ project, onSave, onRestoreDefault }: { project: P
               const nextId = layout.rightOrder[index + 1];
               const scoreAssistantPair = Boolean(scoreAssistantExpanded && ((moduleId === "score" && nextId === "assistant") || (moduleId === "assistant" && nextId === "score")));
               const splitDirection: 1 | -1 = moduleId === "score" ? 1 : -1;
-              const content = moduleId === "score" ? <ScoreDashboard project={project} /> : moduleId === "assistant" ? <DecisionAssistantPanel project={project} /> : <VersionHistoryPanel project={project} />;
+              const content = moduleId === "score" ? <ScoreDashboard project={project} /> : moduleId === "assistant" ? <DecisionAssistantPanel project={project} showHeader={false} /> : <VersionHistoryPanel project={project} />;
               const expandedStyle = moduleId === "assistant"
                 ? { flex: "1 1 0", minHeight: MIN_EXPANDED_PANEL_HEIGHT }
                 : moduleId === "score"

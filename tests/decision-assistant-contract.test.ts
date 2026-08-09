@@ -8,8 +8,79 @@ import {
 } from "@/engines/decision-engine/assistant-schema";
 import { DecisionInterpreterPromptV1, buildDecisionInterpreterMessages } from "@/engines/decision-engine/decision-interpreter-prompt";
 import { assistantRequestFixture } from "./fixtures/decision-assistant";
+import { DecisionAssistantSession } from "@/engines/decision-engine/assistant-session";
+import { decisionContextFixture } from "./fixtures/decision-context";
 
 describe("decision assistant contract", () => {
+  it("answers capability questions on the local fast path without model access or planning", async () => {
+    const interpreter = { interpret: async () => { throw new Error("model must not be called"); } };
+    const session = new DecisionAssistantSession(interpreter);
+    const assistantRequest = assistantRequestFixture({ message: "你能帮我做什么？" });
+    const identity = {
+      projectId: assistantRequest.projectId,
+      designId: assistantRequest.designId,
+      workingRevisionId: assistantRequest.workingRevisionId,
+      contextFingerprint: assistantRequest.contextFingerprint,
+      requestId: assistantRequest.requestId
+    };
+    const result = await session.interpretAndMaybePlan({
+      assistantRequest,
+      plannerRequest: { requestId: "planner", requestedAt: "now", signal: new AbortController().signal, input: { context: decisionContextFixture(), normalizedRequirement: "capability" } },
+      userTurnId: "user-capability",
+      getCurrentIdentity: () => identity
+    });
+    expect(result.response).toMatchObject({ type: "answer" });
+    expect(result.proposal).toBeUndefined();
+  });
+
+  it.each([
+    "我可以输入什么？",
+    "这个智能助手能干什么？",
+    "我应该怎么跟你说？"
+  ])("routes %s to the local capability answer", async (message) => {
+    const interpreter = { interpret: async () => { throw new Error("model must not be called"); } };
+    const session = new DecisionAssistantSession(interpreter);
+    const assistantRequest = assistantRequestFixture({ message });
+    const identity = {
+      projectId: assistantRequest.projectId,
+      designId: assistantRequest.designId,
+      workingRevisionId: assistantRequest.workingRevisionId,
+      contextFingerprint: assistantRequest.contextFingerprint,
+      requestId: assistantRequest.requestId
+    };
+    const result = await session.interpretAndMaybePlan({
+      assistantRequest,
+      plannerRequest: { requestId: "planner", requestedAt: "now", signal: new AbortController().signal, input: { context: decisionContextFixture(), normalizedRequirement: "capability" } },
+      userTurnId: "user-capability",
+      getCurrentIdentity: () => identity
+    });
+    expect(result.response.type).toBe("answer");
+    expect(result.proposal).toBeUndefined();
+  });
+
+  it("answers an active-option explanation locally without replacing the Candidate", async () => {
+    const interpreter = { interpret: async () => { throw new Error("model must not be called"); } };
+    const session = new DecisionAssistantSession(interpreter);
+    const assistantRequest = assistantRequestFixture({ message: "为什么方案A更推荐？" });
+    const identity = {
+      projectId: assistantRequest.projectId,
+      designId: assistantRequest.designId,
+      workingRevisionId: assistantRequest.workingRevisionId,
+      contextFingerprint: assistantRequest.contextFingerprint,
+      requestId: assistantRequest.requestId
+    };
+    const result = await session.interpretAndMaybePlan({
+      assistantRequest,
+      plannerRequest: { requestId: "planner", requestedAt: "now", signal: new AbortController().signal, input: { context: decisionContextFixture(), normalizedRequirement: "explain option" } },
+      userTurnId: "user-explain-option",
+      activeCandidate: { options: [{ optionId: "option-a", title: "方案 A · 最推荐", recommended: true, primaryGoalLabels: ["公共开放空间比例"], overallScoreDelta: -0.4 }] },
+      getCurrentIdentity: () => identity
+    });
+    expect(result.response).toMatchObject({ type: "answer" });
+    expect(result.response.message).toContain("公共开放空间比例");
+    expect(result.proposal).toBeUndefined();
+  });
+
   it("uses a versioned JSON-only prompt with all response examples and forbidden implementation fields", () => {
     expect(DECISION_INTENT_PROMPT_VERSION).toBe("decision-intent-v1");
     expect(DecisionInterpreterPromptV1).toContain("Return exactly one JSON object");

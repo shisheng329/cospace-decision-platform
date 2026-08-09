@@ -118,3 +118,79 @@ The local planner SHALL apply hard constraints and stable target-first ranking t
 
 - **WHEN** two valid responses produce the same normalized `DecisionIntent`
 - **THEN** the deterministic planner emits the same operation order, evidence, issues, and Candidate input.
+
+### Requirement: Explicit metrics are grounded to one authoritative catalog
+
+The platform SHALL ground every decision metric through a project-derived `MetricCatalog` that distinguishes raw values, scores, targets, objective semantics, composite dependencies, evidence, and operation sensitivity. An unambiguous metric named by the user SHALL NOT be omitted or replaced by another metric.
+
+#### Scenario: Public space is not replaced by greenery
+
+- **WHEN** the user explicitly asks to increase public open-space ratio
+- **THEN** the primary grounded goal uses the public open-space raw ratio
+- **AND** Candidate ranking and presentation do not substitute green ratio.
+
+#### Scenario: Improvement follows configured objective semantics
+
+- **WHEN** the user asks to improve wind without specifying increase or decrease
+- **THEN** the grounded goal follows the catalog score or target objective
+- **AND** it does not blindly maximize relative wind strength.
+
+### Requirement: Composite dimensions decompose into actionable metrics
+
+Composite score dimensions SHALL use their scoring-rule dependency graph to select real actionable child metrics. A dimension that cannot be reliably decomposed SHALL remain analyze-only.
+
+#### Scenario: Environmental quality is requested
+
+- **WHEN** the user asks to improve environmental quality
+- **THEN** the grounder selects weak and plannable environmental child metrics from current evidence
+- **AND** it does not arbitrarily default to greenery.
+
+### Requirement: Feasibility precedes Candidate search
+
+The platform SHALL intersect grounded goals, operation sensitivity, user constraints, capacity, protected/locked objects, and legal geometry before evaluating Candidates.
+
+#### Scenario: Allowed operations cannot change the primary metric
+
+- **WHEN** the user asks to increase total public-open-space ratio while forbidding add and remove
+- **THEN** the Assistant explains that move and rotate cannot change that total raw ratio
+- **AND** it creates no unrelated Candidate.
+
+### Requirement: Planning strategies produce mutually exclusive Candidate options
+
+The planner SHALL produce up to three deterministic `CandidateOption` plans. An option SHALL contain one or two operation references and local goal-satisfaction evidence. Multi-step search SHALL have depth two and run only when no legal single-step option satisfies every primary goal.
+
+#### Scenario: An option is accepted
+
+- **WHEN** the user accepts one Candidate option
+- **THEN** all operations in that option commit atomically as one layout transaction and one Undo entry
+- **AND** operations belonging only to other options become terminal without introducing a second persisted option-status authority.
+
+### Requirement: Model providers are replaceable behind one contract
+
+The Agent core SHALL depend on a model-provider contract and provider capabilities rather than DeepSeek-specific request fields. Server configuration MAY select another configured provider or model without changing grounding, planning, Candidate, or Studio code.
+
+#### Scenario: An OpenAI-compatible provider preset changes
+
+- **WHEN** server configuration switches from the DeepSeek preset to another compatible profile
+- **THEN** provider request adaptation changes inside the adapter
+- **AND** the validated semantic intent enters the same Agent core.
+
+### Requirement: Conversation routing precedes planning
+
+The platform SHALL use a deterministic local fast path for stable capability, confirmation, cancellation, and pending-clarification turns, then use the model provider only for unresolved semantic classification. Only planning and refinement turns MAY enter goal grounding.
+
+#### Scenario: The user asks what the Assistant can do
+
+- **WHEN** the user asks a capability question
+- **THEN** the local capability catalog answers without a model request
+- **AND** no clarification, grounding, Planner, or Candidate is created.
+
+### Requirement: Reusable actions and active Candidates remain context safe
+
+Planning actions SHALL bind layout and rule context. Active Candidates SHALL permit ordinary questions, while Candidate replacement by refinement SHALL persist the valid replacement and terminal old state coherently or keep the old Candidate unchanged.
+
+#### Scenario: A retained planning action becomes stale
+
+- **WHEN** the layout or relevant scoring, simulation, or metric-catalog revision changes before the action is used
+- **THEN** the old grounded goal is not directly applied
+- **AND** the Assistant rechecks the goal against the current context or asks the user to regenerate.

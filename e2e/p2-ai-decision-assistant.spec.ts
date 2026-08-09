@@ -45,7 +45,7 @@ test.afterEach(() => {
 test("generates a deterministic local proposal and enters Candidate review directly", async ({ page }) => {
   await submitWithBasicParser(page, "提高中央区域绿化");
   await expect(page.getByTestId("candidate-review")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText("已生成 1 条调整建议")).toBeVisible();
+  await expect(page.getByTestId("candidate-review").getByText("已生成 1 条调整建议")).toBeVisible();
   await expect(page.getByTestId("candidate-sticky-actions")).toBeVisible();
   await expect(page.getByTestId("version-history-panel")).toHaveCount(0);
 });

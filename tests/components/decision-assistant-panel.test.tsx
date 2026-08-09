@@ -23,7 +23,7 @@ describe("DecisionAssistantPanel", () => {
       insights: [], insightStatus: "idle", insightError: undefined,
       proposalInput: "", proposal: undefined, proposalStatus: "idle", proposalError: undefined,
       interpreterMode: "natural", interactionStatus: "idle", assistantResponse: undefined,
-      assistantEvidenceCatalog: [], conversation: [], retainedIntent: undefined,
+      assistantEvidenceCatalog: [], conversation: [], timeline: [], retainedIntent: undefined,
       retainedIntentBaseline: undefined, retainedIntentRequirement: undefined,
       destructiveIntentState: undefined, modelUnavailable: false
     });
@@ -56,7 +56,7 @@ describe("DecisionAssistantPanel", () => {
     fireEvent.change(input, { target: { value: "提高中央区域绿化" } });
     expect(useDecisionAssistantStore.getState().proposalInput).toBe("提高中央区域绿化");
     expect(screen.getByTestId("decision-insights")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "发送给助手" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "发送" })).toBeEnabled();
   });
 
   it("renders analysis and clarification as distinct non-Candidate states without duplicate fallback text", () => {
@@ -92,7 +92,7 @@ describe("DecisionAssistantPanel", () => {
     const view = render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
     expect(screen.getByTestId("assistant-response-answer")).toHaveTextContent("环境品质是当前较弱的维度");
     expect(screen.getByTestId("assistant-evidence")).toHaveTextContent("61.2");
-    expect(screen.getByTestId("assistant-local-examples").querySelectorAll("button")).toHaveLength(4);
+    expect(screen.getByTestId("assistant-local-examples").querySelectorAll("button")).toHaveLength(2);
     fireEvent.click(screen.getAllByTestId("assistant-local-examples")[0].querySelectorAll("button")[0]);
     expect(useDecisionAssistantStore.getState().proposalInput).not.toBe("");
 
@@ -111,6 +111,62 @@ describe("DecisionAssistantPanel", () => {
     view.rerender(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
     expect(screen.getByTestId("assistant-response-intent")).toHaveTextContent("中央区域");
     expect(screen.getByTestId("assistant-plan-intent")).toBeEnabled();
+  });
+
+  it("keeps a completed interpretation and its guarded CTA after an independent layout change", () => {
+    const retainedIntent = { mode: "optimize" as const, goals: [], regionIds: ["central"], referencedDisplayCodes: [], protectedDisplayCodes: [], forbiddenOperations: ["remove" as const], preferredOperations: ["move" as const], spaceUnitReferences: [] };
+    useDecisionAssistantStore.setState({
+      interactionStatus: "ready",
+      assistantResponse: { type: "intent", message: "我将中间理解为中央区域。", executableRequested: false, evidenceRefs: [], claims: [], assumptions: [], intent: retainedIntent },
+      retainedIntent,
+      retainedIntentBaseline: { projectId: project.id, workingRevisionId: "revision-before", contextFingerprint: "a".repeat(64), requestId: "request-1" },
+      retainedIntentRequirement: "中间有点挤"
+    });
+
+    useDecisionAssistantStore.getState().invalidateForLayoutChange();
+
+    expect(useDecisionAssistantStore.getState()).toMatchObject({
+      interactionStatus: "idle",
+      retainedIntent,
+      retainedIntentRequirement: "中间有点挤"
+    });
+    expect(useDecisionAssistantStore.getState().assistantResponse).toMatchObject({ type: "intent" });
+  });
+
+  it("renders one assistant header, a chronological timeline, and a sticky composer", () => {
+    useDecisionAssistantStore.setState({
+      timeline: [
+        { entryId: "user-1", kind: "user", role: "user", content: "中央区域有点挤", createdAt: "2026-08-09T00:00:00.000Z", requestId: "r1" },
+        { entryId: "assistant-1", kind: "assistant", role: "assistant", content: "我将它理解为中央区域开敞度目标。", createdAt: "2026-08-09T00:00:01.000Z", requestId: "r1" }
+      ]
+    });
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    expect(screen.getAllByRole("heading", { name: "智能助手" })).toHaveLength(1);
+    expect(screen.getByTestId("assistant-conversation-timeline")).toHaveTextContent("中央区域有点挤");
+    expect(screen.getByTestId("assistant-conversation-timeline")).toHaveTextContent("我将它理解为中央区域开敞度目标");
+    expect(screen.getByTestId("assistant-composer")).toBeInTheDocument();
+    expect(screen.queryByTestId("assistant-local-examples")).not.toBeInTheDocument();
+  });
+
+  it("projects a persisted active Candidate into an empty new-session timeline without restoring old chat", async () => {
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const candidateId = useStudioStore.getState().candidate?.id;
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    await waitFor(() => expect(useDecisionAssistantStore.getState().timeline).toEqual([
+      expect.objectContaining({ kind: "resumed-candidate", candidateId })
+    ]));
+    expect(screen.getByText("你有一组尚未处理的调整方案。")).toBeInTheDocument();
+    expect(screen.queryByTestId("assistant-user-message")).not.toBeInTheDocument();
+  });
+
+  it("bounds the visible session timeline independently from model history", () => {
+    for (let index = 0; index < 105; index += 1) {
+      useDecisionAssistantStore.getState().appendCandidateReference(`candidate-${index}`);
+    }
+    const timeline = useDecisionAssistantStore.getState().timeline;
+    expect(timeline).toHaveLength(100);
+    expect(timeline[0]?.candidateId).toBe("candidate-5");
   });
 
   it("shows the compact data notice and requires an explicit basic-parser action", () => {

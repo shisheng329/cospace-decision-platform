@@ -1,10 +1,10 @@
 import {
   DECISION_INTENT_PROMPT_VERSION,
   type DecisionAssistantRequestEnvelope,
-  type DeepSeekSemanticContext
+  type DecisionAssistantSemanticContext
 } from "@/domain/decision-assistant";
 
-export type DeepSeekPromptMessage = { role: "system" | "user" | "assistant"; content: string };
+export type DecisionProviderPromptMessage = { role: "system" | "user" | "assistant"; content: string };
 
 const RESPONSE_EXAMPLES = {
   answer: {
@@ -52,13 +52,17 @@ export const DecisionInterpreterPromptV1 = [
   "Clarify only when ambiguity blocks safe planning, especially an unclear delete target, an unresolved pronoun, indistinguishable objects, or a destructive/safety-critical assumption.",
   "A discussed operation is not necessarily executable. Set executableRequested=true only when the user explicitly requests an adjustment now. Hypothetical or evaluative language must remain false.",
   "A remove intent must originate in explicit user destructive language. Never turn ordinary optimization into remove.",
+  "Capability questions, analysis questions, explanations, general conversation, and unsupported requests do not require a planning intent. Answer them directly when possible.",
+  "If a requested capability is unsupported, explain the boundary and, only when the user's underlying goal is clear, offer a safe layout-level translation without pretending the unsupported capability exists.",
+  "Treat explicit metric names and aliases as semantic anchors. Never replace an explicitly named metric with a different familiar metric.",
+  "For generic words such as improve or optimize, follow each metric's objectiveKind; do not assume that a larger raw value is always better.",
   "The current semantic context overrides old spatial claims in conversation history.",
   `Valid answer JSON example: ${JSON.stringify(RESPONSE_EXAMPLES.answer)}`,
   `Valid clarification JSON example: ${JSON.stringify(RESPONSE_EXAMPLES.clarification)}`,
   `Valid intent JSON example: ${JSON.stringify(RESPONSE_EXAMPLES.intent)}`
 ].join("\n");
 
-function semanticPrompt(context: DeepSeekSemanticContext) {
+function semanticPrompt(context: DecisionAssistantSemanticContext) {
   return JSON.stringify({
     locale: context.locale,
     projectName: context.projectName,
@@ -70,11 +74,12 @@ function semanticPrompt(context: DeepSeekSemanticContext) {
     analysis: context.analysis,
     evidenceCatalog: context.evidenceCatalog,
     capabilityCatalog: context.capabilityCatalog,
+    metricCatalog: context.metricCatalog,
     availableSpaceUnits: context.availableSpaceUnits
   });
 }
 
-export function buildDecisionInterpreterMessages(request: DecisionAssistantRequestEnvelope, repairIssues: string[] = []): DeepSeekPromptMessage[] {
+export function buildDecisionInterpreterMessages(request: DecisionAssistantRequestEnvelope, repairIssues: string[] = []): DecisionProviderPromptMessage[] {
   const history = request.recentConversation.map((message) => ({ role: message.role, content: message.content }));
   const current = [
     "Current semantic context JSON:",

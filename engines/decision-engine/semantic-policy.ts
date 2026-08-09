@@ -14,8 +14,17 @@ function explicitAdjustmentRequest(message: string) {
 }
 
 function inferredGoal(request: DecisionAssistantRequestEnvelope): DecisionIntentGoal | undefined {
-  if (/绿化|绿色|植物|green/i.test(request.message)) return { metricId: "green-ratio", direction: "increase", priority: "primary" };
-  if (/挤|拥挤|开敞|效率|crowded|open|efficien/i.test(request.message)) return { metricId: "spatial-efficiency", direction: "increase", priority: "primary" };
+  const normalized = request.message.toLocaleLowerCase().replace(/\s+/g, "");
+  const explicit = request.semanticContext.metricCatalog
+    .flatMap((metric) => metric.aliases.map((alias) => ({ metric, alias, normalizedAlias: alias.toLocaleLowerCase().replace(/\s+/g, "") })))
+    .filter((item) => item.normalizedAlias.length >= 2 && normalized.includes(item.normalizedAlias))
+    .sort((left, right) => right.normalizedAlias.length - left.normalizedAlias.length || left.metric.metricId.localeCompare(right.metric.metricId))[0];
+  if (explicit) {
+    const direction = /降低|减少|减小|decrease|reduce|less/i.test(request.message) ? "decrease" : "increase";
+    return { metricId: explicit.metric.metricId, direction, priority: "primary" };
+  }
+  if (/绿色|植物|green/i.test(request.message)) return { metricId: "green-ratio", direction: "increase", priority: "primary" };
+  if (/挤|拥挤|开敞|crowded|open/i.test(request.message)) return { metricId: "target-open-cell-ratio", direction: "increase", priority: "primary" };
   return undefined;
 }
 
@@ -41,7 +50,7 @@ export function applyMinimalClarificationPolicy(response: AssistantDecisionRespo
     referencedDisplayCodes: [],
     protectedDisplayCodes: [],
     forbiddenOperations: ["remove"],
-    preferredOperations: [goal?.metricId === "green-ratio" ? "add" : "move"],
+    preferredOperations: [goal?.metricId === "green-ratio" || goal?.metricId === "public-open-space-ratio" ? "add" : "move"],
     maxOverallScoreDecrease: 3,
     spaceUnitReferences: []
   };

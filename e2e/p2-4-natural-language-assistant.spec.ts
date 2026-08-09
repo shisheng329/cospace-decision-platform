@@ -12,10 +12,14 @@ function responseFor(request: Record<string, unknown>, mode: MockMode = "intent"
     regions?: Array<{ regionId: string }>;
     evaluation?: { dimensions?: Array<{ metricId: string; evidenceId: string }> };
     evidenceCatalog?: Array<{ evidenceId: string }>;
+    metricCatalog?: Array<{ metricId: string }>;
   };
   const requestedCode = typeof request.message === "string" ? request.message.match(/[A-Z]+\d+/i)?.[0]?.toUpperCase() : undefined;
   const displayCode = semantic.references?.find((reference) => reference.displayCode === requestedCode)?.displayCode;
-  const metric = semantic.evaluation?.dimensions?.[0]?.metricId ?? "spatial-efficiency";
+  const publicSpaceRequested = typeof request.message === "string" && request.message.includes("公共空间");
+  const metric = publicSpaceRequested && semantic.metricCatalog?.some((item) => item.metricId === "public-open-space-ratio")
+    ? "public-open-space-ratio"
+    : semantic.evaluation?.dimensions?.[0]?.metricId ?? "spatial-efficiency";
   const evidenceId = semantic.evaluation?.dimensions?.[0]?.evidenceId ?? semantic.evidenceCatalog?.[0]?.evidenceId;
   if (mode === "clarification") return { type: "clarification", message: "请告诉我“它”指哪个正式单元。", missingFields: ["displayCode"], assumptions: [] };
   if (mode === "answer") return { type: "answer", message: "当前方案可以从评分和空间分析两个方面继续检查。", evidenceRefs: evidenceId ? [evidenceId] : [], claims: evidenceId ? [{ evidenceId, claimType: "supports" }] : [] };
@@ -97,13 +101,27 @@ test("understands a safe imprecise goal, renders local facts, and reuses the int
   expect(apiCalls).toBe(1);
 });
 
+test("keeps an explicit public-space goal anchored to the public-space metric", async ({ page }) => {
+  await page.route("**/api/decision-assistant", (route) => mockAssistant(route));
+  await placeFirstUnit(page);
+  await page.getByTestId("decision-requirement").fill("提高公共空间比例，不是绿化率");
+  await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("assistant-response-intent")).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId("assistant-plan-intent").click();
+  await expect(page.getByTestId("candidate-review")).toContainText("公共", { timeout: 30_000 });
+  await expect(page.getByTestId("candidate-review")).not.toContainText("中央区域 · 绿化率");
+});
+
 test("answers capabilities locally and keeps dynamic examples local", async ({ page }) => {
   let apiCalls = 0;
   await page.route("**/api/decision-assistant", async (route) => { apiCalls += 1; await mockAssistant(route, "answer"); });
-  await expect(page.getByTestId("assistant-local-examples").locator("button")).toHaveCount(4);
+  await expect(page.getByTestId("assistant-local-examples").locator("button")).toHaveCount(2);
   await page.getByTestId("decision-requirement").fill("你能帮我做什么？");
   await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("decision-requirement")).toHaveValue("");
+  await expect(page.getByTestId("assistant-user-message")).toContainText("你能帮我做什么？");
   await expect(page.getByTestId("assistant-response-answer")).toContainText("候选方案", { timeout: 30_000 });
+  await expect(page.getByTestId("assistant-local-examples")).toHaveCount(0);
   expect(apiCalls).toBe(0);
 });
 
@@ -149,8 +167,9 @@ test("requires user-sourced destructive intent and accepts the confirmed target 
   await expect(page.getByTestId("candidate-review")).toHaveCount(0);
   await page.getByTestId("decision-requirement").fill(code);
   await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("candidate-review")).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "查看调整" }).click();
   await expect(page.getByText(`删除 ${code}`, { exact: true })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId("candidate-review")).toBeVisible();
 });
 
 test("discards a model response when the formal layout changes during interpretation", async ({ page }) => {
@@ -160,4 +179,39 @@ test("discards a model response when the formal layout changes during interpreta
   await placeFirstUnit(page);
   await expect(page.getByText("方案已更新，请重新生成建议。", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("candidate-review")).toHaveCount(0);
+});
+
+test("guards a retained planning CTA when the layout changes before it is used", async ({ page }) => {
+  let apiCalls = 0;
+  await page.route("**/api/decision-assistant", async (route) => { apiCalls += 1; await mockAssistant(route); });
+  await page.getByTestId("decision-requirement").fill("中间有点挤");
+  await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("assistant-plan-intent")).toBeVisible({ timeout: 30_000 });
+  await placeFirstUnit(page);
+  await page.getByTestId("assistant-plan-intent").click();
+  await expect(page.getByText("方案已更新，请重新生成建议。", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("candidate-review")).toHaveCount(0);
+  expect(apiCalls).toBe(1);
+});
+
+test("keeps an active Candidate available during local explanation and restores it after refresh", async ({ page }) => {
+  test.setTimeout(60_000);
+  let apiCalls = 0;
+  await page.route("**/api/decision-assistant", async (route) => { apiCalls += 1; await mockAssistant(route); });
+  await placeFirstUnit(page);
+  await page.getByTestId("decision-requirement").fill("中间有点挤");
+  await page.getByTestId("decision-generate").click();
+  await page.getByTestId("assistant-plan-intent").click();
+  await expect(page.getByTestId("candidate-review")).toBeVisible({ timeout: 30_000 });
+
+  await page.getByTestId("decision-requirement").fill("为什么方案A更推荐？");
+  await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("assistant-response-answer")).toContainText("本地计算", { timeout: 30_000 });
+  await expect(page.getByTestId("candidate-review")).toBeVisible();
+  expect(apiCalls).toBe(1);
+
+  await page.goto("about:blank");
+  await page.goto(studioPath, { waitUntil: "domcontentloaded" });
+  await expect(page.getByText("你有一组尚未处理的调整方案。", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("candidate-review")).toBeVisible();
 });

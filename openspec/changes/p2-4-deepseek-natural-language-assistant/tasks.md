@@ -31,5 +31,24 @@
 
 - [x] Run Node 22.23.1 typecheck, lint, unit, component, Fallow, E2E, independent build, strict OpenSpec validation, and diff/status checks.
 - [x] Create the three planned local implementation commits without archiving, pushing, opening a PR, or starting P3/P4.
-- [ ] If a local ignored key exists, run the bounded real-model acceptance matrix; otherwise ask the user to configure `.env.local` without sharing the key.
+- [x] If a local ignored key exists, run the bounded real-model acceptance matrix; otherwise ask the user to configure `.env.local` without sharing the key.
 - [ ] Complete P2.4 manual acceptance only after the user explicitly says `P2.4人工验收通过，可以归档OpenSpec`.
+
+## P2.4-5: generalized grounding and Candidate planning
+
+- [x] Build the project-derived `MetricCatalog`, objective semantics, composite dependency graph, Evidence mapping, operation sensitivity, and explicit metric-anchor validation.
+- [x] Ground semantic intents into primary/secondary goals, constraints, protected objects, operation preferences, and assumptions without metric-specific Planner branches.
+- [x] Add feasibility analysis and deterministic Add, Relocation, Rotation, ExplicitRemoval, and bounded two-step Combined strategies.
+- [x] Add mutually exclusive one-to-two-operation `CandidateOption` plans, goal satisfaction, deterministic ranking, legacy Candidate normalization, and atomic option acceptance while keeping `operationStatuses` authoritative.
+- [x] Include scoring, simulation, and metric-catalog revisions in planning and CTA stale boundaries.
+- [x] Cover public-space, greenery, sunlight, wind, visibility, composite dimensions, multi-goal priority, refinement, infeasible operations, protected objects, and capability translation through one architecture.
+
+## P2.4-6: provider-independent conversational Agent
+
+- [x] Add replaceable provider contracts, a provider registry and capabilities, a generic OpenAI-compatible adapter, a DeepSeek preset, and server-only `DECISION_ASSISTANT_*` configuration with legacy key compatibility.
+- [x] Add local fast-path routing and a Conversation Orchestrator for capability, analysis, explanation, planning, refinement, clarification answers, confirmation, cancellation, general, and unsupported turns.
+- [x] Add a formal deterministic `DecisionResponseComposer` boundary and keep exact facts and Candidate decisions local.
+- [x] Replace the split Assistant UI with one bounded Conversation Timeline, one header, sticky composer, two local examples, Candidate-option references, controlled auto-scroll, and a new-message affordance.
+- [x] Restore an active persisted Candidate into a new session through a synthetic `resumed-candidate` entry without fabricating chat history.
+- [x] Allow ordinary questions during active Candidate review and replace an active Candidate only after a complete valid replacement can be persisted coherently.
+- [x] Add unit, component, route, and E2E coverage for provider switching, routing, timeline behavior, refresh recovery, stale CTAs, active-Candidate questions, CandidateOption terminal state, and all final regression fixtures.

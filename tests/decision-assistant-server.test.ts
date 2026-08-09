@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/decision-assistant/route";
-import { DecisionAssistantServiceError, interpretDecisionRequest } from "@/app/api/decision-assistant/deepseek-server";
+import { DecisionAssistantServiceError, interpretDecisionRequest, OpenAICompatibleDecisionProvider } from "@/app/api/decision-assistant/deepseek-server";
 import { assistantRequestFixture } from "./fixtures/decision-assistant";
 
 function deepSeekResponse(content: unknown, status = 200, headers?: HeadersInit) {
@@ -17,6 +17,10 @@ const validAnswer = JSON.stringify({
 afterEach(() => {
   vi.restoreAllMocks();
   delete process.env.DEEPSEEK_API_KEY;
+  delete process.env.DECISION_ASSISTANT_PROVIDER;
+  delete process.env.DECISION_ASSISTANT_MODEL;
+  delete process.env.DECISION_ASSISTANT_BASE_URL;
+  delete process.env.DECISION_ASSISTANT_API_KEY;
 });
 
 describe("DeepSeek decision interpreter", () => {
@@ -41,6 +45,42 @@ describe("DeepSeek decision interpreter", () => {
     expect(first.messages).not.toEqual(second.messages);
     expect(second.messages.at(-1).content).toContain("unknown field");
     expect(second.messages.at(-1).content).not.toContain("DecisionAssistantValidationError");
+  });
+
+  it("keeps generic OpenAI-compatible provider capabilities inside the adapter", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => deepSeekResponse(validAnswer));
+    const provider = new OpenAICompatibleDecisionProvider({
+      providerId: "generic",
+      modelId: "generic-json-model",
+      baseUrl: "https://models.example.test/v1",
+      apiKey: "generic-secret",
+      capabilities: { supportsJsonMode: true, supportsThinkingControl: false, supportsSystemPrompt: true, supportsStructuredRepair: true },
+      fetchImpl
+    });
+    await expect(provider.interpretTurn(assistantRequestFixture())).resolves.toMatchObject({ type: "answer" });
+    const [url, init] = fetchImpl.mock.calls[0] ?? [];
+    const body = JSON.parse(String(init?.body));
+    expect(url).toBe("https://models.example.test/v1/chat/completions");
+    expect(body.model).toBe("generic-json-model");
+    expect(body.response_format).toEqual({ type: "json_object" });
+    expect(body).not.toHaveProperty("thinking");
+  });
+
+  it("adapts providers without system-message or structured-repair support", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => deepSeekResponse(validAnswer));
+    const provider = new OpenAICompatibleDecisionProvider({
+      providerId: "minimal-compatible",
+      modelId: "minimal-model",
+      baseUrl: "https://models.example.test/v1",
+      apiKey: "generic-secret",
+      capabilities: { supportsJsonMode: false, supportsThinkingControl: false, supportsSystemPrompt: false, supportsStructuredRepair: false },
+      fetchImpl
+    });
+    await expect(provider.interpretTurn(assistantRequestFixture())).resolves.toMatchObject({ type: "answer" });
+    const body = JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body));
+    expect(body.messages[0]).toMatchObject({ role: "user" });
+    expect(body.messages[0].content).toContain("Provider instructions");
+    expect(body).not.toHaveProperty("response_format");
   });
 
   it("retries a short 429 within budget and does not retry an ordinary 4xx", async () => {

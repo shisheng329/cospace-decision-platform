@@ -6,16 +6,20 @@ The P2 Assistant safely produces deterministic Candidates, but its local keyword
 
 ## What Changes
 
-- Add a server-only DeepSeek V4 Flash interpretation boundary that converts natural language into a strict, high-level `DecisionIntent` or a non-executable answer/clarification.
+- Add a replaceable server-only model-provider boundary, with DeepSeek V4 Flash as the current preset, that converts natural language into a strict, high-level semantic turn or a non-executable answer/clarification.
 - Keep coordinates, layout operations, candidate validation, numbering, persistence, and Undo/Redo entirely inside CoSpace's deterministic engines.
 - Send only a compact semantic summary, capability catalog, and system-owned evidence catalog to the remote interpreter; keep internal IDs, fingerprints, full layouts, grids, repositories, and history local.
 - Split the existing local Provider into a language-interpreter boundary and a deterministic planner while retaining the current local parser as an explicit user-selected basic mode.
 - Add bounded conversation context, destructive-intent provenance, stale-context guards, local dynamic examples, capability answers, and an explicit remote-AI data notice.
 - Add route, engine, component, and E2E coverage without making real DeepSeek calls in automated tests.
+- Add a general `MetricCatalog`, explicit metric anchors, goal grounding, feasibility analysis, operation sensitivity, bounded planning strategies, and mutually exclusive `CandidateOption` results so requested metrics drive the real calculation and presentation.
+- Replace the split response/input UI with one bounded Conversation Timeline and sticky composer while preserving Candidate and layout repositories as the only formal state authorities.
 
 ## User-visible result
 
 Users can ask questions, describe imprecise non-destructive goals, request executable adjustments, and continue a short clarification conversation. A validated executable intent still becomes a Candidate that requires explicit acceptance; questions and hypothetical requests never modify the formal layout.
+
+The first regression is public-open-space ratio being incorrectly presented and ranked as greenery. It is treated as evidence of a general grounding defect, not as a metric-specific exception.
 
 ## Boundaries
 

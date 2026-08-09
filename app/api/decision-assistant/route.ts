@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { DecisionAssistantApiFailure, DecisionAssistantApiSuccess } from "@/domain/decision-assistant";
 import { DecisionAssistantValidationError, parseDecisionAssistantRequest } from "@/engines/decision-engine/assistant-schema";
-import { DecisionAssistantServiceError, decisionInterpreterRuntime, interpretDecisionRequest } from "./deepseek-server";
+import { createConfiguredDecisionProvider, DecisionAssistantServiceError, decisionInterpreterRuntime } from "./deepseek-server";
 
 export const runtime = "nodejs";
 
@@ -60,13 +60,13 @@ export async function POST(request: Request) {
     if (new TextEncoder().encode(bodyText).byteLength > MAX_BODY_BYTES) return jsonFailure("invalid_request", "请求内容过长。", 413);
     const parsed = parseDecisionAssistantRequest(JSON.parse(bodyText));
     requestId = parsed.requestId;
-    const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
-    if (!apiKey) {
+    const provider = createConfiguredDecisionProvider();
+    if (!provider) {
       const error = new DecisionAssistantServiceError("unavailable", "request", "Missing server configuration");
       reportFailure(error, requestId);
       return jsonFailure("unavailable", "自然语言助手暂时不可用。", 503);
     }
-    const response = await interpretDecisionRequest(parsed, { apiKey, signal: request.signal });
+    const response = await provider.interpretTurn(parsed, { signal: request.signal });
     return NextResponse.json<DecisionAssistantApiSuccess>({ requestId, promptVersion: decisionInterpreterRuntime.promptVersion, response });
   } catch (error) {
     reportFailure(error, requestId);

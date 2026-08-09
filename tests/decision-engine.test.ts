@@ -5,6 +5,7 @@ import { classifyLocalDecisionIntent } from "@/engines/decision-engine/intent-cl
 import { canonicalSerialize, fingerprintDecisionContext } from "@/engines/decision-engine/fingerprint";
 import { JsonProjectRepository } from "@/repositories";
 import { buildDecisionContext } from "@/engines/decision-engine/context";
+import { buildDecisionAssistantSemanticContext } from "@/engines/decision-engine/semantic-context";
 import { decisionContextFixture as context } from "./fixtures/decision-context";
 
 describe("decision engine", () => {
@@ -120,6 +121,13 @@ describe("decision engine", () => {
     expect(result.context.grid.surfaceRevision).toMatch(/^[0-9a-f]{64}$/);
     expect(result.contextFingerprint).toMatch(/^[0-9a-f]{64}$/);
     expect(result.context.spatialAnalysisParameters.visibility.defaultEyeHeightM).toBe(1.6);
+    expect(result.context.metricCatalog).toEqual(expect.arrayContaining([
+      expect.objectContaining({ metricId: "public-open-space-ratio", objectiveKind: "toward-target", valueBasis: "raw" })
+    ]));
+    const semanticContext = buildDecisionAssistantSemanticContext({ project, context: result.context, locale: "zh" });
+    expect(semanticContext.metricCatalog).toEqual(expect.arrayContaining([
+      expect.objectContaining({ metricId: "public-open-space-ratio", aliases: expect.arrayContaining(["公共空间比例"]) })
+    ]));
   });
 
   it("fails closed when Web Crypto is unavailable", async () => {

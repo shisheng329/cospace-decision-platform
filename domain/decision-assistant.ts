@@ -50,7 +50,16 @@ export type DecisionCapabilityCatalogItem = {
   modes: DecisionIntentMode[];
 };
 
-export type DeepSeekSemanticContext = {
+export type DecisionSemanticMetricItem = {
+  metricId: string;
+  label: string;
+  aliases: string[];
+  valueBasis: "raw" | "score" | "analysis" | "geometry";
+  objectiveKind: "maximize" | "minimize" | "toward-target" | "within-range" | "score-optimize";
+  planningSupport: "actionable" | "composite" | "analyze-only";
+};
+
+export type DecisionAssistantSemanticContext = {
   locale: AssistantLocale;
   projectName: string;
   designName?: string;
@@ -84,6 +93,7 @@ export type DeepSeekSemanticContext = {
   }>;
   evidenceCatalog: DecisionEvidenceCatalogItem[];
   capabilityCatalog: DecisionCapabilityCatalogItem[];
+  metricCatalog: DecisionSemanticMetricItem[];
   availableSpaceUnits: Array<{
     projectCode?: string;
     name: string;
@@ -91,10 +101,23 @@ export type DeepSeekSemanticContext = {
   }>;
 };
 
+// Compatibility alias for P2.4 snapshots created before the provider boundary was generalized.
+export type DeepSeekSemanticContext = DecisionAssistantSemanticContext;
+
 export type DecisionConversationMessage = {
   turnId: string;
   role: "user" | "assistant";
   content: string;
+};
+
+export type DecisionAssistantTimelineEntry = {
+  entryId: string;
+  kind: "user" | "assistant" | "insight" | "candidate" | "resumed-candidate" | "completion" | "error";
+  role: "user" | "assistant" | "system";
+  content?: string;
+  createdAt: string;
+  requestId?: string;
+  candidateId?: string;
 };
 
 export type DecisionAssistantRequestEnvelope = {
@@ -105,7 +128,7 @@ export type DecisionAssistantRequestEnvelope = {
   requestId: string;
   message: string;
   recentConversation: DecisionConversationMessage[];
-  semanticContext: DeepSeekSemanticContext;
+  semanticContext: DecisionAssistantSemanticContext;
 };
 
 export type DecisionAnswerResponse = {
@@ -134,6 +157,19 @@ export type DecisionIntentResponse = {
 };
 
 export type AssistantDecisionResponse = DecisionAnswerResponse | DecisionClarificationResponse | DecisionIntentResponse;
+
+export type AssistantTurnIntent =
+  | "capability_question"
+  | "analysis_question"
+  | "explanation_question"
+  | "design_goal"
+  | "execution_request"
+  | "refinement"
+  | "clarification_response"
+  | "confirmation"
+  | "cancellation"
+  | "general_conversation"
+  | "unsupported_request";
 
 export type DecisionAssistantApiSuccess = {
   requestId: string;

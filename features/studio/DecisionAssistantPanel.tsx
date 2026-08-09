@@ -1,17 +1,20 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Info, Lightbulb, LoaderCircle, Send, Sparkles, XCircle } from "lucide-react";
 import type { AssistantDecisionResponse, DecisionEvidenceCatalogItem } from "@/domain/decision-assistant";
 import type { DecisionProposal } from "@/domain/decision";
 import type { Project } from "@/domain/types";
-import { isActiveCandidate } from "@/engines/candidate-layout-engine";
+import { candidateOptions, isActiveCandidate } from "@/engines/candidate-layout-engine";
 import { buildLocalAssistantExamples } from "@/engines/decision-engine/semantic-context";
+import { LocalDeterministicResponseComposer } from "@/engines/decision-engine/response-composer";
 import { getPlacementDisplayCode } from "@/engines/placement-code-engine";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { CandidateReview } from "./CandidateReview";
 import { useDecisionAssistantStore } from "./decision-assistant-store";
 import { useStudioStore } from "./studio-store";
+
+const responseComposer = new LocalDeterministicResponseComposer();
 
 function formatEvidence(item: DecisionEvidenceCatalogItem, chinese: boolean) {
   if (item.value === null || item.value === undefined || item.value === "") return item.status ?? (chinese ? "暂无数据" : "No data");
@@ -51,7 +54,7 @@ function AssistantResponseCard({ response, evidence, onPlan, planning, chinese }
   </article>;
 }
 
-export function DecisionAssistantPanel({ project }: { project: Project }) {
+export function DecisionAssistantPanel({ project, showHeader = true }: { project: Project; showHeader?: boolean }) {
   const { locale } = useLocale();
   const chinese = locale === "zh";
   const workingRevisionId = useStudioStore((state) => state.workingRevisionId);
@@ -63,7 +66,7 @@ export function DecisionAssistantPanel({ project }: { project: Project }) {
   const spatialAnalysisParameters = useStudioStore((state) => state.spatialAnalysisParameters);
   const candidate = useStudioStore((state) => state.candidate);
   const createDecisionCandidate = useStudioStore((state) => state.createDecisionCandidate);
-  const rejectCandidate = useStudioStore((state) => state.rejectCandidate);
+  const replaceDecisionCandidate = useStudioStore((state) => state.replaceDecisionCandidate);
   const resumeCandidateReview = useStudioStore((state) => state.resumeCandidateReview);
   const ensureWorkingRevision = useStudioStore((state) => state.ensureWorkingRevision);
   const insights = useDecisionAssistantStore((state) => state.insights);
@@ -78,6 +81,7 @@ export function DecisionAssistantPanel({ project }: { project: Project }) {
   const assistantResponse = useDecisionAssistantStore((state) => state.assistantResponse);
   const assistantEvidenceCatalog = useDecisionAssistantStore((state) => state.assistantEvidenceCatalog);
   const conversation = useDecisionAssistantStore((state) => state.conversation);
+  const timeline = useDecisionAssistantStore((state) => state.timeline);
   const modelUnavailable = useDecisionAssistantStore((state) => state.modelUnavailable);
   const setProposalInput = useDecisionAssistantStore((state) => state.setProposalInput);
   const setInterpreterMode = useDecisionAssistantStore((state) => state.setInterpreterMode);
@@ -86,10 +90,15 @@ export function DecisionAssistantPanel({ project }: { project: Project }) {
   const planRetainedIntent = useDecisionAssistantStore((state) => state.planRetainedIntent);
   const cancelProposal = useDecisionAssistantStore((state) => state.cancelProposal);
   const clearConversation = useDecisionAssistantStore((state) => state.clearConversation);
+  const appendCandidateReference = useDecisionAssistantStore((state) => state.appendCandidateReference);
   const [showReplacementChoice, setShowReplacementChoice] = useState(false);
   const [showDataNotice, setShowDataNotice] = useState(false);
   const [candidateError, setCandidateError] = useState<string>();
   const [dismissedCompletionId, setDismissedCompletionId] = useState<string>();
+  const [newMessageAvailable, setNewMessageAvailable] = useState(false);
+  const timelineRef = useRef<HTMLDivElement>(null);
+  const previousTimelineLength = useRef(0);
+  const timelineWasNearBottom = useRef(true);
   const candidateId = candidate?.id;
   const activeCandidate = isActiveCandidate(candidate);
   const analysisState = useMemo(() => ({ visibilityProbes, activeProbeId, spatialAnalysisParameters }), [activeProbeId, spatialAnalysisParameters, visibilityProbes]);
@@ -111,6 +120,31 @@ export function DecisionAssistantPanel({ project }: { project: Project }) {
     if (!proposal && activeCandidate && snapshot) restoreProposal({ ...snapshot, proposalId: `candidate-${candidate.id}`, projectId: project.id, designId: candidate.designId, baseRevisionId: candidate.baseRevisionId, baseLayoutFingerprint: candidate.baseLayoutFingerprint ?? snapshot.requestBaseline.layoutFingerprint, baseContextFingerprint: candidate.baseContextFingerprint ?? snapshot.requestBaseline.contextFingerprint });
   }, [activeCandidate, candidate, project.id, proposal, restoreProposal]);
 
+  useEffect(() => {
+    if (!activeCandidate || !candidate || timeline.length > 0) return;
+    appendCandidateReference(candidate.id, true);
+  }, [activeCandidate, appendCandidateReference, candidate, timeline.length]);
+
+  useEffect(() => {
+    const element = timelineRef.current;
+    if (!element || timeline.length <= previousTimelineLength.current) {
+      previousTimelineLength.current = timeline.length;
+      return;
+    }
+    if (timelineWasNearBottom.current || previousTimelineLength.current === 0) {
+      if (typeof element.scrollTo === "function") {
+        element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
+      } else {
+        element.scrollTop = element.scrollHeight;
+      }
+      timelineWasNearBottom.current = true;
+      setNewMessageAvailable(false);
+    } else {
+      setNewMessageAvailable(true);
+    }
+    previousTimelineLength.current = timeline.length;
+  }, [timeline.length]);
+
   function requestInput() {
     const ensuredRevisionId = workingRevisionId ?? ensureWorkingRevision(project);
     if (!ensuredRevisionId) return undefined;
@@ -126,6 +160,15 @@ export function DecisionAssistantPanel({ project }: { project: Project }) {
       analysisState,
       selectedPlacementId: baseline.selectedPlacedId,
       selectedSpaceUnitId: baseline.selectedSpaceUnitId,
+      activeCandidate: activeCandidate && candidate ? {
+        options: candidateOptions(candidate).map((option) => ({
+          optionId: option.optionId,
+          title: option.title,
+          recommended: option.recommended,
+          primaryGoalLabels: option.goalSatisfaction.filter((goal) => goal.satisfied).slice(0, 2).map((goal) => goal.label),
+          overallScoreDelta: option.overallScoreDelta
+        }))
+      } : undefined,
       locale,
       isCurrent: () => {
         const state = useStudioStore.getState();
@@ -136,8 +179,20 @@ export function DecisionAssistantPanel({ project }: { project: Project }) {
 
   function createCandidateFromProposal(nextProposal?: DecisionProposal) {
     if (!nextProposal || nextProposal.operations.length === 0) return;
+    if (activeCandidate) {
+      setShowReplacementChoice(true);
+      return;
+    }
     const status = createDecisionCandidate(project, nextProposal);
-    if (status !== "valid") setCandidateError(chinese ? "未能形成可执行调整，当前方案没有改变。" : "No executable adjustment could be formed. The layout is unchanged.");
+    if (status !== "valid") {
+      setCandidateError(chinese ? "未能形成可执行调整，当前方案没有改变。" : "No executable adjustment could be formed. The layout is unchanged.");
+      return;
+    }
+    const created = useStudioStore.getState().candidate;
+    if (created) {
+      const presentation = responseComposer.composePlanningResult({ groundedGoalSet: nextProposal.groundedGoalSet, proposal: nextProposal, locale });
+      appendCandidateReference(created.id, false, presentation.message);
+    }
   }
 
   async function runGeneration() {
@@ -164,8 +219,22 @@ export function DecisionAssistantPanel({ project }: { project: Project }) {
   }
 
   function generate() {
-    if (activeCandidate) { setShowReplacementChoice(true); return; }
     void runGeneration();
+  }
+
+  function replaceWithLatestProposal() {
+    if (!proposal) return;
+    const status = replaceDecisionCandidate(project, proposal);
+    if (status !== "valid") {
+      setCandidateError(chinese ? "新方案创建失败，原有方案仍可继续处理。" : "The replacement plan could not be created. The original option remains available.");
+      return;
+    }
+    setShowReplacementChoice(false);
+    const created = useStudioStore.getState().candidate;
+    if (created) {
+      const presentation = responseComposer.composePlanningResult({ groundedGoalSet: proposal.groundedGoalSet, proposal, locale });
+      appendCandidateReference(created.id, false, presentation.message);
+    }
   }
 
   function useBasicParser() {
@@ -185,35 +254,41 @@ export function DecisionAssistantPanel({ project }: { project: Project }) {
             ? proposal.issues.length > 0 ? "clarification" : "analysis"
             : insights.length > 0 ? "insights" : insightStatus === "ready" ? "no-issues" : "idle");
 
-  return <section className="flex h-full min-h-0 flex-col bg-white p-3" aria-label={chinese ? "智能建议" : "Decision assistant"} data-testid="decision-assistant-panel" data-assistant-state={assistantState}>
-    <div className="flex shrink-0 items-center gap-1.5">
-      <Sparkles size={14} className="text-blue-600" />
-      <h2 className="text-sm font-extrabold text-slate-800">{chinese ? "智能建议" : "Decision assistant"}</h2>
-      <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-500">{interpreterMode === "natural" ? (chinese ? "自然语言" : "Natural language") : (chinese ? "基础解析" : "Basic parser")}</span>
+  const latestAssistantRequestId = [...timeline].reverse().find((entry) => entry.kind === "assistant")?.requestId;
+  const showExamples = !timeline.some((entry) => entry.kind === "user");
+
+  return <section className="flex h-full min-h-0 flex-col bg-white" aria-label={chinese ? "智能助手" : "Decision assistant"} data-testid="decision-assistant-panel" data-assistant-state={assistantState}>
+    <header className="flex shrink-0 items-center gap-1.5 border-b border-slate-200 px-3 py-2">
+      {showHeader ? <><Sparkles size={14} className="text-blue-600" /><h2 className="text-sm font-extrabold text-slate-800">{chinese ? "智能助手" : "Decision assistant"}</h2></> : null}
+      {interpreterMode === "basic" ? <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-500">{chinese ? "基础模式" : "Basic mode"}</span> : null}
+      {conversation.length > 0 ? <button type="button" onClick={clearConversation} className="ml-auto text-[9px] font-bold text-slate-500 underline">{chinese ? "清空对话" : "Clear"}</button> : null}
       <button type="button" aria-label={chinese ? "查看AI数据说明" : "View AI data notice"} aria-expanded={showDataNotice} onClick={() => setShowDataNotice((value) => !value)} className="ml-auto rounded p-1 text-slate-500 hover:bg-slate-100"><Info size={13} /></button>
+    </header>
+    {showDataNotice ? <p className="mx-3 mt-2 shrink-0 rounded-md bg-slate-50 p-2 text-[10px] leading-4 text-slate-600" data-testid="assistant-data-notice">{chinese ? "自然语言需求会发送至AI服务进行语义理解；空间计算和最终布局修改仍由CoSpace完成。仅发送理解需求所需的方案摘要。" : "Natural-language requests are sent to an AI service for semantic interpretation. Spatial computation and final layout changes remain in CoSpace, and only the summary needed for interpretation is sent."}</p> : null}
+
+    <div ref={timelineRef} className="relative min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-2" data-testid="assistant-conversation-timeline" onScroll={(event) => { const element = event.currentTarget; const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 72; timelineWasNearBottom.current = nearBottom; if (nearBottom) setNewMessageAvailable(false); }}>
+      {timeline.length === 0 && insights.length === 0 ? <p className="rounded-lg bg-slate-50 p-3 text-[11px] leading-5 text-slate-600">{chinese ? "直接描述你对方案的疑问、感受或调整目标。我会先判断是在回答问题、解释分析，还是需要计算可执行方案。" : "Describe a question, concern, or design goal. I will determine whether to answer, explain, or calculate an executable plan."}</p> : null}
+      {insightStatus === "calculating" ? <div role="status" className="flex items-center gap-1 rounded-md bg-blue-50 px-2 py-1.5 text-[10px] text-blue-700"><LoaderCircle size={12} className="animate-spin" />{chinese ? "正在分析布局" : "Analyzing layout"}</div> : null}
+      {insights.length > 0 ? <div className="space-y-2" data-testid="decision-insights">{insights.map((insight) => <article key={insight.insightId} className="mr-6 rounded-lg border border-blue-100 bg-blue-50 p-2" data-insight-severity={insight.severity}><div className="flex items-center gap-1 text-[11px] font-bold text-slate-800"><Lightbulb size={12} />{insight.title}</div><p className="mt-0.5 text-[10px] leading-4 text-slate-700">{insight.description}</p>{insight.suggestedIntent ? <button type="button" className="mt-1 text-[10px] font-bold text-blue-700 underline" onClick={() => { setProposalInput(insight.suggestedIntent ?? ""); document.getElementById("decision-requirement")?.focus(); }}>{insight.suggestedIntentMode === "analysis" ? (chinese ? "查看当前分析" : "View analysis") : (chinese ? "查看调整建议" : "View suggestion")}</button> : null}</article>)}</div> : null}
+      {timeline.map((entry) => {
+        if (entry.kind === "candidate" || entry.kind === "resumed-candidate") return entry.candidateId === candidateId && (activeCandidate || candidateId !== dismissedCompletionId) ? <div key={entry.entryId}><p className="mr-6 rounded-lg bg-blue-50 px-2.5 py-2 text-[11px] text-blue-900">{entry.content}</p><CandidateReview project={project} proposal={proposal} onDismissCompletion={() => setDismissedCompletionId(candidateId)} /></div> : null;
+        if (entry.kind === "user") return <div key={entry.entryId} className="ml-8 rounded-lg bg-blue-600 px-2.5 py-2 text-[11px] leading-4 text-white" data-testid="assistant-user-message">{entry.content}</div>;
+        if (entry.kind === "error") return <div key={entry.entryId} role="alert" className="mr-6 rounded-lg bg-rose-50 px-2.5 py-2 text-[11px] text-rose-700">{entry.content}</div>;
+        if (entry.kind === "assistant" && entry.requestId === latestAssistantRequestId && assistantResponse) return <AssistantResponseCard key={entry.entryId} response={assistantResponse} evidence={assistantEvidenceCatalog} onPlan={() => void continuePlanning()} planning={interactionStatus === "planning"} chinese={chinese} />;
+        return <div key={entry.entryId} className="mr-6 rounded-lg bg-slate-100 px-2.5 py-2 text-[11px] leading-4 text-slate-700" data-testid="assistant-message">{entry.content}</div>;
+      })}
+      {timeline.length === 0 && assistantResponse ? <AssistantResponseCard response={assistantResponse} evidence={assistantEvidenceCatalog} onPlan={() => void continuePlanning()} planning={interactionStatus === "planning"} chinese={chinese} /> : null}
+      {timeline.length === 0 && !assistantResponse && proposal ? <CandidateReview project={project} proposal={proposal} onDismissCompletion={() => setDismissedCompletionId(candidateId)} /> : null}
+      {proposalError || candidateError || insightError ? <div role="alert" className="rounded-md bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700">{candidateError ?? proposalError ?? insightError}</div> : null}
+      {modelUnavailable && interpreterMode === "natural" ? <button type="button" data-testid="assistant-use-basic" onClick={useBasicParser} className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700">{chinese ? "使用基础解析" : "Use basic parser"}</button> : null}
+      {showReplacementChoice && activeCandidate ? <div className="rounded-md border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-900" data-testid="candidate-replacement-choice"><p className="font-bold">{chinese ? "当前仍有未处理方案。你可以继续讨论；若要采用新规划，需要安全结束当前方案。" : "An option is still active. You may keep discussing it, or safely replace it with the new plan."}</p><div className="mt-2 flex gap-1.5"><button type="button" onClick={() => { resumeCandidateReview(); setShowReplacementChoice(false); }} className="flex-1 rounded bg-white px-2 py-1.5 font-bold ring-1 ring-amber-200">{chinese ? "继续处理" : "Continue"}</button><button type="button" onClick={replaceWithLatestProposal} className="flex-1 rounded bg-amber-600 px-2 py-1.5 font-bold text-white">{chinese ? "使用新方案" : "Use new plan"}</button></div></div> : null}
     </div>
-    {showDataNotice ? <p className="mt-1.5 shrink-0 rounded-md bg-slate-50 p-2 text-[10px] leading-4 text-slate-600" data-testid="assistant-data-notice">{chinese ? "自然语言需求会发送至AI服务进行语义理解；空间计算和最终布局修改仍由CoSpace完成。仅发送理解需求所需的方案摘要。" : "Natural-language requests are sent to an AI service for semantic interpretation. Spatial computation and final layout changes remain in CoSpace, and only the summary needed for interpretation is sent."}</p> : null}
+      {newMessageAvailable ? <button type="button" className="mx-auto -mt-8 mb-1 z-20 rounded-full bg-slate-800 px-3 py-1 text-[10px] font-bold text-white shadow" onClick={() => { const element = timelineRef.current; if (element) element.scrollTo({ top: element.scrollHeight, behavior: "smooth" }); timelineWasNearBottom.current = true; setNewMessageAvailable(false); }}>{chinese ? "↓ 新消息" : "↓ New message"}</button> : null}
 
-    {!activeCandidate ? <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
-      {insightStatus === "calculating" ? <div role="status" className="mt-2 flex items-center gap-1 rounded-md bg-blue-50 px-2 py-1.5 text-[10px] text-blue-700"><LoaderCircle size={12} className="animate-spin" />{chinese ? "正在分析布局" : "Analyzing layout"}</div> : null}
-      {insightStatus === "ready" && insights.length === 0 ? <div role="status" data-testid="decision-no-insights" className="mt-2 rounded-md bg-emerald-50 px-2 py-1.5 text-[10px] text-emerald-700">{chinese ? "当前布局暂无优先问题" : "No priority issues found"}</div> : null}
-      {insightError ? <div role="alert" className="mt-2 rounded-md bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700">{insightError}</div> : null}
-      {insights.length > 0 ? <div className="mt-2 space-y-1.5" data-testid="decision-insights">{insights.map((insight) => <article key={insight.insightId} className="rounded-md border border-blue-100 bg-blue-50 p-2" data-insight-severity={insight.severity}><div className="flex items-center gap-1 text-[11px] font-bold text-slate-800"><Lightbulb size={12} />{insight.title}</div><p className="mt-0.5 text-[10px] leading-4 text-slate-700">{insight.description}</p>{insight.suggestedIntent ? <button type="button" className="mt-1 text-[10px] font-bold text-blue-700 underline" onClick={() => { setProposalInput(insight.suggestedIntent ?? ""); document.getElementById("decision-requirement")?.focus(); }}>{insight.suggestedIntentMode === "analysis" ? (chinese ? "查看当前分析" : "View analysis") : (chinese ? "查看调整建议" : "View suggestion")}</button> : null}</article>)}</div> : null}
-
-      {assistantResponse ? <AssistantResponseCard response={assistantResponse} evidence={assistantEvidenceCatalog} onPlan={() => void continuePlanning()} planning={interactionStatus === "planning"} chinese={chinese} /> : null}
-      {!assistantResponse && proposal ? <CandidateReview project={project} proposal={proposal} onDismissCompletion={() => setDismissedCompletionId(candidateId)} /> : null}
-      {proposalError || candidateError ? <div role="alert" className="mt-2 rounded-md bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700">{candidateError ?? proposalError}</div> : null}
-      {modelUnavailable && interpreterMode === "natural" ? <button type="button" data-testid="assistant-use-basic" onClick={useBasicParser} className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700">{chinese ? "使用基础解析" : "Use basic parser"}</button> : null}
-
-      <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-2">
-        <div className="flex items-center justify-between gap-2"><label className="block text-[11px] font-bold text-slate-700" htmlFor="decision-requirement">{chinese ? "描述你的问题或目标" : "Describe your question or goal"}</label>{conversation.length > 0 ? <button type="button" onClick={clearConversation} className="text-[9px] font-bold text-slate-500 underline">{chinese ? "清空对话" : "Clear"}</button> : null}</div>
-        <textarea id="decision-requirement" data-testid="decision-requirement" maxLength={2000} value={proposalInput} onChange={(event) => setProposalInput(event.target.value)} placeholder={chinese ? "描述你的想法、问题或希望调整的空间，例如“中央区域有点拥挤，帮我优化一下”" : "Describe an idea, question, or desired spatial change, such as “The central area feels crowded—help me improve it.”"} className="mt-1 min-h-16 w-full resize-y select-text rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs outline-none focus:border-blue-400" />
-        <div className="mt-1.5 flex flex-wrap gap-1" data-testid="assistant-local-examples">{examples.map((example) => <button key={example} type="button" onClick={() => { setProposalInput(example); document.getElementById("decision-requirement")?.focus(); }} className="rounded-full border border-slate-200 bg-white px-2 py-1 text-left text-[9px] text-slate-600 hover:border-blue-300 hover:text-blue-700">{example}</button>)}</div>
-        <div className="mt-1.5 flex gap-1.5"><button type="button" data-testid="decision-generate" onClick={generate} disabled={busy} className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-blue-600 px-2 py-1.5 text-[11px] font-bold text-white disabled:bg-slate-300">{busy ? <LoaderCircle size={12} className="animate-spin" /> : <Send size={12} />}{busy ? (chinese ? interactionStatus === "planning" ? "正在计算…" : "正在理解…" : interactionStatus === "planning" ? "Planning…" : "Interpreting…") : (chinese ? "发送给助手" : "Send")}</button>{busy ? <button type="button" data-testid="decision-cancel" onClick={cancelProposal} className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700"><XCircle size={12} />{chinese ? "取消" : "Cancel"}</button> : null}</div>
-      </div>
-    </div> : null}
-
-    {showReplacementChoice && activeCandidate ? <div className="mt-2 shrink-0 rounded-md border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-900" data-testid="candidate-replacement-choice"><p className="font-bold">{chinese ? "当前仍有建议未处理" : "A suggestion is still active"}</p><div className="mt-2 flex gap-1.5"><button type="button" onClick={() => { resumeCandidateReview(); setShowReplacementChoice(false); }} className="flex-1 rounded bg-white px-2 py-1.5 font-bold ring-1 ring-amber-200">{chinese ? "继续处理" : "Continue"}</button><button type="button" onClick={() => { rejectCandidate(); setShowReplacementChoice(false); void runGeneration(); }} className="flex-1 rounded bg-amber-600 px-2 py-1.5 font-bold text-white">{chinese ? "放弃并重新生成" : "Abandon and regenerate"}</button></div></div> : null}
-    {activeCandidate || (candidateId && !activeCandidate && candidateId !== dismissedCompletionId) ? <CandidateReview project={project} proposal={proposal} onDismissCompletion={() => setDismissedCompletionId(candidateId)} /> : null}
+    <div className="sticky bottom-0 z-10 shrink-0 border-t border-slate-200 bg-white p-2.5" data-testid="assistant-composer">
+      <textarea id="decision-requirement" data-testid="decision-requirement" maxLength={2000} value={proposalInput} onChange={(event) => setProposalInput(event.target.value)} placeholder={chinese ? "描述你的想法、问题或希望调整的空间，例如“中央区域有点拥挤，帮我优化一下”" : "Describe an idea, question, or desired spatial change."} className="min-h-16 w-full resize-y select-text rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs outline-none focus:border-blue-400" />
+      {showExamples ? <div className="mt-1.5 grid grid-cols-1 gap-1" data-testid="assistant-local-examples">{examples.slice(0, 2).map((example) => <button key={example} type="button" onClick={() => { setProposalInput(example); document.getElementById("decision-requirement")?.focus(); }} className="truncate rounded-full border border-slate-200 bg-white px-2 py-1 text-left text-[9px] text-slate-600 hover:border-blue-300 hover:text-blue-700">{example}</button>)}</div> : null}
+      <div className="mt-1.5 flex gap-1.5"><button type="button" data-testid="decision-generate" onClick={generate} disabled={busy} className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-blue-600 px-2 py-1.5 text-[11px] font-bold text-white disabled:bg-slate-300">{busy ? <LoaderCircle size={12} className="animate-spin" /> : <Send size={12} />}{busy ? (chinese ? interactionStatus === "planning" ? "正在计算…" : "正在理解…" : interactionStatus === "planning" ? "Planning…" : "Interpreting…") : (chinese ? "发送" : "Send")}</button>{busy ? <button type="button" data-testid="decision-cancel" onClick={cancelProposal} className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700"><XCircle size={12} />{chinese ? "取消" : "Cancel"}</button> : null}</div>
+    </div>
   </section>;
 }

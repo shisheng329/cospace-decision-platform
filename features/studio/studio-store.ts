@@ -1,7 +1,8 @@
 "use client";
 
 import { create } from "zustand";
-import type { CandidateLayout, DesignVersion } from "@/domain/design";
+import type { CandidateLayout, DesignVersion, SpatialAnalysisState } from "@/domain/design";
+import type { DecisionProposal } from "@/domain/decision";
 import type { LayoutOperationStatus, LayoutTransaction } from "@/domain/layout";
 import type {
   EvaluationLayerResult,
@@ -13,7 +14,7 @@ import type {
   VisibilityProbeStatus,
   ViewMode
 } from "@/domain/types";
-import { revalidateCandidate } from "@/engines/candidate-layout-engine";
+import { candidateOperationStatus, isActiveCandidate, normalizeCandidate, revalidateCandidate } from "@/engines/candidate-layout-engine";
 import { buildEvaluationContext } from "@/engines/evaluation-context";
 import { getRotatedFootprintCells } from "@/engines/geometry-engine";
 import { offsetPlacement, rotatePlacementAroundCenter } from "@/engines/grid-edit-engine";
@@ -31,13 +32,18 @@ import {
 import { evaluateLayoutBundle } from "@/engines/scoring-engine/platform-v2";
 import { analyzeVisibilityProbe, createDefaultVisibilityProbe, validateVisibilityProbe } from "@/engines/visibility-analysis-engine";
 import { resolveGridSurface } from "@/engines/grid-surface-engine";
-import { LocalStorageAnalysisRepository } from "@/repositories";
+import { LocalStorageAnalysisRepository, LocalStorageDesignRepository } from "@/repositories";
+import type { CoordinatedWorkingCommitResult } from "@/repositories/local-storage/LocalStorageDesignRepository";
+import { useDecisionAssistantStore } from "./decision-assistant-store";
 import type { AnalysisAuxiliaryVisibility, PrimaryAnalysisLayer } from "@/repositories";
 import { isEvaluationLayerAvailable } from "./Layers/layer-availability";
 import {
   acceptAllCandidateOperationsAction,
   acceptCandidateOperationAction,
+  acceptCandidateOperationActionAsync,
+  acceptAllCandidateOperationsActionAsync,
   createDemoCandidateAction,
+  createDecisionCandidateAction,
   rejectCandidateAction,
   rejectCandidateOperationAction,
   restoreDesignVersionAction
@@ -70,6 +76,7 @@ type StudioState = {
   visibilityPreviewResult?: EvaluationLayerResult;
   probeDraftValid?: boolean;
   visibilityProbeMode: "idle" | "selecting" | "editing";
+  spatialAnalysisParameters: SpatialAnalysisState["spatialAnalysisParameters"];
   probeError?: string;
   evaluationResult?: EvaluationResult;
   environmentLayers: EvaluationLayerResult[];
@@ -87,12 +94,13 @@ type StudioState = {
   canRedo: boolean;
   historyDepth: number;
   lastOperationStatus: LayoutOperationStatus;
-  setInitialLayout: (project: Project, initialPlacedUnits?: PlacedSpaceUnit[], activeLayoutId?: string, workingRevisionId?: string, candidate?: CandidateLayout, nextInstanceNumberBySpaceUnitId?: Record<string, number>) => void;
-  setVersionContext: (activeLayoutId: string, workingRevisionId: string) => void;
+  setInitialLayout: (project: Project, initialPlacedUnits?: PlacedSpaceUnit[], activeLayoutId?: string, workingRevisionId?: string, candidate?: CandidateLayout, nextInstanceNumberBySpaceUnitId?: Record<string, number>, analysisState?: SpatialAnalysisState) => void;
+  setVersionContext: (activeLayoutId: string, workingRevisionId: string, placedUnits?: PlacedSpaceUnit[], nextInstanceNumberBySpaceUnitId?: Record<string, number>) => void;
+  ensureWorkingRevision: (project: Project) => string | undefined;
   selectSpaceUnit: (spaceUnitId?: string) => void;
   selectPlacedUnit: (placedId?: string) => void;
   setCanvasInteractionMode: (mode: CanvasInteractionMode) => void;
-  executeTransaction: (project: Project, transaction: LayoutTransaction, selectedPlacedId?: string) => LayoutOperationStatus;
+  executeTransaction: (project: Project, transaction: LayoutTransaction, selectedPlacedId?: string, candidate?: CandidateLayout, revisionId?: string) => LayoutOperationStatus;
   placeSpaceUnit: (project: Project, row: number, col: number) => LayoutOperationStatus;
   movePlacedSpaceUnit: (project: Project, placedId: string, row: number, col: number) => LayoutOperationStatus;
   rotateSelectedSpaceUnit: (project: Project) => LayoutOperationStatus;
@@ -123,10 +131,14 @@ type StudioState = {
   setHoveredCandidateOperationId: (operationId?: string) => void;
   recompute: (project: Project) => void;
   createDemoCandidate: (project: Project) => LayoutOperationStatus;
+  createDecisionCandidate: (project: Project, proposal: DecisionProposal) => LayoutOperationStatus;
   acceptCandidateOperation: (project: Project, operationId: string) => LayoutOperationStatus;
+  acceptCandidateOperationAsync: (project: Project, operationId: string) => Promise<LayoutOperationStatus>;
+  acceptAllCandidateOperationsAsync: (project: Project) => Promise<LayoutOperationStatus>;
   acceptAllCandidateOperations: (project: Project) => LayoutOperationStatus;
   rejectCandidateOperation: (project: Project, operationId: string) => LayoutOperationStatus;
-  rejectCandidate: () => void;
+  rejectCandidate: () => LayoutOperationStatus;
+  resumeCandidateReview: () => void;
   exitCandidatePreview: () => void;
   restoreDesignVersion: (project: Project, version: DesignVersion) => LayoutOperationStatus;
 };
@@ -204,6 +216,24 @@ function scheduleEvaluation(project: Project, placedUnits: PlacedSpaceUnit[]) {
   }, evaluationDebounceMs);
 }
 
+function persistWorkingRevisionAnalysisState(project: Project) {
+  const state = useStudioStore.getState();
+  const repository = new LocalStorageDesignRepository();
+  const design = state.activeLayoutId ? repository.getDesignRecord(state.activeLayoutId) : undefined;
+  const revision = repository.saveWorkingRevision({
+    projectId: project.id,
+    designId: state.activeLayoutId,
+    baseVersionId: design?.currentVersionId,
+    placedUnits: state.placedUnits,
+    analysisState: {
+      visibilityProbes: state.visibilityProbes,
+      activeProbeId: state.activeProbeId,
+      spatialAnalysisParameters: state.spatialAnalysisParameters
+    }
+  });
+  useStudioStore.setState({ workingRevisionId: revision.id });
+}
+
 function persistAnalysisPreferences(project: Project) {
   const state = useStudioStore.getState();
   new LocalStorageAnalysisRepository().save({
@@ -214,7 +244,7 @@ function persistAnalysisPreferences(project: Project) {
     auxiliary: state.analysisAuxiliary,
     visibilityProbes: state.visibilityProbes,
     activeProbeId: state.activeProbeId,
-    spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } }
+    spatialAnalysisParameters: state.spatialAnalysisParameters
   });
 }
 
@@ -259,54 +289,166 @@ function layoutsEqual(left: PlacedSpaceUnit[], right: PlacedSpaceUnit[]) {
   });
 }
 
+function markCandidateStaleForExternalChange(candidate: CandidateLayout | undefined) {
+  if (!candidate || !["pending", "partially_accepted"].includes(candidate.status)) return candidate;
+  return { ...normalizeCandidate(candidate), status: "stale" as const, updatedAt: new Date().toISOString() };
+}
+
+function candidateForIndependentLayoutChange(candidate: CandidateLayout | undefined): CandidateLayout | null | undefined {
+  if (!candidate) return undefined;
+  return isActiveCandidate(candidate) ? markCandidateStaleForExternalChange(candidate) : null;
+}
 function applyHistoryStep(direction: "undo" | "redo", project: Project) {
-  const current = useStudioStore.getState().placedUnits;
+  const beforeState = useStudioStore.getState();
+  const current = beforeState.placedUnits;
+  const operationSnapshot = operationHistory.snapshot();
+  const legacySnapshot = legacySnapshotHistory.snapshot();
   const operationStep = direction === "undo" ? operationHistory.undo(current) : operationHistory.redo(current);
   const legacyStep = direction === "undo" ? legacySnapshotHistory.undo(current) : legacySnapshotHistory.redo(current);
-  if (!operationStep || !legacyStep) return;
+  if (!operationStep || !legacyStep) {
+    operationHistory.restore(operationSnapshot);
+    legacySnapshotHistory.restore(legacySnapshot);
+    return;
+  }
   const placedUnits = layoutsEqual(operationStep.placedUnits, legacyStep.placedUnits)
     ? operationStep.placedUnits
     : legacyStep.placedUnits;
+  const staleCandidate = candidateForIndependentLayoutChange(beforeState.candidate);
+  let committed: ReturnType<typeof persistWorkingRevisionAfterOperation>;
+  try {
+    committed = persistWorkingRevisionAfterOperation(project, placedUnits, { candidate: staleCandidate });
+  } catch {
+    operationHistory.restore(operationSnapshot);
+    legacySnapshotHistory.restore(legacySnapshot);
+    useStudioStore.setState({ lastOperationStatus: "invalid_transaction" });
+    return;
+  }
+  const committedPlacedUnits = committed.revision.placedUnits;
+  const committedCandidate = staleCandidate === null ? undefined : committed.candidate ?? staleCandidate;
+  useDecisionAssistantStore.getState().invalidateForLayoutChange();
   useStudioStore.setState({
-    placedUnits,
+    placedUnits: committedPlacedUnits,
+    candidate: committedCandidate,
+    nextInstanceNumberBySpaceUnitId: committed.nextInstanceNumberBySpaceUnitId,
+    workingRevisionId: committed.revision.id,
     selectedPlacedId: undefined,
     selectedSpaceUnitId: undefined,
-      canvasInteractionMode: "select",
+    canvasInteractionMode: "select",
     contextMenu: { visible: false },
     lastOperationStatus: layoutsEqual(operationStep.placedUnits, legacyStep.placedUnits) ? "valid" : "invalid_transaction",
     ...historyState()
   });
-  scheduleEvaluation(project, placedUnits);
+  scheduleEvaluation(project, committedPlacedUnits);
+  if (operationStep.transaction.operations.some((operation) => operation.kind !== "set-locked")) {
+    triggerDecisionInsight(project, current, committedPlacedUnits, { ...operationStep.transaction, id: `${operationStep.transaction.id}-${direction}` }, beforeState.workingRevisionId, committed.revision.id);
+  }
 }
 
+function persistWorkingRevisionAfterOperation(
+  project: Project,
+  placedUnits: PlacedSpaceUnit[],
+  options: { candidate?: CandidateLayout | null; revisionId?: string } = {}
+): CoordinatedWorkingCommitResult {
+  const state: StudioState = useStudioStore.getState();
+  const repository = new LocalStorageDesignRepository();
+  const design = state.activeLayoutId ? repository.getDesignRecord(state.activeLayoutId) : undefined;
+  const revision = {
+    id: options.revisionId ?? `revision-${project.id}-${state.activeLayoutId ?? "draft"}-${Date.now()}-${Math.round(Math.random() * 10000)}`,
+    projectId: project.id,
+    designId: state.activeLayoutId,
+    baseVersionId: design?.currentVersionId,
+    placedUnits,
+    analysisState: {
+      visibilityProbes: state.visibilityProbes,
+      activeProbeId: state.activeProbeId,
+      spatialAnalysisParameters: state.spatialAnalysisParameters
+    },
+    createdAt: new Date().toISOString()
+  };
+  const candidate = options.candidate === null ? undefined : options.candidate ?? state.candidate;
+  return repository.commitWorkingLayout({
+    projectId: project.id,
+    designId: state.activeLayoutId,
+    expectedRevisionId: state.workingRevisionId,
+    revision,
+    nextInstanceNumberBySpaceUnitId: state.nextInstanceNumberBySpaceUnitId,
+    draftId: state.activeLayoutId ?? project.id,
+    candidate,
+    expectedCandidateUpdatedAt: candidate ? state.candidate?.updatedAt : undefined
+  });
+}
+
+function triggerDecisionInsight(project: Project, beforePlacedUnits: PlacedSpaceUnit[], afterPlacedUnits: PlacedSpaceUnit[], transaction: LayoutTransaction, beforeRevisionId?: string, sourceRevisionId?: string) {
+  const state = useStudioStore.getState();
+  const revisionId = sourceRevisionId ?? state.workingRevisionId ?? `working-${project.id}`;
+  void useDecisionAssistantStore.getState().requestInsight(project, {
+    beforePlacedUnits,
+    afterPlacedUnits,
+    transaction,
+    designId: state.activeLayoutId,
+    beforeRevisionId,
+    sourceRevisionId: revisionId,
+    analysisState: {
+      visibilityProbes: state.visibilityProbes,
+      activeProbeId: state.activeProbeId,
+      spatialAnalysisParameters: state.spatialAnalysisParameters
+    },
+    selectedPlacementId: state.selectedPlacedId,
+    selectedSpaceUnitId: state.selectedSpaceUnitId,
+    candidateReviewActive: state.candidatePreviewOpen,
+    isCurrent: () => {
+      const current = useStudioStore.getState();
+      return current.activeLayoutId === state.activeLayoutId && (current.workingRevisionId ?? `working-${project.id}`) === revisionId && current.placedUnits === afterPlacedUnits;
+    }
+  });
+}
 function commitTransaction(
   project: Project,
   transaction: LayoutTransaction,
   selectedPlacedId?: string,
-  selectedSpaceUnitId?: string
+  selectedSpaceUnitId?: string,
+  candidateOverride?: CandidateLayout,
+  revisionId?: string
 ): LayoutOperationStatus {
-  const before = useStudioStore.getState().placedUnits;
+  const beforeState = useStudioStore.getState();
+  const before = beforeState.placedUnits;
   const result = applyLayoutTransaction(project, before, transaction);
   if (!result.ok) {
     useStudioStore.setState({ lastOperationStatus: result.status });
     return result.status;
   }
-  operationHistory.record(before, result.placedUnits, transaction);
-  legacySnapshotHistory.record(before, result.placedUnits, transaction);
+  const staleCandidate = candidateOverride ?? (transaction.source === "candidate"
+    ? beforeState.candidate
+    : candidateForIndependentLayoutChange(beforeState.candidate));
+  let committed: ReturnType<typeof persistWorkingRevisionAfterOperation>;
+  try {
+    committed = persistWorkingRevisionAfterOperation(project, result.placedUnits, { candidate: staleCandidate, revisionId });
+  } catch {
+    useStudioStore.setState({ lastOperationStatus: "invalid_transaction" });
+    return "invalid_transaction";
+  }
+  const committedPlacedUnits = committed.revision.placedUnits;
+  const committedCandidate = staleCandidate === null ? undefined : committed.candidate ?? staleCandidate;
+  useDecisionAssistantStore.getState().invalidateForLayoutChange();
+  operationHistory.record(before, committedPlacedUnits, transaction);
+  legacySnapshotHistory.record(before, committedPlacedUnits, transaction);
   useStudioStore.setState({
-    placedUnits: result.placedUnits,
-    nextInstanceNumberBySpaceUnitId: mergePlacementCounters(useStudioStore.getState().nextInstanceNumberBySpaceUnitId, result.placedUnits),
+    placedUnits: committedPlacedUnits,
+    candidate: committedCandidate,
+    nextInstanceNumberBySpaceUnitId: committed.nextInstanceNumberBySpaceUnitId,
+    workingRevisionId: committed.revision.id,
     selectedPlacedId,
     selectedSpaceUnitId,
     contextMenu: { visible: false },
     lastOperationStatus: "valid",
     ...historyState()
   });
-  scheduleEvaluation(project, result.placedUnits);
+  scheduleEvaluation(project, committedPlacedUnits);
+  if (transaction.operations.some((operation) => operation.kind !== "set-locked")) {
+    triggerDecisionInsight(project, before, committedPlacedUnits, transaction, beforeState.workingRevisionId, committed.revision.id);
+  }
   return "valid";
 }
-
-
 export const useStudioStore = create<StudioState>((set, get) => ({
   placedUnits: [],
   nextInstanceNumberBySpaceUnitId: {},
@@ -319,6 +461,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   analysisOpacity: 0.55,
   analysisAuxiliary: { grid: true, unitOutlines: true, unitNames: true },
   visibilityProbeMode: "idle",
+  spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } },
   visibilityProbes: [],
   environmentLayers: [],
   evaluationStatus: "idle",
@@ -329,8 +472,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   canRedo: false,
   historyDepth: 0,
   lastOperationStatus: "valid",
-  setInitialLayout: (project, initialPlacedUnits = [], activeLayoutId, workingRevisionId, candidate, initialCounter = {}) => {
+  setInitialLayout: (project, initialPlacedUnits = [], activeLayoutId, workingRevisionId, candidate, initialCounter = {}, incomingAnalysisState) => {
     const preferences = new LocalStorageAnalysisRepository().load(project.id);
+    const resolvedAnalysisState = incomingAnalysisState ?? { visibilityProbes: preferences.visibilityProbes, activeProbeId: preferences.activeProbeId, spatialAnalysisParameters: preferences.spatialAnalysisParameters };
     const validUnitIds = new Set(project.spaceUnits.map((unit) => unit.id));
     const hydrated = hydratePlacementInstanceNumbers(
       initialPlacedUnits.filter((placed) => validUnitIds.has(placed.spaceUnitId)),
@@ -340,23 +484,32 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const hydratedCandidate = candidate
       ? candidate.baseRevisionId === workingRevisionId
         ? revalidateCandidate(project, placedUnits, candidate)
-        : { ...candidate, status: "stale" as const }
+        : markCandidateStaleForExternalChange(candidate)
       : undefined;
+    if (hydratedCandidate?.status === "stale" && candidate?.status !== "stale") {
+      try {
+        new LocalStorageDesignRepository().saveCandidate(hydratedCandidate);
+      } catch (error) {
+        if (process.env.NODE_ENV !== "production") console.warn("[studio-candidate] could not persist external stale marker", error);
+      }
+    }
     operationHistory.clear();
     legacySnapshotHistory.clear();
+    useDecisionAssistantStore.getState().invalidateForLayoutChange();
     set({
       nextInstanceNumberBySpaceUnitId: hydrated.state.nextBySpaceUnitId,
       placedUnits,
       activeAnalysisLayer: preferences.activeLayer,
       analysisOpacity: preferences.opacity,
       analysisAuxiliary: preferences.auxiliary,
-      visibilityProbe: preferences.visibilityProbes.find((probe) => probe.id === preferences.activeProbeId) ?? preferences.visibilityProbes[0],
-      visibilityProbes: preferences.visibilityProbes,
-      activeProbeId: preferences.activeProbeId ?? preferences.visibilityProbes[0]?.id,
+      visibilityProbe: resolvedAnalysisState.visibilityProbes.find((probe) => probe.id === resolvedAnalysisState.activeProbeId) ?? resolvedAnalysisState.visibilityProbes[0],
+      visibilityProbes: resolvedAnalysisState.visibilityProbes,
+      activeProbeId: resolvedAnalysisState.activeProbeId ?? resolvedAnalysisState.visibilityProbes[0]?.id,
       visibilityProbeDraft: undefined,
       visibilityPreviewResult: undefined,
       probeDraftValid: undefined,
-      visibilityProbeMode: preferences.activeLayer === "visibility" && preferences.visibilityProbes.length === 0 ? "selecting" : "idle",
+      visibilityProbeMode: preferences.activeLayer === "visibility" && resolvedAnalysisState.visibilityProbes.length === 0 ? "selecting" : "idle",
+      spatialAnalysisParameters: resolvedAnalysisState.spatialAnalysisParameters,
       probeError: undefined,
       selectedPlacedId: undefined,
       selectedSpaceUnitId: undefined,
@@ -375,11 +528,28 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     });
     scheduleEvaluation(project, placedUnits);
   },
-  setVersionContext: (activeLayoutId, workingRevisionId) => set({ activeLayoutId, workingRevisionId }),
+  setVersionContext: (activeLayoutId, workingRevisionId, placedUnits, nextInstanceNumberBySpaceUnitId) => set({ activeLayoutId, workingRevisionId, ...(placedUnits ? { placedUnits } : {}), ...(nextInstanceNumberBySpaceUnitId ? { nextInstanceNumberBySpaceUnitId } : {}) }),
+  ensureWorkingRevision: (project): string | undefined => {
+    if (get().workingRevisionId) return get().workingRevisionId;
+    try {
+      const committed: CoordinatedWorkingCommitResult = persistWorkingRevisionAfterOperation(project, get().placedUnits);
+      set({
+        placedUnits: committed.revision.placedUnits,
+        workingRevisionId: committed.revision.id,
+        nextInstanceNumberBySpaceUnitId: committed.nextInstanceNumberBySpaceUnitId,
+        candidate: committed.candidate ?? get().candidate,
+        lastOperationStatus: "valid"
+      });
+      return committed.revision.id;
+    } catch {
+      set({ lastOperationStatus: "invalid_transaction" });
+      return undefined;
+    }
+  },
   selectSpaceUnit: (spaceUnitId) => set({ selectedSpaceUnitId: spaceUnitId, selectedPlacedId: undefined, canvasInteractionMode: spaceUnitId ? "place_unit" : "select", visibilityProbeDraft: undefined, visibilityProbeMode: "idle", contextMenu: { visible: false } }),
   selectPlacedUnit: (placedId) => set({ selectedPlacedId: placedId, selectedSpaceUnitId: undefined, canvasInteractionMode: "select", visibilityProbeDraft: undefined, visibilityProbeMode: "idle", contextMenu: { visible: false } }),
   setCanvasInteractionMode: (mode) => set({ canvasInteractionMode: mode, selectedSpaceUnitId: mode === "place_unit" ? get().selectedSpaceUnitId : undefined, visibilityProbeDraft: mode === "visibility_probe_edit" ? get().visibilityProbeDraft : undefined, visibilityProbeMode: mode === "visibility_probe_create" ? "selecting" : mode === "visibility_probe_edit" ? "editing" : "idle", contextMenu: { visible: false } }),
-  executeTransaction: (project, transaction, selectedPlacedId) => commitTransaction(project, transaction, selectedPlacedId),
+  executeTransaction: (project, transaction, selectedPlacedId, candidate, revisionId) => commitTransaction(project, transaction, selectedPlacedId, undefined, candidate, revisionId),
   placeSpaceUnit: (project, row, col) => {
     const selectedSpaceUnitId = get().selectedSpaceUnitId;
     const selectedUnit = project.spaceUnits.find((unit) => unit.id === selectedSpaceUnitId);
@@ -542,6 +712,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const probes = existing ? get().visibilityProbes.map((probe) => probe.id === draft.id ? result.probe : probe) : [...get().visibilityProbes, result.probe];
     set({ visibilityProbe: result.probe, visibilityProbes: probes, activeProbeId: result.probe.id, visibilityProbeDraft: undefined, visibilityPreviewResult: undefined, probeDraftValid: undefined, visibilityProbeMode: "idle", canvasInteractionMode: "select", probeError: undefined, environmentLayers: replaceVisibilityResult(project, get().placedUnits, result.probe) });
     persistAnalysisPreferences(project);
+    persistWorkingRevisionAnalysisState(project);
   },
   editVisibilityProbe: () => {
     const probe = get().visibilityProbe;
@@ -560,16 +731,21 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
     set({ visibilityProbe: result.probe, activeProbeId: probeId, visibilityPreviewResult: undefined, probeDraftValid: undefined, environmentLayers: replaceVisibilityResult(project, get().placedUnits, result.probe), probeError: undefined });
     persistAnalysisPreferences(project);
+    persistWorkingRevisionAnalysisState(project);
   },
   cancelVisibilityProbeEdit: () => set({ visibilityProbeDraft: undefined, visibilityPreviewResult: undefined, probeDraftValid: undefined, visibilityProbeMode: "idle", canvasInteractionMode: "select", probeError: undefined }),
-  deleteVisibilityProbe: (project) => { const activeId = get().activeProbeId; const probes = get().visibilityProbes.filter((probe) => probe.id !== activeId); const next = probes[0]; set({ visibilityProbe: next, visibilityProbes: probes, activeProbeId: next?.id, visibilityProbeDraft: undefined, visibilityProbeMode: next ? "idle" : get().activeAnalysisLayer === "visibility" ? "selecting" : "idle", canvasInteractionMode: next ? "select" : get().activeAnalysisLayer === "visibility" ? "visibility_probe_create" : "select", probeError: undefined, visibilityPreviewResult: undefined, probeDraftValid: undefined, environmentLayers: next ? replaceVisibilityResult(project, get().placedUnits, next) : get().environmentLayers.filter((layer) => layer.layerId !== "visibility") }); persistAnalysisPreferences(project); },  setContextMenu: (contextMenu) => set({ contextMenu }),
+  deleteVisibilityProbe: (project) => { const activeId = get().activeProbeId; const probes = get().visibilityProbes.filter((probe) => probe.id !== activeId); const next = probes[0]; set({ visibilityProbe: next, visibilityProbes: probes, activeProbeId: next?.id, visibilityProbeDraft: undefined, visibilityProbeMode: next ? "idle" : get().activeAnalysisLayer === "visibility" ? "selecting" : "idle", canvasInteractionMode: next ? "select" : get().activeAnalysisLayer === "visibility" ? "visibility_probe_create" : "select", probeError: undefined, visibilityPreviewResult: undefined, probeDraftValid: undefined, environmentLayers: next ? replaceVisibilityResult(project, get().placedUnits, next) : get().environmentLayers.filter((layer) => layer.layerId !== "visibility") }); persistAnalysisPreferences(project); persistWorkingRevisionAnalysisState(project); },  setContextMenu: (contextMenu) => set({ contextMenu }),
   setHoveredCandidateOperationId: (operationId) => set({ hoveredCandidateOperationId: operationId }),
   recompute: (project) => scheduleEvaluation(project, get().placedUnits),
   createDemoCandidate: (project) => { const status = createDemoCandidateAction(project, get, set); if (status === "valid") set({ canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }); return status; },
+  createDecisionCandidate: (project, proposal) => { const status = createDecisionCandidateAction(project, proposal, get, set); if (status === "valid") set({ canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }); return status; },
   acceptCandidateOperation: (project, operationId) => acceptCandidateOperationAction(project, operationId, get, set),
+  acceptCandidateOperationAsync: (project, operationId) => acceptCandidateOperationActionAsync(project, operationId, get, set),
+  acceptAllCandidateOperationsAsync: (project) => acceptAllCandidateOperationsActionAsync(project, get, set),
   acceptAllCandidateOperations: (project) => acceptAllCandidateOperationsAction(project, get, set),
   rejectCandidateOperation: (project, operationId) => rejectCandidateOperationAction(project, operationId, get, set),
-  rejectCandidate: () => { rejectCandidateAction(get, set); set({ canvasInteractionMode: "select", hoveredCandidateOperationId: undefined }); },
+  rejectCandidate: () => rejectCandidateAction(get, set),
+  resumeCandidateReview: () => { if (isActiveCandidate(get().candidate)) set({ candidatePreviewOpen: true, canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, hoveredCandidateOperationId: undefined }); },
   exitCandidatePreview: () => set({ candidatePreviewOpen: false, canvasInteractionMode: "select", hoveredCandidateOperationId: undefined }),
   restoreDesignVersion: (project, version) => restoreDesignVersionAction(project, version, get, set)
 }));

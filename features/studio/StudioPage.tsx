@@ -29,13 +29,20 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
   const evaluationStatus = useStudioStore((state) => state.evaluationStatus);
   const visibilityProbes = useStudioStore((state) => state.visibilityProbes);
   const activeProbeId = useStudioStore((state) => state.activeProbeId);
+  const spatialAnalysisParameters = useStudioStore((state) => state.spatialAnalysisParameters);
   const [saveOpen, setSaveOpen] = useState(false);
   const [nickname, setNickname] = useState("");
   const [role, setRole] = useState<"" | ParticipantRole>("");
   const [title, setTitle] = useState("\u672a\u547d\u540d\u65b9\u6848");
   const [saveMessage, setSaveMessage] = useState("");
+  const [toast, setToast] = useState<{ kind: "success" | "info" | "warning" | "error"; message: string }>();
   const [designMissing, setDesignMissing] = useState(false);
 
+  useEffect(() => {
+    if (!toast || toast.kind === "error") return;
+    const timer = window.setTimeout(() => setToast(undefined), toast.kind === "warning" ? 6000 : 4000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
   useEffect(() => {
     setDesignMissing(false);
     if (!initialLayoutId) {
@@ -44,7 +51,9 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
       const activeDesignId = revision?.designId;
       const design = activeDesignId ? repository.getDesign(activeDesignId) : undefined;
       const candidate = repository.getActiveCandidate(activeProject.id, activeDesignId);
-      setInitialLayout(activeProject, revision?.placedUnits ?? [], activeDesignId, revision?.id, candidate, design?.nextInstanceNumberBySpaceUnitId);
+      const draftAllocator = activeDesignId ? undefined : repository.getDraftInstanceAllocator(activeProject.id, activeProject.id)?.nextInstanceNumberBySpaceUnitId;
+      const initialCounter = design?.nextInstanceNumberBySpaceUnitId ?? revision?.instanceNumberSnapshot ?? draftAllocator;
+      setInitialLayout(activeProject, revision?.placedUnits ?? [], activeDesignId, revision?.id, candidate, initialCounter, revision?.analysisState ?? design?.analysisState);
       if (design) setTitle(design.title);
       else setTitle("\u672a\u547d\u540d\u65b9\u6848");
       setSaveMessage("");
@@ -64,7 +73,7 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
     const sourceUnits = revision?.placedUnits ?? design.placedUnits;
     const compatibleUnits = sourceUnits.filter((placed) => validUnitIds.has(placed.spaceUnitId));
     const candidate = repository.getActiveCandidate(activeProject.id, design.designId);
-    setInitialLayout(activeProject, compatibleUnits, design.designId, revision?.id, candidate, design.nextInstanceNumberBySpaceUnitId);
+    setInitialLayout(activeProject, compatibleUnits, design.designId, revision?.id, candidate, design.nextInstanceNumberBySpaceUnitId, revision?.analysisState ?? design.analysisState);
     setTitle(design.title);
     if (compatibleUnits.length !== design.placedUnits.length) {
       setSaveMessage(locale === "zh" ? "\u65b9\u6848\u4e2d\u90e8\u5206\u65e7\u5355\u5143\u5df2\u5931\u6548\uff0c\u4ec5\u52a0\u8f7d\u4e86\u517c\u5bb9\u5355\u5143\u3002" : "Some saved units are unavailable; compatible units were loaded.");
@@ -74,76 +83,96 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
   }, [activeProject, initialLayoutId, locale, setInitialLayout]);
 
   useEffect(() => {
-    if (!initialLayoutId) return;
     const onStorage = (event: StorageEvent) => {
       if (event.key !== DESIGN_STORAGE_KEY) return;
-      const design = new LocalStorageDesignRepository().getDesign(initialLayoutId);
-      if (!design || design.projectId !== activeProject.id) setDesignMissing(true);
+      const repository = new LocalStorageDesignRepository();
+      repository.invalidateCache();
+      const designId = initialLayoutId ?? activeLayoutId;
+      const design = designId ? repository.getDesign(designId) : undefined;
+      if (initialLayoutId && (!design || design.projectId !== activeProject.id)) {
+        setDesignMissing(true);
+        return;
+      }
+      setDesignMissing(false);
+      const revision = repository.getLatestWorkingRevision(activeProject.id, designId);
+      const candidate = repository.getActiveCandidate(activeProject.id, designId);
+      const draftAllocator = designId ? undefined : repository.getDraftInstanceAllocator(activeProject.id, activeProject.id)?.nextInstanceNumberBySpaceUnitId;
+      const initialCounter = design?.nextInstanceNumberBySpaceUnitId ?? revision?.instanceNumberSnapshot ?? draftAllocator;
+      setInitialLayout(
+        activeProject,
+        revision?.placedUnits ?? design?.placedUnits ?? [],
+        designId,
+        revision?.id,
+        candidate,
+        initialCounter,
+        revision?.analysisState ?? design?.analysisState
+      );
     };
     window.addEventListener("storage", onStorage);
-
-  return () => window.removeEventListener("storage", onStorage);
-  }, [activeProject.id, initialLayoutId]);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [activeLayoutId, activeProject, initialLayoutId, setInitialLayout]);
 
   function restoreDefaultLayout() {
-    setSaveMessage(locale === "zh" ? "\u5de5\u4f5c\u533a\u5e03\u5c40\u5df2\u6062\u590d\u3002" : "Workspace layout restored.");
+    setSaveMessage("");
+    setToast({ kind: "info", message: locale === "zh" ? "\u5de5\u4f5c\u533a\u5e03\u5c40\u5df2\u6062\u590d\u3002" : "Workspace layout restored." });
   }
 
   function saveDesign() {
     if (!nickname.trim()) {
       setSaveOpen(true);
-      setSaveMessage(locale === "zh" ? "保存方案前必须填写昵称。" : "Enter a nickname before saving.");
+      setSaveMessage(locale === "zh" ? "\u4fdd\u5b58\u65b9\u6848\u524d\u5fc5\u987b\u586b\u5199\u6635\u79f0\u3002" : "Enter a nickname before saving.");
       return;
     }
     if (evaluationStatus === "calculating") {
-      setSaveMessage(locale === "zh" ? "方案正在评估，请稍候再保存。" : "The layout is being evaluated. Please wait before saving.");
+      setSaveMessage(locale === "zh" ? "\u65b9\u6848\u6b63\u5728\u8bc4\u4f30\uff0c\u8bf7\u7a0d\u540e\u518d\u4fdd\u5b58\u3002" : "The layout is being evaluated. Please wait before saving.");
+      setToast({ kind: "warning", message: locale === "zh" ? "\u65b9\u6848\u6b63\u5728\u8bc4\u4f30\uff0c\u8bf7\u7a0d\u540e\u518d\u4fdd\u5b58\u3002" : "The layout is still being evaluated." });
       return;
     }
 
     const now = new Date().toISOString();
     const repository = new LocalStorageDesignRepository();
     const designId = activeLayoutId ?? `design-${activeProject.id}-${Date.now()}`;
-    const version = repository.saveDesign({
-      designId,
-      projectId: activeProject.id,
-      title: title.trim() || "\u672a\u547d\u540d\u65b9\u6848",
-      nickname: nickname.trim(),
-      role: role || undefined,
-      nextInstanceNumberBySpaceUnitId,
-      placedUnits,
-      evaluationResult,
-      environmentLayers,
-      analysisState: { visibilityProbes, activeProbeId, spatialAnalysisParameters: new LocalStorageAnalysisRepository().load(activeProject.id).spatialAnalysisParameters },
-      createdAt: now,
-      updatedAt: now,
-      schemaVersion: "0.2.0",
-      projectVersion: activeProject.projectVersion,
-      ruleSetVersion: activeProject.scoringRuleSet.version,
-      simulationVersion: activeProject.simulationRuleSet.version
-    });
-    const revision = repository.saveWorkingRevision({
-      projectId: activeProject.id,
-      designId,
-      baseVersionId: version.id,
-      placedUnits,
-      analysisState: { visibilityProbes, activeProbeId, spatialAnalysisParameters: new LocalStorageAnalysisRepository().load(activeProject.id).spatialAnalysisParameters }
-    });
-    setVersionContext(designId, revision.id);
-
-    setSaveMessage(locale === "zh" ? "方案已保存到当前浏览器。" : "Layout saved in this browser.");
-    setSaveOpen(false);
+    try {
+      const committed = repository.saveDesignWithWorkingRevision({
+        designId,
+        projectId: activeProject.id,
+        title: title.trim() || "\u672a\u547d\u540d\u65b9\u6848",
+        nickname: nickname.trim(),
+        role: role || undefined,
+        nextInstanceNumberBySpaceUnitId,
+        placedUnits,
+        evaluationResult,
+        environmentLayers,
+        analysisState: { visibilityProbes, activeProbeId, spatialAnalysisParameters },
+        createdAt: now,
+        updatedAt: now,
+        schemaVersion: "0.2.0",
+        projectVersion: activeProject.projectVersion,
+        ruleSetVersion: activeProject.scoringRuleSet.version,
+        simulationVersion: activeProject.simulationRuleSet.version
+      }, {
+        projectId: activeProject.id,
+        designId,
+        placedUnits,
+        analysisState: { visibilityProbes, activeProbeId, spatialAnalysisParameters },
+        createdAt: now
+      });
+      setVersionContext(designId, committed.revision.id, committed.revision.placedUnits, committed.revision.instanceNumberSnapshot);
+      setSaveMessage("");
+      setToast({ kind: "success", message: locale === "zh" ? "\u65b9\u6848\u5df2\u4fdd\u5b58\u5230\u5f53\u524d\u6d4f\u89c8\u5668\u3002" : "Layout saved in this browser." });
+      setSaveOpen(false);
+    } catch (error) {
+      if (process.env.NODE_ENV !== "production") console.error("[studio-save] failed", error);
+      setSaveMessage(locale === "zh" ? "\u65b9\u6848\u4fdd\u5b58\u5931\u8d25\uff0c\u5f53\u524d\u5e03\u5c40\u672a\u6539\u53d8\u3002" : "The layout could not be saved; the current layout was not changed.");
+      setToast({ kind: "error", message: locale === "zh" ? "\u65b9\u6848\u4fdd\u5b58\u5931\u8d25\uff0c\u8bf7\u5173\u95ed\u63d0\u793a\u540e\u91cd\u8bd5\u3002" : "Save failed. Close this message and try again." });
+    }
   }
-
   if (registryStatus === "loading") {
     return <div role="status" data-testid="project-registry-loading" className="flex min-h-[60vh] items-center justify-center bg-slate-50 p-4"><div className="rounded-xl bg-white px-6 py-5 text-sm font-semibold text-slate-600 shadow-panel">正在加载项目数据?</div></div>;
   }
 
   if (registryStatus === "error") {
     return <div role="alert" data-testid="project-registry-error" className="flex min-h-[60vh] items-center justify-center bg-slate-50 p-4"><div className="max-w-md rounded-xl bg-white p-6 text-center shadow-panel"><h1 className="text-xl font-bold text-slate-900">项目数据暂时无法加载</h1><p className="mt-2 text-sm text-slate-600">项目 {project.id} 的数据需要重新加载，请重试。</p><button type="button" className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white" onClick={reloadUserSpaceUnits}>重新加载</button>{registryError ? <span className="sr-only">{registryError.code}</span> : null}</div></div>;
-  }
-
-  if (designMissing) {
-    return <><StudioLayout project={activeProject} onSave={() => undefined} onRestoreDefault={() => undefined} /><div role="alert" data-testid="studio-design-not-found" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-50/95 p-4"><div className="rounded-xl bg-white p-6 text-center shadow-panel"><h1 className="text-xl font-bold">{locale === "zh" ? "方案不存在" : "Layout not found"}</h1><p className="mt-2 text-sm text-slate-600">{locale === "zh" ? "该方案已被删除或无法访问。" : "This layout has been deleted or is unavailable."}</p></div></div></>;
   }
 
   if (designMissing) {
@@ -180,7 +209,7 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
           </div>
         </div>
       ) : null}
-      {saveMessage && !saveOpen ? <div className="fixed bottom-4 right-4 rounded-lg bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-panel">{saveMessage}</div> : null}
+      {toast ? <div role={toast.kind === "error" ? "alert" : "status"} aria-live={toast.kind === "error" ? "assertive" : "polite"} className={`fixed bottom-4 right-4 z-[60] flex max-w-sm items-start gap-3 rounded-lg px-4 py-3 text-sm font-semibold text-white shadow-panel ${toast.kind === "error" ? "bg-rose-700" : toast.kind === "warning" ? "bg-amber-700" : toast.kind === "success" ? "bg-emerald-700" : "bg-slate-800"}`}><span className="flex-1">{toast.message}</span><button type="button" aria-label={locale === "zh" ? "关闭提示" : "Close notification"} onClick={() => setToast(undefined)} className="rounded px-1 text-white/80 hover:bg-white/20">×</button></div> : null}
     </>
   );
 }

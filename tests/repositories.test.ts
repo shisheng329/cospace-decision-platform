@@ -66,8 +66,8 @@ describe("repositories", () => {
     repository.saveDesign(secondDesign);
 
     expect(repository.listDesigns()).toHaveLength(2);
-    expect(repository.listDesigns("dtwin-student-community")[0]).toMatchObject({ ...firstDesign, schemaVersion: "1.1.0" });
-    expect(repository.getDesign("design-1")).toMatchObject({ ...firstDesign, schemaVersion: "1.1.0" });
+    expect(repository.listDesigns("dtwin-student-community")[0]).toMatchObject({ ...firstDesign, schemaVersion: "1.2.0" });
+    expect(repository.getDesign("design-1")).toMatchObject({ ...firstDesign, schemaVersion: "1.2.0" });
 
     repository.deleteDesign("design-1");
     expect(repository.getDesign("design-1")).toBeUndefined();

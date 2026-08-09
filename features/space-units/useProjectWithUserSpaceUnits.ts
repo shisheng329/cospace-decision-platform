@@ -28,9 +28,14 @@ export function useProjectWithUserSpaceUnits(project: Project) {
       const persistedDesigns = new LocalStorageDesignRepository().listDesigns(project.id);
       const referencedUnits = [...project.designLayouts, ...persistedDesigns]
         .flatMap((layout) => layout.placedUnits.map((placed) => ({ id: placed.spaceUnitId })));
+      const allUnits = [
+        ...project.spaceUnits.map((unit) => ({ id: unit.id })),
+        ...records.map((record) => ({ id: record.unit.id, createdAt: record.createdAt })),
+        ...referencedUnits
+      ];
       const registry = new LocalStorageProjectSpaceUnitCodeRepository().resolve(
         project.spaceUnitCodeRegistry,
-        records.map((record) => ({ id: record.unit.id, createdAt: record.createdAt })),
+        allUnits,
         referencedUnits
       );
       setUserSpaceUnits(records.map((record) => record.unit));
@@ -44,7 +49,7 @@ export function useProjectWithUserSpaceUnits(project: Project) {
       setRegistryError(recoverable);
       setRegistryStatus("error");
     }
-  }, [project.id, project.spaceUnitCodeRegistry, project.designLayouts]);
+  }, [project.id, project.spaceUnitCodeRegistry, project.designLayouts, project.spaceUnits]);
 
   useEffect(() => {
     reloadUserSpaceUnits();

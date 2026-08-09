@@ -62,10 +62,23 @@ describe("P1 spatial analysis UI", () => {
     useStudioStore.setState({ activeAnalysisLayer: "sunlight" });
     renderWorkspace();
     expect(screen.getByTestId("analysis-legend")).toBeVisible();
+    expect(screen.queryByTestId("analysis-layer-legend")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("覆盖层透明度"), { target: { value: "0.7" } });
     expect(useStudioStore.getState().analysisOpacity).toBe(0.7);
     expect(screen.getAllByTestId("space-unit-code").length).toBeGreaterThan(0);
     expect(screen.getAllByTestId("space-unit-fill")[0]).toHaveStyle({ opacity: "0.12" });
+  });
+
+  it("formats optional landscape height and preserves a visible project display code", () => {
+    useStudioStore.setState({
+      placedUnits: [{ id: "placed-landscape", spaceUnitId: "land-study-knowledge", row: 5, col: 8, rotationDeg: 0, instanceNumber: 1 }],
+      analysisAuxiliary: { grid: true, unitOutlines: true, unitNames: true }
+    });
+    render(<LocaleProvider><Viewport2D project={project} /></LocaleProvider>);
+    const label = screen.getByTestId("space-unit-code");
+    expect(label).toHaveTextContent(/^[A-Z]+1$/);
+    expect(label).toHaveAccessibleName(/不适用/);
+    expect(label.getAttribute("aria-label")).not.toContain("undefinedm");
   });
 
   it("renders downsampled wind vector arrows", () => {

@@ -1,4 +1,5 @@
 import type { LayoutOperation, LayoutOperationStatus } from "./layout";
+import type { DecisionProposalSnapshot } from "./decision";
 import type {
   EvaluationLayerResult,
   EvaluationResult,
@@ -55,7 +56,7 @@ export type DesignVersion = {
   environmentLayers?: EvaluationLayerResult[];
   analysisState?: SpatialAnalysisState;
   createdAt: string;
-  schemaVersion: "1.0.0" | "1.1.0";
+  schemaVersion: "1.0.0" | "1.1.0" | "1.2.0";
   projectVersion: string;
   ruleSetVersion: string;
   simulationVersion: string;
@@ -68,19 +69,27 @@ export type WorkingLayoutRevision = {
   baseVersionId?: string;
   revisionNumber: number;
   placedUnits: PlacedSpaceUnit[];
+  instanceNumberSnapshot?: Record<string, number>;
   analysisState?: SpatialAnalysisState;
   createdAt: string;
+};
+
+export type DraftInstanceAllocator = {
+  projectId: string;
+  draftId: string;
+  nextInstanceNumberBySpaceUnitId: Record<string, number>;
+  updatedAt: string;
 };
 
 export type CandidateOperationState = "pending" | "accepted" | "rejected" | "invalid";
 
 export type CandidateLayoutOperation = {
   operation: LayoutOperation;
-  state: CandidateOperationState;
+  state?: CandidateOperationState;
   validationStatus?: LayoutOperationStatus;
 };
 
-export type CandidateLayoutStatus = "pending" | "partially_accepted" | "accepted" | "rejected" | "stale";
+export type CandidateLayoutStatus = "pending" | "partially_accepted" | "accepted" | "rejected" | "completed" | "stale";
 
 export type CandidateLayout = {
   id: string;
@@ -89,6 +98,11 @@ export type CandidateLayout = {
   title: string;
   source: "local-demo" | "ai" | "collaboration";
   baseRevisionId: string;
+  baseLayoutFingerprint?: string;
+  baseContextFingerprint?: string;
+  lastAppliedRevisionId?: string;
+  operationStatuses?: Record<string, CandidateOperationState>;
+  decisionProposalSnapshot?: DecisionProposalSnapshot;
   operations: CandidateLayoutOperation[];
   status: CandidateLayoutStatus;
   createdAt: string;
@@ -112,10 +126,11 @@ export type PendingDesignCleanup = {
 };
 
 export type DesignStorageEnvelopeV1 = {
-  schemaVersion: "1.1.0";
+  schemaVersion: "1.2.0";
   designs: Design[];
   versions: DesignVersion[];
   workingRevisions: WorkingLayoutRevision[];
+  draftInstanceAllocators: DraftInstanceAllocator[];
   candidates: CandidateLayout[];
   pendingCleanup: PendingDesignCleanup[];
   migration: DesignMigrationDiagnostics;

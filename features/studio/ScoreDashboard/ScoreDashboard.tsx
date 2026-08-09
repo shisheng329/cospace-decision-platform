@@ -6,7 +6,6 @@ import { formatEvaluationMessage } from "../evaluation-messages";
 import { getAvailableEvaluationLayers } from "../Layers/layer-availability";
 import { getUnitByPlacement, useStudioStore } from "../studio-store";
 import { formatUnitHeight } from "../unit-presentation";
-import { IndicatorAccordion } from "./IndicatorAccordion";
 import { RadarPanel } from "./RadarPanel";
 
 export function ScoreDashboard({ project }: { project: Project }) {
@@ -89,7 +88,6 @@ export function ScoreDashboard({ project }: { project: Project }) {
         </div>
       ) : null}
       {evaluationResult ? <RadarPanel project={project} evaluationResult={evaluationResult} /> : null}
-      {evaluationResult ? <IndicatorAccordion project={project} evaluationResult={evaluationResult} /> : null}
     </div>
   );
 }

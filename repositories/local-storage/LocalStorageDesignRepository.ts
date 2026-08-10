@@ -130,10 +130,13 @@ const candidateSchema = z.object({
   operationStatusReasons: z.record(z.string(), z.string()).optional(),
   options: z.array(z.object({
     optionId: z.string().min(1),
+    alternativeGroupId: z.string().min(1).optional(),
     title: z.string().min(1),
     operationIds: z.array(z.string().min(1)).min(1),
     rank: z.number().int().positive(),
     recommended: z.boolean(),
+    evaluationRevisionId: z.string().min(1).optional(),
+    evaluationContextFingerprint: z.string().min(1).optional(),
     goalSatisfaction: z.array(z.object({
       goalId: z.string().min(1),
       metricId: z.string().min(1),
@@ -992,6 +995,28 @@ export class LocalStorageDesignRepository {
         : [...envelope.candidates, candidate]
     });
     return candidate;
+  }
+
+  compareAndSwapCandidate(input: {
+    candidateId: string;
+    expectedUpdatedAt: string;
+    expectedBaseRevisionId: string;
+    expectedBaseContextFingerprint?: string;
+    candidate: CandidateLayout;
+  }) {
+    const envelope = this.readEnvelope();
+    const current = envelope.candidates.find((candidate) => candidate.id === input.candidateId);
+    if (!current
+      || current.updatedAt !== input.expectedUpdatedAt
+      || current.baseRevisionId !== input.expectedBaseRevisionId
+      || current.baseContextFingerprint !== input.expectedBaseContextFingerprint) {
+      throw new DesignRevisionConflictError("The candidate changed before its remaining options were refreshed.");
+    }
+    this.writeEnvelope({
+      ...envelope,
+      candidates: envelope.candidates.map((candidate) => candidate.id === input.candidateId ? input.candidate : candidate)
+    });
+    return input.candidate;
   }
 
   replaceActiveCandidate(input: { currentCandidateId: string; expectedUpdatedAt: string; nextCandidate: CandidateLayout }) {

@@ -155,15 +155,35 @@ The platform SHALL intersect grounded goals, operation sensitivity, user constra
 - **THEN** the Assistant explains that move and rotate cannot change that total raw ratio
 - **AND** it creates no unrelated Candidate.
 
-### Requirement: Planning strategies produce mutually exclusive Candidate options
+### Requirement: Planning strategies produce iteratively combinable Candidate options
 
 The planner SHALL produce up to three deterministic `CandidateOption` plans. An option SHALL contain one or two operation references and local goal-satisfaction evidence. Multi-step search SHALL have depth two and run only when no legal single-step option satisfies every primary goal.
 
-#### Scenario: An option is accepted
+#### Scenario: A combinable option is accepted
 
 - **WHEN** the user accepts one Candidate option
 - **THEN** all operations in that option commit atomically as one layout transaction and one Undo entry
-- **AND** operations belonging only to other options become terminal without introducing a second persisted option-status authority.
+- **AND** only options in the same explicit semantic alternative group become terminal
+- **AND** unrelated options remain pending without introducing a second persisted option-status authority.
+
+#### Scenario: Remaining comparisons are refreshed after acceptance
+
+- **WHEN** accepting an option advances the Candidate base Revision and context fingerprint
+- **THEN** remaining options whose evaluation Revision or fingerprint no longer matches are derived as refresh-required
+- **AND** stale deltas, goal satisfaction, and recommendation badges are not displayed or actionable
+- **AND** a guarded second-stage evaluation revalidates and reranks options against the new formal layout.
+
+#### Scenario: Refresh fails after the selected option committed
+
+- **WHEN** the formal option transaction succeeds but remaining-option analysis fails
+- **THEN** the selected option and formal layout remain committed
+- **AND** the remaining options expose a retryable refresh state rather than old comparison values.
+
+#### Scenario: A remaining option is no longer beneficial
+
+- **WHEN** a structurally legal remaining option no longer has positive aggregate primary-goal utility or violates a declared tolerance
+- **THEN** its operations become terminal with a product reason
+- **AND** it is removed from the recommendation pool without adding a persisted option-status authority.
 
 ### Requirement: Model providers are replaceable behind one contract
 

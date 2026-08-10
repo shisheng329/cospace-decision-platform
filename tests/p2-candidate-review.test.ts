@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CandidateLayout } from "@/domain/design";
 import type { LayoutOperation } from "@/domain/layout";
-import { candidateOperationStatus, candidateOptionStatus, createCandidateLayout, isActiveCandidate, normalizeCandidate, resolveCandidateLayoutStatus } from "@/engines/candidate-layout-engine";
+import { candidateOperationStatus, candidateOptionEvaluationState, candidateOptionStatus, createCandidateLayout, isActiveCandidate, normalizeCandidate, resolveCandidateLayoutStatus } from "@/engines/candidate-layout-engine";
 import { compareCandidateAnalysis } from "@/engines/decision-engine/candidate-validation";
 import { JsonProjectRepository, LocalStorageDesignRepository } from "@/repositories";
 import { useStudioStore } from "@/features/studio/studio-store";
@@ -131,7 +131,7 @@ describe("P2 candidate review contracts", () => {
     expect(accepted.baseContextFingerprint).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it("derives mutually exclusive option state from operationStatuses and adopts one option atomically", async () => {
+  it("keeps unrelated options pending after adopting one option atomically", async () => {
     const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
     useStudioStore.getState().setInitialLayout(project, []);
     expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
@@ -141,8 +141,35 @@ describe("P2 candidate review contracts", () => {
     const candidate: CandidateLayout = {
       ...original,
       options: [
-        { optionId: "option-a", title: "方案 A", operationIds: [first.operation.id], rank: 1, recommended: true, goalSatisfaction: [], overallScoreDelta: 1, summary: "A" },
-        { optionId: "option-b", title: "方案 B", operationIds: [second.operation.id], rank: 2, recommended: false, goalSatisfaction: [], overallScoreDelta: 0.5, summary: "B" }
+        { optionId: "option-a", title: "方案 A", operationIds: [first.operation.id], rank: 1, recommended: true, evaluationRevisionId: original.baseRevisionId, evaluationContextFingerprint: original.baseContextFingerprint, goalSatisfaction: [], overallScoreDelta: 1, summary: "A" },
+        { optionId: "option-b", title: "方案 B", operationIds: [second.operation.id], rank: 2, recommended: false, evaluationRevisionId: original.baseRevisionId, evaluationContextFingerprint: original.baseContextFingerprint, goalSatisfaction: [], overallScoreDelta: 0.5, summary: "B" }
+      ]
+    };
+    new LocalStorageDesignRepository().saveCandidate(candidate);
+    useStudioStore.setState({ candidate });
+
+    await expect(useStudioStore.getState().acceptCandidateOptionAsync(project, "option-a")).resolves.toBe("valid");
+    const committed = useStudioStore.getState().candidate!;
+    expect(candidateOptionStatus(committed, "option-a")).toBe("accepted");
+    expect(candidateOptionStatus(committed, "option-b")).toBe("pending");
+    expect(committed.operationStatusReasons?.[second.operation.id]).toBeUndefined();
+    expect(committed.status).toBe("partially_accepted");
+    expect(candidateOptionEvaluationState(committed, "option-b")).toBe("refresh_required");
+    expect(useStudioStore.getState().historyDepth).toBe(1);
+  });
+
+  it("closes only options in the same semantic alternative group", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const original = useStudioStore.getState().candidate!;
+    const [first, second] = original.operations;
+    if (!first || !second) throw new Error("Expected two demo operations");
+    const candidate: CandidateLayout = {
+      ...original,
+      options: [
+        { optionId: "option-a", alternativeGroupId: "move-a3", title: "方案 A", operationIds: [first.operation.id], rank: 1, recommended: true, evaluationRevisionId: original.baseRevisionId, evaluationContextFingerprint: original.baseContextFingerprint, goalSatisfaction: [], overallScoreDelta: 1, summary: "A" },
+        { optionId: "option-b", alternativeGroupId: "move-a3", title: "方案 B", operationIds: [second.operation.id], rank: 2, recommended: false, evaluationRevisionId: original.baseRevisionId, evaluationContextFingerprint: original.baseContextFingerprint, goalSatisfaction: [], overallScoreDelta: 0.5, summary: "B" }
       ]
     };
     new LocalStorageDesignRepository().saveCandidate(candidate);
@@ -152,9 +179,57 @@ describe("P2 candidate review contracts", () => {
     const committed = useStudioStore.getState().candidate!;
     expect(candidateOptionStatus(committed, "option-a")).toBe("accepted");
     expect(candidateOptionStatus(committed, "option-b")).toBe("rejected");
-    expect(committed.operationStatusReasons?.[second.operation.id]).toBe("option_not_selected");
+    expect(committed.operationStatusReasons?.[second.operation.id]).toBe("alternative_not_selected");
     expect(committed.status).toBe("completed");
-    expect(useStudioStore.getState().historyDepth).toBe(1);
+  });
+
+  it("refreshes a compatible remaining option against the new base and allows a second adoption", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const original = useStudioStore.getState().candidate!;
+    const [first, second] = original.operations;
+    if (!first || !second) throw new Error("Expected two demo operations");
+    const goalSet = {
+      goalSetId: "explicit-add-goal-set",
+      primaryGoals: [],
+      secondaryGoals: [],
+      hardConstraints: [],
+      softConstraints: [],
+      protectedDisplayCodes: [],
+      allowedOperations: ["add" as const],
+      preferredOperations: ["add" as const],
+      forbiddenOperations: ["remove" as const],
+      assumptions: [],
+      planningCoverage: [],
+      sourceRequirement: "新增两个空间单元",
+      metricCatalogRevision: "a".repeat(64)
+    };
+    const candidate: CandidateLayout = {
+      ...original,
+      decisionProposalSnapshot: {
+        userRequirement: "新增两个空间单元",
+        summary: "两个兼容建议",
+        rationale: "明确新增操作",
+        expectedImpacts: [], warnings: [], assumptions: [], unresolvedConstraints: [], issues: [], operations: [], groundedGoalSet: goalSet,
+        requestBaseline: { contextFingerprint: "context", layoutFingerprint: "layout", analysisSummary: [] }
+      },
+      options: [
+        { optionId: "option-a", title: "方案 A", operationIds: [first.operation.id], rank: 1, recommended: true, evaluationRevisionId: original.baseRevisionId, evaluationContextFingerprint: original.baseContextFingerprint, goalSatisfaction: [], overallScoreDelta: 0, summary: "A" },
+        { optionId: "option-b", title: "方案 B", operationIds: [second.operation.id], rank: 2, recommended: false, evaluationRevisionId: original.baseRevisionId, evaluationContextFingerprint: original.baseContextFingerprint, goalSatisfaction: [], overallScoreDelta: 0, summary: "B" }
+      ]
+    };
+    new LocalStorageDesignRepository().saveCandidate(candidate);
+    useStudioStore.setState({ candidate });
+
+    await expect(useStudioStore.getState().acceptCandidateOptionAsync(project, "option-a")).resolves.toBe("valid");
+    await vi.waitFor(() => expect(useStudioStore.getState().candidateRefreshStatus).toBe("idle"), { timeout: 10_000, interval: 50 });
+    const refreshed = useStudioStore.getState().candidate!;
+    expect(candidateOptionStatus(refreshed, "option-b")).toBe("pending");
+    expect(candidateOptionEvaluationState(refreshed, "option-b")).toBe("fresh");
+    await expect(useStudioStore.getState().acceptCandidateOptionAsync(project, "option-b")).resolves.toBe("valid");
+    expect(useStudioStore.getState().placedUnits).toHaveLength(2);
+    expect(useStudioStore.getState().historyDepth).toBe(2);
   });
 
   it("keeps Candidate, allocator, history and interaction state unchanged when the coordinated write fails", async () => {
@@ -202,6 +277,25 @@ describe("P2 candidate review contracts", () => {
     expect(replaced.previous.operationStatuses?.[currentOperation.id]).toBe("rejected");
     expect(replaced.previous.operationStatusReasons?.[currentOperation.id]).toBe("replaced_by_new_plan");
     expect(repository.getActiveCandidate("project-1", "design-1")?.id).toBe(next.id);
+  });
+
+  it("rejects an obsolete remaining-option refresh with a candidate compare-and-swap guard", () => {
+    const candidateStorage = storage();
+    const repository = new LocalStorageDesignRepository(candidateStorage);
+    const operation = addOperation("cas-operation");
+    const candidate = createCandidateLayout({ projectId: "project-1", designId: "design-1", baseRevisionId: "revision-13", title: "Current", operations: [operation] });
+    repository.saveCandidate(candidate);
+    const advanced = { ...candidate, baseRevisionId: "revision-14", updatedAt: "2026-08-10T01:00:00.000Z" };
+    repository.saveCandidate(advanced);
+
+    expect(() => repository.compareAndSwapCandidate({
+      candidateId: candidate.id,
+      expectedUpdatedAt: candidate.updatedAt,
+      expectedBaseRevisionId: candidate.baseRevisionId,
+      expectedBaseContextFingerprint: candidate.baseContextFingerprint,
+      candidate: { ...candidate, updatedAt: "2026-08-10T01:00:01.000Z" }
+    })).toThrow(/changed before its remaining options were refreshed/);
+    expect(repository.getActiveCandidate("project-1", "design-1")?.baseRevisionId).toBe("revision-14");
   });
 
   it("clears a terminal completion summary after the next independent formal edit", async () => {

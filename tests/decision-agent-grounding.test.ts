@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { DecisionIntent } from "@/domain/decision-assistant";
-import type { DecisionContext, DecisionMetricCatalogEntry, DecisionRequestEnvelope } from "@/domain/decision";
+import type { DecisionContext, DecisionMetricCatalogEntry, DecisionRequestEnvelope, GoalSatisfaction, GroundedGoalSet } from "@/domain/decision";
 import { DeterministicDecisionPlanner } from "@/engines/decision-engine/local-provider";
 import { analyzeDecisionFeasibility, groundDecisionIntent } from "@/engines/decision-engine/goal-grounder";
 import { findExplicitMetricAnchors } from "@/engines/decision-engine/metric-catalog";
+import { evaluateGoalSatisfactionPolicy } from "@/engines/decision-engine/generalized-planner";
 import { decisionContextFixture, decisionMetricCatalogFixture } from "./fixtures/decision-context";
 
 function metric(input: Partial<DecisionMetricCatalogEntry> & Pick<DecisionMetricCatalogEntry, "metricId" | "businessName">): DecisionMetricCatalogEntry {
@@ -150,6 +151,7 @@ describe("generalized decision grounding", () => {
     };
     const proposal = await new DeterministicDecisionPlanner().generate(request, intent({ metricId: "public-open-space-ratio", direction: "increase", priority: "primary" }), "提高公共空间比例");
     expect(proposal.candidateOptions?.length).toBeGreaterThan(0);
+    expect(proposal.candidateOptions?.[0]).toMatchObject({ evaluationRevisionId: context.workingRevisionId, evaluationContextFingerprint: proposal.baseContextFingerprint });
     expect(proposal.candidateOptions?.[0]?.goalSatisfaction[0]).toMatchObject({ metricId: "public-open-space-ratio", before: 0.25, after: 0.3, satisfied: true });
     expect(proposal.candidateOptions?.[0]?.goalSatisfaction.some((goal) => goal.metricId === "green-ratio")).toBe(false);
   });
@@ -177,6 +179,35 @@ describe("generalized decision grounding", () => {
     ), "把A1移到更适合的位置，提高绿化率");
     expect(proposal.candidateOptions?.length).toBeGreaterThan(0);
     expect(proposal.operations.every((operation) => operation.operation.kind === "move" && operation.operation.before.id === "placement-a")).toBe(true);
+    const groups = new Set(proposal.candidateOptions?.map((option) => option.alternativeGroupId).filter(Boolean));
+    if ((proposal.candidateOptions?.length ?? 0) > 1) expect(groups.size).toBe(1);
+  });
+
+  it("uses aggregate primary utility and explicit tolerances instead of any single positive delta", () => {
+    const goalSet: Pick<GroundedGoalSet, "primaryGoals" | "maxOverallScoreDecrease"> = {
+      primaryGoals: [
+        { goalId: "green", metricId: "green-ratio", valueBasis: "raw", objectiveKind: "maximize", scope: "global", direction: "increase", tolerance: 0, priority: "primary", sourceMeaning: "green" },
+        { goalId: "public", metricId: "public-open-space-ratio", valueBasis: "raw", objectiveKind: "maximize", scope: "global", direction: "increase", tolerance: 1, priority: "primary", sourceMeaning: "public" }
+      ],
+      maxOverallScoreDecrease: 3
+    };
+    const result = (goalId: string, normalizedDelta: number, delta: number): GoalSatisfaction => ({
+      goalId,
+      metricId: goalId,
+      label: goalId,
+      valueBasis: "raw",
+      scope: "global",
+      unit: "%",
+      before: 10,
+      after: 10 + delta,
+      delta,
+      normalizedDelta,
+      satisfied: delta > 0,
+      tradeoff: delta < 0
+    });
+    expect(evaluateGoalSatisfactionPolicy(goalSet, [result("green", 0.1, 10), result("public", -0.08, -8)], 0).recommendationEligible).toBe(false);
+    const tolerated = evaluateGoalSatisfactionPolicy(goalSet, [result("green", 0.1, 10), result("public", -0.005, -0.5)], 0);
+    expect(tolerated).toMatchObject({ recommendationEligible: true, hasTradeoff: true });
   });
 
   it("does not expose a CandidateOption that exceeds the grounded overall-score safety limit", async () => {

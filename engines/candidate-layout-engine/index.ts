@@ -67,6 +67,20 @@ export function candidateOptionStatus(candidate: CandidateLayout, optionId: stri
   return "completed" as const;
 }
 
+export function isCandidateOptionEvaluationFresh(candidate: CandidateLayout, option: CandidateOption) {
+  if (!candidate.options?.length) return true;
+  return option.evaluationRevisionId === candidate.baseRevisionId
+    && option.evaluationContextFingerprint === candidate.baseContextFingerprint;
+}
+
+export function candidateOptionEvaluationState(candidate: CandidateLayout, optionId: string) {
+  const option = candidateOptions(candidate).find((item) => item.optionId === optionId);
+  if (!option) return "unavailable" as const;
+  const status = candidateOptionStatus(candidate, optionId);
+  if (status !== "pending" && status !== "partially_accepted") return "terminal" as const;
+  return isCandidateOptionEvaluationFresh(candidate, option) ? "fresh" as const : "refresh_required" as const;
+}
+
 export function setCandidateOperationStatus(candidate: CandidateLayout, operationId: string, status: CandidateOperationState, validationStatus?: CandidateLayoutOperation["validationStatus"]): CandidateLayout {
   const normalized = normalizeCandidate(candidate);
   const operationStatuses = { ...normalized.operationStatuses, [operationId]: status };
@@ -159,6 +173,7 @@ export function projectCandidateLayout(project: Project, placedUnits: PlacedSpac
   const selectedOption = candidateOptions(normalized).find((option) => option.optionId === optionId)
     ?? candidateOptions(normalized).find((option) => option.recommended)
     ?? candidateOptions(normalized)[0];
+  if (normalized.options?.length && selectedOption && !isCandidateOptionEvaluationFresh(normalized, selectedOption)) return placedUnits;
   const visibleOperationIds = normalized.options?.length ? new Set(selectedOption?.operationIds ?? []) : undefined;
   let projected = placedUnits;
   for (const item of normalized.operations) {
@@ -175,6 +190,7 @@ export function getCandidatePreview(candidate: CandidateLayout, optionId?: strin
   const selectedOption = candidateOptions(normalized).find((option) => option.optionId === optionId)
     ?? candidateOptions(normalized).find((option) => option.recommended)
     ?? candidateOptions(normalized)[0];
+  if (normalized.options?.length && selectedOption && !isCandidateOptionEvaluationFresh(normalized, selectedOption)) return [];
   const visibleOperationIds = normalized.options?.length ? new Set(selectedOption?.operationIds ?? []) : undefined;
   return normalized.operations.flatMap<CandidatePreviewPlacement>((item) => {
     if (visibleOperationIds && !visibleOperationIds.has(item.operation.id)) return [];

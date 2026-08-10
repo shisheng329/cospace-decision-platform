@@ -7,18 +7,20 @@ import { LocaleProvider } from "@/components/layout/LocaleProvider";
 import type { DecisionProposal } from "@/domain/decision";
 import type { Project } from "@/domain/types";
 import { DecisionAssistantPanel } from "@/features/studio/DecisionAssistantPanel";
+import { CandidateReview } from "@/features/studio/CandidateReview";
 import { useDecisionAssistantStore } from "@/features/studio/decision-assistant-store";
 import { useStudioStore } from "@/features/studio/studio-store";
 import { JsonProjectRepository } from "@/repositories";
 
 const originalAcceptCandidateOperationAsync = useStudioStore.getState().acceptCandidateOperationAsync;
+const originalRefreshCandidateOptionsAsync = useStudioStore.getState().refreshCandidateOptionsAsync;
 
 describe("DecisionAssistantPanel", () => {
   let project: Project;
   beforeEach(async () => {
     project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
     window.localStorage.clear();
-    useStudioStore.setState({ placedUnits: [], activeLayoutId: undefined, workingRevisionId: undefined, candidate: undefined, candidatePreviewOpen: false, hoveredCandidateOperationId: undefined, acceptCandidateOperationAsync: originalAcceptCandidateOperationAsync, visibilityProbes: [], activeProbeId: undefined, spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } } });
+    useStudioStore.setState({ placedUnits: [], activeLayoutId: undefined, workingRevisionId: undefined, candidate: undefined, candidatePreviewOpen: false, candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined, hoveredCandidateOperationId: undefined, acceptCandidateOperationAsync: originalAcceptCandidateOperationAsync, refreshCandidateOptionsAsync: originalRefreshCandidateOptionsAsync, visibilityProbes: [], activeProbeId: undefined, spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } } });
     useDecisionAssistantStore.setState({
       insights: [], insightStatus: "idle", insightError: undefined,
       proposalInput: "", proposal: undefined, proposalStatus: "idle", proposalError: undefined,
@@ -205,5 +207,36 @@ describe("DecisionAssistantPanel", () => {
     expect(accept).toBeEnabled();
     fireEvent.blur(accept, { relatedTarget: null });
     expect(useStudioStore.getState().hoveredCandidateOperationId).toBeUndefined();
+  });
+
+  it("hides stale option metrics and adoption controls until remaining recommendations are refreshed", () => {
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const current = useStudioStore.getState().candidate;
+    const operation = current?.operations[0]?.operation;
+    if (!current || !operation) throw new Error("Expected a Candidate operation");
+    useStudioStore.setState({
+      candidate: {
+        ...current,
+        baseContextFingerprint: "b".repeat(64),
+        options: [{
+          optionId: "option-stale",
+          title: "方案 A",
+          operationIds: [operation.id],
+          rank: 1,
+          recommended: true,
+          evaluationRevisionId: "older-revision",
+          evaluationContextFingerprint: "a".repeat(64),
+          goalSatisfaction: [{ goalId: "green", metricId: "green-ratio", label: "绿化率", valueBasis: "raw", scope: "global", unit: "%", before: 20, after: 30, delta: 10, normalizedDelta: 0.1, satisfied: true, tradeoff: false }],
+          overallScoreDelta: 1,
+          summary: "绿化率提高 10 个百分点"
+        }]
+      },
+      candidateRefreshStatus: "refreshing"
+    });
+    render(<LocaleProvider><CandidateReview project={project} /></LocaleProvider>);
+    expect(screen.getByTestId("candidate-refresh-required")).toHaveTextContent("正在根据最新方案更新剩余建议");
+    expect(screen.queryByText("绿化率提高 10 个百分点")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "等待重新计算" })).toBeDisabled();
   });
 });

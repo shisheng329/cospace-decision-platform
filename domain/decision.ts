@@ -137,10 +137,13 @@ export type GoalSatisfaction = {
 
 export type CandidateOption = {
   optionId: string;
+  alternativeGroupId?: string;
   title: string;
   operationIds: string[];
   rank: number;
   recommended: boolean;
+  evaluationRevisionId?: string;
+  evaluationContextFingerprint?: string;
   goalSatisfaction: GoalSatisfaction[];
   overallScoreDelta: number | null;
   summary: string;

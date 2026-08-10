@@ -1,11 +1,11 @@
 import type { CandidateLayout, DesignVersion, SpatialAnalysisState } from "@/domain/design";
-import type { DecisionProposal } from "@/domain/decision";
+import type { CandidateOption, DecisionProposal } from "@/domain/decision";
 import type { LayoutOperation, LayoutOperationStatus, LayoutTransaction } from "@/domain/layout";
 import type { PlacedSpaceUnit, Project } from "@/domain/types";
-import { candidateOptions, createCandidateLayout, candidateOperationStatus, getCandidateOptionTransaction, getCandidateTransaction, isActiveCandidate, normalizeCandidate, resolveCandidateLayoutStatus, revalidateCandidate, setCandidateOperationStatus } from "@/engines/candidate-layout-engine";
+import { candidateOptions, createCandidateLayout, candidateOperationStatus, getCandidateOptionTransaction, getCandidateTransaction, isActiveCandidate, isCandidateOptionEvaluationFresh, normalizeCandidate, resolveCandidateLayoutStatus, revalidateCandidate, setCandidateOperationStatus } from "@/engines/candidate-layout-engine";
 import { applyLayoutTransaction, createLayoutTransaction, makeLayoutOperationId } from "@/engines/layout-operation-engine";
 import { LocalStorageDesignRepository } from "@/repositories";
-import { validateCandidateContext } from "@/engines/decision-engine/candidate-validation";
+import { evaluateCandidateOptionAgainstCurrent, validateCandidateContext } from "@/engines/decision-engine/candidate-validation";
 import { buildDecisionContext } from "@/engines/decision-engine/context";
 import { fingerprintLayout } from "@/engines/decision-engine/fingerprint";
 import { hydratePlacementInstanceNumbers } from "@/engines/placement-code-engine";
@@ -20,6 +20,8 @@ type P0BEditorState = {
   canvasInteractionMode?: "select" | "place_unit" | "visibility_probe_create" | "visibility_probe_edit" | "candidate_review";
   hoveredCandidateOperationId?: string;
   focusedCandidateOptionId?: string;
+  candidateRefreshStatus?: "idle" | "refreshing" | "failed";
+  candidateRefreshRequestId?: string;
   lastOperationStatus: LayoutOperationStatus;
   visibilityProbes?: SpatialAnalysisState["visibilityProbes"];
   activeProbeId?: string;
@@ -29,6 +31,8 @@ type P0BEditorState = {
 
 type ReadState = () => P0BEditorState;
 type WriteState = (patch: Partial<P0BEditorState>) => void;
+
+let candidateRefreshSequence = 0;
 
 function makePlacedId(prefix: string, unitId: string) {
   return `${prefix}-${unitId}-${Date.now()}-${Math.round(Math.random() * 10000)}`;
@@ -267,6 +271,9 @@ function prepareCandidateOptionCommit(project: Project, optionId: string, read: 
   if (!result.ok) return { ok: false, status: result.status };
   const revisionId = makeCandidateRevisionId(project, read);
   const selectedIds = new Set(selectedOption.operationIds);
+  const alternativeOperationIds = new Set(candidateOptions(normalized)
+    .filter((option) => selectedOption.alternativeGroupId && option.alternativeGroupId === selectedOption.alternativeGroupId && option.optionId !== selectedOption.optionId)
+    .flatMap((option) => option.operationIds));
   const committedById = new Map(materialized.operations.map((operation) => [operation.id, operation]));
   let next: CandidateLayout = {
     ...normalized,
@@ -282,9 +289,9 @@ function prepareCandidateOptionCommit(project: Project, optionId: string, read: 
     if (status !== "pending" && status !== "invalid") continue;
     if (selectedIds.has(item.operation.id)) {
       next = setCandidateOperationStatus(next, item.operation.id, "accepted", "valid");
-    } else {
+    } else if (alternativeOperationIds.has(item.operation.id)) {
       next = setCandidateOperationStatus(next, item.operation.id, "rejected", item.validationStatus);
-      next = { ...next, operationStatusReasons: { ...next.operationStatusReasons, [item.operation.id]: "option_not_selected" } };
+      next = { ...next, operationStatusReasons: { ...next.operationStatusReasons, [item.operation.id]: "alternative_not_selected" } };
     }
   }
   return {
@@ -389,9 +396,129 @@ export async function acceptAllCandidateOperationsActionAsync(project: Project, 
   return commitPreparedCandidateWithFingerprint(project, prepared, read, write);
 }
 
+export async function refreshRemainingCandidateOptionsActionAsync(project: Project, read: ReadState, write: WriteState): Promise<LayoutOperationStatus> {
+  const source = read().candidate;
+  if (!source) return "not_found";
+  const goalSet = source.decisionProposalSnapshot?.groundedGoalSet;
+  if (!goalSet || !source.options?.length) {
+    write({ candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined });
+    return "valid";
+  }
+  if (source.baseRevisionId !== read().workingRevisionId) return markStale(source, write);
+  const refreshRequestId = `candidate-refresh-${++candidateRefreshSequence}`;
+  write({ candidateRefreshStatus: "refreshing", candidateRefreshRequestId: refreshRequestId });
+  const sourceBaseRevisionId = source.baseRevisionId;
+  const sourceBaseFingerprint = source.baseContextFingerprint;
+  const sourceUpdatedAt = source.updatedAt;
+  const state = read();
+  try {
+    let next = revalidateCandidate(project, state.placedUnits, source);
+    const refreshedOptions = new Map<string, CandidateOption>();
+    const utilities = new Map<string, number>();
+    for (const option of candidateOptions(next)) {
+      if (!option.operationIds.every((operationId) => candidateOperationStatus(next, operationId) === "pending")) continue;
+      if (isCandidateOptionEvaluationFresh(next, option)) {
+        utilities.set(option.optionId, option.goalSatisfaction
+          .filter((goal) => goalSet.primaryGoals.some((primary) => primary.goalId === goal.goalId))
+          .reduce((sum, goal) => sum + goal.normalizedDelta, 0));
+        continue;
+      }
+      const current = read();
+      if (current.candidate?.id !== source.id
+        || current.candidate.updatedAt !== sourceUpdatedAt
+        || current.candidate.baseRevisionId !== sourceBaseRevisionId
+        || current.candidate.baseContextFingerprint !== sourceBaseFingerprint
+        || current.candidateRefreshRequestId !== refreshRequestId) {
+        if (current.candidateRefreshRequestId === refreshRequestId) write({ candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined });
+        return "stale_operation";
+      }
+      const result = await evaluateCandidateOptionAgainstCurrent({
+        project,
+        candidate: next,
+        option,
+        goalSet,
+        placedUnits: state.placedUnits,
+        workingRevisionId: sourceBaseRevisionId,
+        designId: state.activeLayoutId,
+        analysisState: analysisState(read)
+      });
+      if (!result.structurallyValid) {
+        for (const operationId of option.operationIds) {
+          if (candidateOperationStatus(next, operationId) === "pending") next = setCandidateOperationStatus(next, operationId, "invalid", result.status);
+          next = { ...next, operationStatusReasons: { ...next.operationStatusReasons, [operationId]: "runtime_conflict" } };
+        }
+        continue;
+      }
+      if (result.current.contextFingerprint !== sourceBaseFingerprint) {
+        const status = markStale(source, write);
+        write({ candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined });
+        return status;
+      }
+      if (!result.policy.recommendationEligible) {
+        for (const operationId of option.operationIds) {
+          if (candidateOperationStatus(next, operationId) === "pending") next = setCandidateOperationStatus(next, operationId, "rejected", "valid");
+          next = { ...next, operationStatusReasons: { ...next.operationStatusReasons, [operationId]: "no_longer_recommended" } };
+        }
+        continue;
+      }
+      const refreshed = {
+        ...option,
+        evaluationRevisionId: sourceBaseRevisionId,
+        evaluationContextFingerprint: sourceBaseFingerprint,
+        goalSatisfaction: result.goalSatisfaction,
+        overallScoreDelta: result.overallScoreDelta,
+        summary: result.policy.hasTradeoff ? "方案仍有正向综合收益，但存在目标权衡。" : "方案在最新布局上仍能改善主要目标。"
+      };
+      refreshedOptions.set(option.optionId, refreshed);
+      utilities.set(option.optionId, result.policy.primaryUtility);
+    }
+    const rankedPending = candidateOptions(next)
+      .filter((option) => option.operationIds.every((operationId) => candidateOperationStatus(next, operationId) === "pending"))
+      .filter((option) => refreshedOptions.has(option.optionId) || isCandidateOptionEvaluationFresh(next, option))
+      .sort((left, right) => (utilities.get(right.optionId) ?? Number.NEGATIVE_INFINITY) - (utilities.get(left.optionId) ?? Number.NEGATIVE_INFINITY) || left.optionId.localeCompare(right.optionId));
+    const rankById = new Map(rankedPending.map((option, index) => [option.optionId, index + 1]));
+    const recommendedId = rankedPending[0]?.optionId;
+    next = {
+      ...next,
+      options: candidateOptions(next).map((option) => {
+        const refreshed = refreshedOptions.get(option.optionId) ?? option;
+        const rank = rankById.get(option.optionId);
+        return { ...refreshed, ...(rank ? { rank } : {}), recommended: option.optionId === recommendedId };
+      }),
+      status: resolveCandidateLayoutStatus(next),
+      updatedAt: new Date().toISOString()
+    };
+    const current = read();
+    if (current.candidate?.id !== source.id
+      || current.candidate.updatedAt !== sourceUpdatedAt
+      || current.candidate.baseRevisionId !== sourceBaseRevisionId
+      || current.candidate.baseContextFingerprint !== sourceBaseFingerprint
+      || current.candidateRefreshRequestId !== refreshRequestId) {
+      if (current.candidateRefreshRequestId === refreshRequestId) write({ candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined });
+      return "stale_operation";
+    }
+    new LocalStorageDesignRepository().compareAndSwapCandidate({
+      candidateId: source.id,
+      expectedUpdatedAt: sourceUpdatedAt,
+      expectedBaseRevisionId: sourceBaseRevisionId,
+      expectedBaseContextFingerprint: sourceBaseFingerprint,
+      candidate: next
+    });
+    const active = isActiveCandidate(next);
+    write({ candidate: next, candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined, candidatePreviewOpen: active, ...(active ? {} : { canvasInteractionMode: "select", hoveredCandidateOperationId: undefined, focusedCandidateOptionId: undefined }) });
+    return "valid";
+  } catch {
+    if (read().candidateRefreshRequestId === refreshRequestId) write({ candidateRefreshStatus: "failed", candidateRefreshRequestId: undefined });
+    return "invalid_transaction";
+  }
+}
+
 export async function acceptCandidateOptionActionAsync(project: Project, optionId: string, read: ReadState, write: WriteState): Promise<LayoutOperationStatus> {
   const candidate = read().candidate;
   if (!candidate) return "not_found";
+  const selectedOption = candidateOptions(candidate).find((option) => option.optionId === optionId);
+  if (!selectedOption) return "not_found";
+  if (!isCandidateOptionEvaluationFresh(candidate, selectedOption)) return "stale_operation";
   const state = read();
   try {
     const validation = await validateCandidateContext({ project, candidate, placedUnits: state.placedUnits, workingRevisionId: state.workingRevisionId ?? `draft-${project.id}`, designId: state.activeLayoutId, analysisState: analysisState(read) });
@@ -399,7 +526,9 @@ export async function acceptCandidateOptionActionAsync(project: Project, optionI
     if (!validation.ok || currentCandidate?.id !== candidate.id || currentCandidate.updatedAt !== candidate.updatedAt) return markStale(candidate, write);
     const prepared = prepareCandidateOptionCommit(project, optionId, read);
     if (!prepared.ok) return prepared.status;
-    return commitPreparedCandidateWithFingerprint(project, prepared, read, write);
+    const status = await commitPreparedCandidateWithFingerprint(project, prepared, read, write);
+    if (status === "valid") void refreshRemainingCandidateOptionsActionAsync(project, read, write);
+    return status;
   } catch {
     write({ lastOperationStatus: "invalid_transaction" });
     return "invalid_transaction";

@@ -117,10 +117,13 @@ const goalSatisfactionSchema = z.object({
 }).strict();
 const candidateOptionSchema = z.object({
   optionId: z.string().min(1),
+  alternativeGroupId: z.string().min(1).optional(),
   title: z.string().min(1),
   operationIds: z.array(z.string().min(1)).min(1),
   rank: z.number().int().positive(),
   recommended: z.boolean(),
+  evaluationRevisionId: z.string().min(1).optional(),
+  evaluationContextFingerprint: z.string().min(1).optional(),
   goalSatisfaction: z.array(goalSatisfactionSchema),
   overallScoreDelta: finiteNumber.nullable(),
   summary: z.string().min(1)

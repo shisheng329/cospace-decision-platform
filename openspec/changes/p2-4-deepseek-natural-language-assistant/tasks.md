@@ -39,7 +39,7 @@
 - [x] Build the project-derived `MetricCatalog`, objective semantics, composite dependency graph, Evidence mapping, operation sensitivity, and explicit metric-anchor validation.
 - [x] Ground semantic intents into primary/secondary goals, constraints, protected objects, operation preferences, and assumptions without metric-specific Planner branches.
 - [x] Add feasibility analysis and deterministic Add, Relocation, Rotation, ExplicitRemoval, and bounded two-step Combined strategies.
-- [x] Add mutually exclusive one-to-two-operation `CandidateOption` plans, goal satisfaction, deterministic ranking, legacy Candidate normalization, and atomic option acceptance while keeping `operationStatuses` authoritative.
+- [x] Add one-to-two-operation `CandidateOption` plans, goal satisfaction, deterministic ranking, legacy Candidate normalization, and atomic option acceptance while keeping `operationStatuses` authoritative.
 - [x] Include scoring, simulation, and metric-catalog revisions in planning and CTA stale boundaries.
 - [x] Cover public-space, greenery, sunlight, wind, visibility, composite dimensions, multi-goal priority, refinement, infeasible operations, protected objects, and capability translation through one architecture.
 
@@ -60,6 +60,6 @@
 - [x] Clear the composer on send, retain only an explicit retry/basic-parser snapshot, and guard every request ID against late or duplicate terminal timeline entries.
 - [x] Add bounded provider failure taxonomy and development diagnostics without logging prompts, user input, raw responses, or secrets.
 - [x] Deduplicate transaction and Insight follow-up prompts by `triggerTransactionId` and share the two-row composer prompt budget.
-- [ ] Make Candidate options combinable by default, preserve only semantic alternative groups, and accept one option atomically without terminating unrelated options.
-- [ ] Persist comparison freshness, revalidate and rerank remaining options after acceptance, and recover or retry stale evaluation after refresh with CAS guards.
+- [x] Make Candidate options combinable by default, preserve only semantic alternative groups, and accept one option atomically without terminating unrelated options.
+- [x] Persist comparison freshness, revalidate and rerank remaining options after acceptance, and recover or retry stale evaluation after refresh with CAS guards.
 - [ ] Verify the final real-provider conversation matrix and iterative A → remaining options → C workflow in Node 22 without archiving this Change.

@@ -43,6 +43,8 @@ type EvaluatedPlan = StrategyCandidate & {
   overallDelta: number;
   safetySatisfied: boolean;
   preferenceScore: number;
+  recommendationEligible: boolean;
+  hasTradeoff: boolean;
 };
 
 const EPSILON = 1e-9;
@@ -253,7 +255,7 @@ function normalizedDelta(entry: DecisionMetricCatalogEntry | undefined, delta: n
   return delta / Math.max(EPSILON, span);
 }
 
-function goalSatisfaction(goalSet: GroundedGoalSet, context: DecisionContext, evaluation: PlanEvaluation) {
+export function evaluateGoalSatisfaction(goalSet: GroundedGoalSet, context: DecisionContext, evaluation: PlanEvaluation) {
   const goals = [...goalSet.primaryGoals, ...goalSet.secondaryGoals];
   return goals.map((goal) => {
     const entry = metricCatalogEntry(context.metricCatalog, goal.metricId);
@@ -290,17 +292,44 @@ function goalSatisfaction(goalSet: GroundedGoalSet, context: DecisionContext, ev
       delta,
       normalizedDelta: Number.isFinite(normalized) ? normalized : -1,
       satisfied,
-      tradeoff: delta !== null && !satisfied && goal.priority === "secondary"
+      tradeoff: delta !== null && !satisfied
     } satisfies GoalSatisfaction;
   });
 }
 
+export function evaluateGoalSatisfactionPolicy(
+  goalSet: Pick<GroundedGoalSet, "primaryGoals" | "maxOverallScoreDecrease">,
+  satisfaction: GoalSatisfaction[],
+  overallScoreDelta: number | null | undefined
+) {
+  const primaryById = new Map(goalSet.primaryGoals.map((goal) => [goal.goalId, goal]));
+  const primary = satisfaction.filter((goal) => primaryById.has(goal.goalId));
+  const violatesTolerance = primary.some((result) => {
+    const goal = primaryById.get(result.goalId);
+    if (!goal || result.delta === null || goal.direction === "assess") return false;
+    const tolerance = goal.tolerance ?? 0;
+    if (goal.direction === "preserve") return result.delta < -tolerance;
+    const signed = goal.direction === "decrease" ? -result.delta : result.delta;
+    return signed < -tolerance;
+  });
+  const primaryUtility = primary.reduce((sum, goal) => sum + goal.normalizedDelta, 0);
+  const safetySatisfied = (overallScoreDelta ?? 0) >= -(goalSet.maxOverallScoreDecrease ?? 3);
+  return {
+    primaryUtility,
+    safetySatisfied,
+    violatesTolerance,
+    hasTradeoff: primary.some((goal) => goal.tradeoff),
+    recommendationEligible: (primary.length === 0 || primaryUtility > EPSILON) && !violatesTolerance && safetySatisfied
+  };
+}
+
 function evaluatedPlan(candidate: StrategyCandidate, evaluation: PlanEvaluation, goalSet: GroundedGoalSet, context: DecisionContext): EvaluatedPlan {
-  const satisfaction = goalSatisfaction(goalSet, context, evaluation);
+  const satisfaction = evaluateGoalSatisfaction(goalSet, context, evaluation);
   const primaryIds = new Set(goalSet.primaryGoals.map((goal) => goal.goalId));
   const secondaryIds = new Set(goalSet.secondaryGoals.map((goal) => goal.goalId));
   const primary = satisfaction.filter((goal) => primaryIds.has(goal.goalId));
   const secondary = satisfaction.filter((goal) => secondaryIds.has(goal.goalId));
+  const policy = evaluateGoalSatisfactionPolicy(goalSet, satisfaction, evaluation.scoreDeltas?.overall);
   return {
     ...candidate,
     evaluation,
@@ -311,7 +340,9 @@ function evaluatedPlan(candidate: StrategyCandidate, evaluation: PlanEvaluation,
     secondaryScore: secondary.reduce((sum, goal) => sum + goal.normalizedDelta, 0),
     overallDelta: evaluation.scoreDeltas?.overall ?? 0,
     safetySatisfied: (evaluation.scoreDeltas?.overall ?? 0) >= -(goalSet.maxOverallScoreDecrease ?? 3),
-    preferenceScore: candidate.operations.filter((operation) => goalSet.preferredOperations.includes(operation.kind as "add" | "move" | "rotate" | "remove")).length
+    preferenceScore: candidate.operations.filter((operation) => goalSet.preferredOperations.includes(operation.kind as "add" | "move" | "rotate" | "remove")).length,
+    recommendationEligible: policy.recommendationEligible,
+    hasTradeoff: policy.hasTradeoff
   };
 }
 
@@ -337,7 +368,7 @@ function cloneOperationId(operation: LayoutOperation, suffix: string): LayoutOpe
 }
 
 function optionTitle(index: number) {
-  return index === 0 ? "方案 A · 最推荐" : `方案 ${String.fromCharCode(65 + index)}`;
+  return `方案 ${String.fromCharCode(65 + index)}`;
 }
 
 function interleaveStrategyCandidates(
@@ -366,8 +397,20 @@ function interleaveStrategyCandidates(
   return result;
 }
 
-function materializeOptions(plans: EvaluatedPlan[]) {
+function semanticAlternativeKey(plan: EvaluatedPlan) {
+  if (plan.operations.length !== 1) return undefined;
+  const operation = plan.operations[0];
+  if (!operation || (operation.kind !== "move" && operation.kind !== "rotate")) return undefined;
+  return `${operation.kind}:${operation.before.id}`;
+}
+
+function materializeOptions(plans: EvaluatedPlan[], evaluationRevisionId: string, evaluationContextFingerprint: string) {
   const operations: ProposedOperation[] = [];
+  const alternativeCounts = new Map<string, number>();
+  plans.slice(0, 3).forEach((plan) => {
+    const key = semanticAlternativeKey(plan);
+    if (key) alternativeCounts.set(key, (alternativeCounts.get(key) ?? 0) + 1);
+  });
   const options: CandidateOption[] = plans.slice(0, 3).map((plan, index) => {
     const suffix = `option-${index + 1}`;
     const cloned = plan.proposed.map((proposed) => {
@@ -375,12 +418,16 @@ function materializeOptions(plans: EvaluatedPlan[]) {
       operations.push({ ...proposed, operation });
       return operation;
     });
+    const alternativeKey = semanticAlternativeKey(plan);
     return {
       optionId: suffix,
+      ...(alternativeKey && (alternativeCounts.get(alternativeKey) ?? 0) > 1 ? { alternativeGroupId: `alternative-${alternativeKey}` } : {}),
       title: optionTitle(index),
       operationIds: cloned.map((operation) => operation.id),
       rank: index + 1,
       recommended: index === 0,
+      evaluationRevisionId,
+      evaluationContextFingerprint,
       goalSatisfaction: plan.satisfaction,
       overallScoreDelta: plan.evaluation.scoreDeltas?.overall ?? null,
       summary: plan.primarySatisfied ? "满足当前主要目标。" : "在当前约束下最接近主要目标。"
@@ -447,7 +494,7 @@ export async function generateGroundedDecisionProposal(input: {
       if (evaluation.valid) singles.push(evaluatedPlan(candidate, evaluation, goalSet, context));
     }
     singles.sort(comparePlans);
-    const acceptedSingles = singles.filter((plan) => plan.safetySatisfied && plan.primarySatisfied);
+    const acceptedSingles = singles.filter((plan) => plan.recommendationEligible);
     let ranked = acceptedSingles;
     if (acceptedSingles.length === 0) {
       const pairs: EvaluatedPlan[] = [];
@@ -467,9 +514,9 @@ export async function generateGroundedDecisionProposal(input: {
           if (evaluation.valid) pairs.push(evaluatedPlan(combined, evaluation, goalSet, context));
         }
       }
-      ranked = pairs.filter((plan) => plan.safetySatisfied && plan.primarySatisfied).sort(comparePlans);
+      ranked = pairs.filter((plan) => plan.recommendationEligible).sort(comparePlans);
     }
-    materialized = materializeOptions(ranked.sort(comparePlans));
+    materialized = materializeOptions(ranked.sort(comparePlans), context.workingRevisionId, contextFingerprint);
     if (materialized.options.length === 0) {
       const message = "当前合法候选没有真实改善全部主要目标。";
       unresolvedConstraints.push(message);

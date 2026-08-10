@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, ChevronDown, ChevronUp, X } from "lucide-react";
 import type { CandidateAnalysisComparison, DecisionProposal } from "@/domain/decision";
 import type { Project } from "@/domain/types";
-import { candidateOperationStatus, candidateOptionStatus, candidateOptions, isActiveCandidate, projectCandidateLayout } from "@/engines/candidate-layout-engine";
+import { candidateOperationStatus, candidateOptionEvaluationState, candidateOptionStatus, candidateOptions, isActiveCandidate, projectCandidateLayout } from "@/engines/candidate-layout-engine";
 import { compareCandidateAnalysis } from "@/engines/decision-engine/candidate-validation";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { presentCandidateOperation, presentDelta, presentGoalSatisfaction, primaryCandidateDelta } from "./candidate-presentation";
@@ -33,6 +33,8 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
   const abandon = useStudioStore((state) => state.rejectCandidate);
   const setHovered = useStudioStore((state) => state.setHoveredCandidateOperationId);
   const setFocusedOption = useStudioStore((state) => state.setFocusedCandidateOptionId);
+  const refreshStatus = useStudioStore((state) => state.candidateRefreshStatus);
+  const refreshOptions = useStudioStore((state) => state.refreshCandidateOptionsAsync);
   const [comparison, setComparison] = useState<CandidateAnalysisComparison>();
   const [busy, setBusy] = useState<string>();
   const [feedback, setFeedback] = useState<string>();
@@ -42,6 +44,13 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
   const acceptedCount = candidate?.operations.filter((item) => candidateOperationStatus(candidate, item.operation.id) === "accepted").length ?? 0;
   const rejectedCount = candidate?.operations.filter((item) => candidateOperationStatus(candidate, item.operation.id) === "rejected").length ?? 0;
   const invalidCount = candidate?.operations.filter((item) => candidateOperationStatus(candidate, item.operation.id) === "invalid").length ?? 0;
+  const explicitOptions = candidate?.options?.length ? candidateOptions(candidate) : [];
+  const optionsNeedRefresh = Boolean(candidate && explicitOptions.some((option) => candidateOptionEvaluationState(candidate, option.optionId) === "refresh_required"));
+
+  useEffect(() => {
+    if (!active || !optionsNeedRefresh || refreshStatus !== "idle") return;
+    void refreshOptions(project);
+  }, [active, optionsNeedRefresh, project, refreshOptions, refreshStatus]);
 
   useEffect(() => {
     let mounted = true;
@@ -124,26 +133,30 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
     <div className="flex items-start justify-between gap-2"><div><p className="font-extrabold">{chinese ? "本次建议已处理" : "Suggestion processed"}</p><p className="mt-0.5">{chinese ? `接受 ${acceptedCount} 项，拒绝 ${rejectedCount} 项${invalidCount > 0 ? `，${invalidCount} 项无法执行` : ""}。${acceptedCount > 0 ? "当前方案已更新。" : "当前方案未改变。"}` : `${acceptedCount} accepted, ${rejectedCount} rejected${invalidCount > 0 ? `, ${invalidCount} unavailable` : ""}. ${acceptedCount > 0 ? "The layout is up to date." : "The layout is unchanged."}`}</p></div><button type="button" aria-label={chinese ? "关闭处理结果" : "Dismiss result"} onClick={onDismissCompletion} className="rounded p-1 hover:bg-emerald-100"><X size={13} /></button></div>
   </div>;
 
-  const explicitOptions = candidate.options?.length ? candidateOptions(candidate) : [];
   if (explicitOptions.length > 0) return <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-cyan-200 bg-white" data-testid="candidate-review" data-candidate-status={candidate.status}>
     <div className="shrink-0 border-b border-cyan-100 bg-cyan-50 px-2.5 py-2">
       <p className="text-[11px] font-extrabold text-cyan-900">{chinese ? `找到 ${explicitOptions.length} 个可行方案` : `${explicitOptions.length} feasible options`}</p>
-      <p className="mt-0.5 text-[10px] text-cyan-800">{chinese ? "每个方案是一套完整调整；采用一个方案后，其余方案自动结束。" : "Each option is a complete plan. Adopting one closes the alternatives."}</p>
+      <p className="mt-0.5 text-[10px] text-cyan-800">{chinese ? "每个方案是一套完整调整；采用后，其余兼容建议会基于最新布局重新计算。" : "Each option is a complete adjustment. Compatible suggestions are recalculated after adoption."}</p>
     </div>
+    {optionsNeedRefresh ? <div className="shrink-0 border-b border-amber-200 bg-amber-50 px-2.5 py-2 text-[10px] text-amber-800" data-testid="candidate-refresh-required">
+      <p>{refreshStatus === "refreshing" ? (chinese ? "正在根据最新方案更新剩余建议……" : "Updating remaining suggestions for the latest layout…") : (chinese ? "剩余建议的比较结果需要重新计算。" : "The remaining comparisons need to be recalculated.")}</p>
+      {refreshStatus === "failed" ? <button type="button" onClick={() => void refreshOptions(project)} className="mt-1 rounded bg-white px-2 py-1 font-bold ring-1 ring-amber-300">{chinese ? "重新计算剩余建议" : "Recalculate suggestions"}</button> : null}
+    </div> : null}
     <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2" data-testid="candidate-option-list">
       {explicitOptions.map((option) => {
         const status = candidateOptionStatus(candidate, option.optionId);
         const pendingOption = status === "pending" || status === "partially_accepted";
+        const fresh = candidateOptionEvaluationState(candidate, option.optionId) === "fresh";
         const firstOperationId = option.operationIds[0];
         const optionOperations = candidate.operations.filter((item) => option.operationIds.includes(item.operation.id));
         const detailsOpen = expanded[option.optionId] === true;
         return <article key={option.optionId} data-candidate-option-card={option.optionId} tabIndex={0} onMouseEnter={() => { setFocusedOption(option.optionId); setHovered(firstOperationId); }} onMouseLeave={() => { setFocusedOption(undefined); setHovered(undefined); }} onFocus={() => { setFocusedOption(option.optionId); setHovered(firstOperationId); }} onBlur={() => { setFocusedOption(undefined); setHovered(undefined); }} className="rounded-md border border-slate-200 bg-slate-50 p-2.5 text-[11px] outline-none focus-visible:ring-2 focus-visible:ring-cyan-500">
-          <div className="flex items-start justify-between gap-2"><div><p className="font-extrabold text-slate-800">{option.title}</p><p className="mt-0.5 text-[10px] text-slate-500">{option.summary}</p></div>{option.recommended ? <span className="rounded-full bg-cyan-100 px-1.5 py-0.5 text-[9px] font-bold text-cyan-800">{chinese ? "推荐" : "Recommended"}</span> : null}</div>
+          <div className="flex items-start justify-between gap-2"><div><p className="font-extrabold text-slate-800">{option.title}</p><p className="mt-0.5 text-[10px] text-slate-500">{fresh ? option.summary : (chinese ? "正在核对最新布局下的改善效果。" : "Checking its benefit against the latest layout.")}</p></div>{fresh && option.recommended ? <span className="rounded-full bg-cyan-100 px-1.5 py-0.5 text-[9px] font-bold text-cyan-800">{chinese ? "推荐" : "Recommended"}</span> : null}</div>
           <div className="mt-2 space-y-1">
-            {option.goalSatisfaction.filter((goal) => goal.scope === "region" || goal.satisfied).slice(0, 2).map((goal) => <p key={goal.goalId} className="rounded bg-cyan-50 px-2 py-1 font-semibold text-cyan-900">{presentGoalSatisfaction(goal, locale)}</p>)}
+            {fresh ? option.goalSatisfaction.filter((goal) => goal.scope === "region" || goal.satisfied || goal.tradeoff).slice(0, 2).map((goal) => <p key={goal.goalId} className={`rounded px-2 py-1 font-semibold ${goal.tradeoff ? "bg-amber-50 text-amber-900" : "bg-cyan-50 text-cyan-900"}`}>{presentGoalSatisfaction(goal, locale)}</p>) : null}
           </div>
           <p className="mt-1.5 text-[10px] text-slate-600">{chinese ? `包含 ${optionOperations.length} 项调整` : `${optionOperations.length} operations`}</p>
-          {pendingOption ? <button type="button" disabled={Boolean(busy)} onClick={() => void adoptOption(option.optionId)} className="mt-2 w-full rounded bg-cyan-600 px-2 py-1.5 font-bold text-white disabled:bg-slate-300">{busy === option.optionId ? (chinese ? "保存中…" : "Saving…") : (chinese ? "采用此方案" : "Adopt this option")}</button> : <p className="mt-2 rounded bg-slate-100 px-2 py-1 text-center font-bold text-slate-500">{status === "accepted" ? (chinese ? "已采用" : "Adopted") : (chinese ? "已结束" : "Closed")}</p>}
+          {pendingOption ? <button type="button" disabled={Boolean(busy) || !fresh} onClick={() => void adoptOption(option.optionId)} className="mt-2 w-full rounded bg-cyan-600 px-2 py-1.5 font-bold text-white disabled:bg-slate-300">{busy === option.optionId ? (chinese ? "保存中…" : "Saving…") : !fresh ? (chinese ? "等待重新计算" : "Awaiting recalculation") : (chinese ? "采用此方案" : "Adopt this option")}</button> : <p className="mt-2 rounded bg-slate-100 px-2 py-1 text-center font-bold text-slate-500">{status === "accepted" ? (chinese ? "已采用" : "Adopted") : (chinese ? "已结束" : "Closed")}</p>}
           <button type="button" aria-expanded={detailsOpen} onClick={() => setExpanded((current) => ({ ...current, [option.optionId]: !detailsOpen }))} className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">{detailsOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}{chinese ? "查看调整" : "View operations"}</button>
           {detailsOpen ? <div className="mt-1.5 space-y-1 border-t border-slate-200 pt-1.5">{optionOperations.map((item) => { const presentation = presentCandidateOperation(project, item.operation, locale); return <div key={item.operation.id}><p className="font-bold text-slate-700">{presentation.title}</p><p className="text-[10px] text-slate-500">{presentation.location}</p></div>; })}</div> : null}
         </article>;

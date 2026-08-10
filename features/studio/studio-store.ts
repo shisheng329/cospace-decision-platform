@@ -47,6 +47,7 @@ import {
   createDecisionCandidateAction,
   rejectCandidateAction,
   rejectCandidateOperationAction,
+  refreshRemainingCandidateOptionsActionAsync,
   replaceDecisionCandidateAction,
   restoreDesignVersionAction
 } from "./p0b-actions";
@@ -92,6 +93,8 @@ type StudioState = {
   contextMenu: ContextMenuState;
   hoveredCandidateOperationId?: string;
   focusedCandidateOptionId?: string;
+  candidateRefreshStatus: "idle" | "refreshing" | "failed";
+  candidateRefreshRequestId?: string;
   clipboardPlacedUnit?: PlacedSpaceUnit;
   canUndo: boolean;
   canRedo: boolean;
@@ -140,6 +143,7 @@ type StudioState = {
   acceptCandidateOperation: (project: Project, operationId: string) => LayoutOperationStatus;
   acceptCandidateOperationAsync: (project: Project, operationId: string) => Promise<LayoutOperationStatus>;
   acceptCandidateOptionAsync: (project: Project, optionId: string) => Promise<LayoutOperationStatus>;
+  refreshCandidateOptionsAsync: (project: Project) => Promise<LayoutOperationStatus>;
   acceptAllCandidateOperationsAsync: (project: Project) => Promise<LayoutOperationStatus>;
   acceptAllCandidateOperations: (project: Project) => LayoutOperationStatus;
   rejectCandidateOperation: (project: Project, operationId: string) => LayoutOperationStatus;
@@ -476,6 +480,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   evaluationRevision: 0,
   contextMenu: { visible: false },
   candidatePreviewOpen: false,
+  candidateRefreshStatus: "idle",
   canUndo: false,
   canRedo: false,
   historyDepth: 0,
@@ -531,6 +536,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       workingRevisionId,
       candidate: hydratedCandidate,
       candidatePreviewOpen: Boolean(hydratedCandidate),
+      candidateRefreshStatus: "idle",
+      candidateRefreshRequestId: undefined,
       lastOperationStatus: "valid",
       ...historyState()
     });
@@ -752,6 +759,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   acceptCandidateOperation: (project, operationId) => acceptCandidateOperationAction(project, operationId, get, set),
   acceptCandidateOperationAsync: (project, operationId) => acceptCandidateOperationActionAsync(project, operationId, get, set),
   acceptCandidateOptionAsync: (project, optionId) => acceptCandidateOptionActionAsync(project, optionId, get, set),
+  refreshCandidateOptionsAsync: (project) => refreshRemainingCandidateOptionsActionAsync(project, get, set),
   acceptAllCandidateOperationsAsync: (project) => acceptAllCandidateOperationsActionAsync(project, get, set),
   acceptAllCandidateOperations: (project) => acceptAllCandidateOperationsAction(project, get, set),
   rejectCandidateOperation: (project, operationId) => rejectCandidateOperationAction(project, operationId, get, set),

@@ -12,6 +12,7 @@ function ViewportCompass({ northAngleDeg }: { northAngleDeg: number }) {
     <div
       aria-label={`画布北向，顺时针偏转 ${northAngleDeg} 度`}
       className="pointer-events-none absolute right-4 top-4 z-30 flex h-12 w-12 flex-col items-center justify-center rounded-full border border-slate-200 bg-white/90 text-[10px] font-bold text-slate-700 shadow-sm backdrop-blur"
+      data-north-angle={northAngleDeg}
       data-testid="viewport-compass"
     >
       <span className="leading-none">N</span>

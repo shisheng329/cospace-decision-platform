@@ -1,11 +1,14 @@
 import type { CandidateLayout } from "@/domain/design";
-import type { CandidateAnalysisComparison } from "@/domain/decision";
+import type { CandidateAnalysisComparison, CandidateOption, GroundedGoalSet } from "@/domain/decision";
 import type { PlacedSpaceUnit, Project } from "@/domain/types";
-import { projectCandidateLayout } from "@/engines/candidate-layout-engine";
+import { candidateOperationStatus, projectCandidateLayout } from "@/engines/candidate-layout-engine";
+import { applyLayoutTransaction, createLayoutTransaction } from "@/engines/layout-operation-engine";
 import { buildDecisionContext } from "./context";
 import { fingerprintLayout } from "./fingerprint";
 import { buildIntentTargetAggregate } from "./intent-target";
 import { getStableAnalysisDomain } from "./analysis-domain";
+import { decisionMetricObservations, decisionScoreDeltas } from "./metric-evaluation";
+import { evaluateGoalSatisfaction, evaluateGoalSatisfactionPolicy } from "./generalized-planner";
 
 export async function validateCandidateContext(input: {
   project: Project;
@@ -104,4 +107,78 @@ export async function compareCandidateAnalysis(input: {
     };
   })() : undefined;
   return { current, projected, projectedPlacedUnits, deltas, target, colorDomains } satisfies CandidateAnalysisComparison;
+}
+
+export async function evaluateCandidateOptionAgainstCurrent(input: {
+  project: Project;
+  candidate: CandidateLayout;
+  option: CandidateOption;
+  goalSet: GroundedGoalSet;
+  placedUnits: PlacedSpaceUnit[];
+  workingRevisionId: string;
+  designId?: string;
+  analysisState?: import("@/domain/design").SpatialAnalysisState;
+  signal?: AbortSignal;
+}) {
+  const operationIds = new Set(input.option.operationIds);
+  const operations = input.candidate.operations
+    .filter((item) => operationIds.has(item.operation.id) && candidateOperationStatus(input.candidate, item.operation.id) === "pending")
+    .map((item) => item.operation);
+  if (operations.length !== input.option.operationIds.length) return { structurallyValid: false as const, status: "stale_operation" as const };
+  const applied = applyLayoutTransaction(input.project, input.placedUnits, createLayoutTransaction("Refresh candidate option", operations, "candidate"));
+  if (!applied.ok) return { structurallyValid: false as const, status: applied.status };
+  const current = await buildDecisionContext({
+    project: input.project,
+    placedUnits: input.placedUnits,
+    workingRevisionId: input.workingRevisionId,
+    designId: input.designId,
+    analysisState: input.analysisState,
+    selectedPlacementId: input.candidate.decisionProposalSnapshot?.requestBaseline.selectedPlacementId,
+    selectedSpaceUnitId: input.candidate.decisionProposalSnapshot?.requestBaseline.selectedSpaceUnitId,
+    signal: input.signal
+  });
+  const projected = await buildDecisionContext({
+    project: input.project,
+    placedUnits: applied.placedUnits,
+    workingRevisionId: `${input.workingRevisionId}:option:${input.option.optionId}`,
+    designId: input.designId,
+    analysisState: input.analysisState,
+    selectedPlacementId: input.candidate.decisionProposalSnapshot?.requestBaseline.selectedPlacementId,
+    selectedSpaceUnitId: input.candidate.decisionProposalSnapshot?.requestBaseline.selectedSpaceUnitId,
+    signal: input.signal
+  });
+  const currentByLayer = new Map(current.context.analysisResults.map((result) => [result.layerId, result.aggregate?.value ?? null]));
+  const globalDeltas = Object.fromEntries(projected.context.analysisResults.map((result) => {
+    const before = currentByLayer.get(result.layerId) ?? null;
+    const after = result.aggregate?.value ?? null;
+    return [result.layerId, before !== null && after !== null ? after - before : null];
+  }));
+  const targetRegion = input.candidate.decisionProposalSnapshot?.requestBaseline.targetRegion;
+  const targetDeltas = targetRegion ? (() => {
+    const before = buildIntentTargetAggregate(current.context, targetRegion);
+    const after = buildIntentTargetAggregate(projected.context, targetRegion);
+    const layerIds = new Set([...Object.keys(before.layers), ...Object.keys(after.layers)]);
+    return Object.fromEntries([...layerIds].map((layerId) => {
+      const beforeValue = before.layers[layerId]?.value ?? null;
+      const afterValue = after.layers[layerId]?.value ?? null;
+      return [layerId, beforeValue !== null && afterValue !== null ? afterValue - beforeValue : null];
+    }));
+  })() : {};
+  const scoreDeltas = decisionScoreDeltas(current.context, projected.context);
+  const evaluation = {
+    valid: true,
+    globalDeltas,
+    targetDeltas,
+    scoreDeltas,
+    metricObservations: decisionMetricObservations(current.context, projected.context, targetRegion)
+  };
+  const goalSatisfaction = evaluateGoalSatisfaction(input.goalSet, current.context, evaluation);
+  const policy = evaluateGoalSatisfactionPolicy(input.goalSet, goalSatisfaction, scoreDeltas.overall);
+  return {
+    structurallyValid: true as const,
+    current,
+    goalSatisfaction,
+    policy,
+    overallScoreDelta: scoreDeltas.overall ?? null
+  };
 }

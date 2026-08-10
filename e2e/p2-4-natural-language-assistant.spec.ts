@@ -125,6 +125,55 @@ test("answers capabilities locally and keeps dynamic examples local", async ({ p
   expect(apiCalls).toBe(0);
 });
 
+test("recovers one failed turn with local parsing and returns the next turn to the configured provider", async ({ page }) => {
+  let apiCalls = 0;
+  await page.route("**/api/decision-assistant", async (route) => {
+    apiCalls += 1;
+    if (apiCalls === 1) {
+      // Keep the UI recovery path deterministic without creating a Chromium
+      // resource-load console error; HTTP failure status handling is covered by
+      // the route/contract suite.
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ error: { code: "network", message: "自然语言助手暂时不可用。" } }) });
+      return;
+    }
+    await mockAssistant(route, "answer");
+  });
+
+  await page.getByTestId("decision-requirement").fill("帮我改善中央区域绿化");
+  await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("assistant-use-basic")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("assistant-user-message")).toHaveCount(1);
+  await page.getByTestId("assistant-use-basic").click();
+  await expect(page.getByTestId("assistant-use-basic")).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByTestId("assistant-user-message")).toHaveCount(1);
+  expect(apiCalls).toBe(1);
+
+  await page.getByTestId("decision-requirement").fill("但是别动A3");
+  await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("assistant-response-answer")).toBeVisible({ timeout: 30_000 });
+  expect(apiCalls).toBe(2);
+  await expect(page.getByText("基础模式", { exact: true })).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByTestId("decision-assistant-panel")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("基础模式", { exact: true })).toHaveCount(0);
+});
+
+test("keeps the 2D compass in the viewport bottom-right safe overlay at 1280 by 620", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 620 });
+  const overlay = page.getByTestId("viewport-bottom-right-overlays");
+  const compass = page.getByTestId("viewport-compass");
+  await expect(overlay).toBeVisible();
+  await expect(compass).toBeVisible();
+  const overlayBox = await overlay.boundingBox();
+  const compassBox = await compass.boundingBox();
+  if (!overlayBox || !compassBox) throw new Error("Expected viewport overlay geometry");
+  expect(compassBox.x).toBeGreaterThan(overlayBox.x + overlayBox.width / 2);
+  expect(compassBox.y).toBeGreaterThan(overlayBox.y + overlayBox.height / 2);
+  expect(overlayBox.x + overlayBox.width - (compassBox.x + compassBox.width)).toBeGreaterThanOrEqual(8);
+  expect(overlayBox.y + overlayBox.height - (compassBox.y + compassBox.height)).toBeGreaterThanOrEqual(32);
+});
+
 test("does not turn a hypothetical move into a Candidate until the user requests planning", async ({ page }) => {
   let apiCalls = 0;
   await page.route("**/api/decision-assistant", async (route) => { apiCalls += 1; await mockAssistant(route); });

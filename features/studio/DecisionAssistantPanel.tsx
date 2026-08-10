@@ -11,7 +11,7 @@ import { LocalDeterministicResponseComposer } from "@/engines/decision-engine/re
 import { getPlacementDisplayCode } from "@/engines/placement-code-engine";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { CandidateReview } from "./CandidateReview";
-import { useDecisionAssistantStore } from "./decision-assistant-store";
+import { canFallbackToLocal, useDecisionAssistantStore } from "./decision-assistant-store";
 import { useStudioStore } from "./studio-store";
 
 const responseComposer = new LocalDeterministicResponseComposer();
@@ -77,20 +77,18 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   const proposal = useDecisionAssistantStore((state) => state.proposal);
   const proposalStatus = useDecisionAssistantStore((state) => state.proposalStatus);
   const proposalError = useDecisionAssistantStore((state) => state.proposalError);
-  const interpreterMode = useDecisionAssistantStore((state) => state.interpreterMode);
   const interactionStatus = useDecisionAssistantStore((state) => state.interactionStatus);
   const assistantResponse = useDecisionAssistantStore((state) => state.assistantResponse);
   const assistantEvidenceCatalog = useDecisionAssistantStore((state) => state.assistantEvidenceCatalog);
   const conversation = useDecisionAssistantStore((state) => state.conversation);
   const timeline = useDecisionAssistantStore((state) => state.timeline);
-  const modelUnavailable = useDecisionAssistantStore((state) => state.modelUnavailable);
+  const failedTurn = useDecisionAssistantStore((state) => state.failedTurn);
   const planningContinuation = useDecisionAssistantStore((state) => state.planningContinuation);
-  const lastSubmittedInput = useDecisionAssistantStore((state) => state.lastSubmittedInput);
   const contextualPrompt = useDecisionAssistantStore((state) => state.contextualPrompt);
   const setProposalInput = useDecisionAssistantStore((state) => state.setProposalInput);
-  const setInterpreterMode = useDecisionAssistantStore((state) => state.setInterpreterMode);
   const restoreProposal = useDecisionAssistantStore((state) => state.restoreProposal);
   const requestAssistant = useDecisionAssistantStore((state) => state.requestAssistant);
+  const recoverFailedAssistant = useDecisionAssistantStore((state) => state.recoverFailedAssistant);
   const planRetainedIntent = useDecisionAssistantStore((state) => state.planRetainedIntent);
   const cancelProposal = useDecisionAssistantStore((state) => state.cancelProposal);
   const clearConversation = useDecisionAssistantStore((state) => state.clearConversation);
@@ -241,10 +239,14 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
     }
   }
 
-  function useBasicParser() {
-    if (lastSubmittedInput) setProposalInput(lastSubmittedInput);
-    setInterpreterMode("basic");
-    queueMicrotask(() => void runGeneration());
+  async function recoverFailedTurn(mode: "remote" | "local") {
+    const input = requestInput();
+    if (!input) {
+      setCandidateError(chinese ? "当前方案未能保存，暂时无法恢复这次请求。" : "The current layout could not be saved, so this request cannot be recovered.");
+      return;
+    }
+    const result = await recoverFailedAssistant(input, mode);
+    createCandidateFromProposal(result?.proposal);
   }
 
   const busy = proposalStatus === "calculating" || interactionStatus === "interpreting" || interactionStatus === "planning";
@@ -272,7 +274,6 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   return <section className="flex h-full min-h-0 flex-col bg-white" aria-label={chinese ? "智能助手" : "Decision assistant"} data-testid="decision-assistant-panel" data-assistant-state={assistantState}>
     <header className="flex shrink-0 items-center gap-1.5 border-b border-slate-200 px-3 py-2">
       {showHeader ? <><Sparkles size={14} className="text-blue-600" /><h2 className="text-sm font-extrabold text-slate-800">{chinese ? "智能助手" : "Decision assistant"}</h2></> : null}
-      {interpreterMode === "basic" ? <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-500">{chinese ? "基础模式" : "Basic mode"}</span> : null}
       {conversation.length > 0 ? <button type="button" onClick={clearConversation} className="ml-auto text-[9px] font-bold text-slate-500 underline">{chinese ? "清空对话" : "Clear"}</button> : null}
       <button type="button" aria-label={chinese ? "查看AI数据说明" : "View AI data notice"} aria-expanded={showDataNotice} onClick={() => setShowDataNotice((value) => !value)} className="ml-auto rounded p-1 text-slate-500 hover:bg-slate-100"><Info size={13} /></button>
     </header>
@@ -292,7 +293,10 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
       {timeline.length === 0 && assistantResponse ? <AssistantResponseCard response={assistantResponse} evidence={assistantEvidenceCatalog} onPlan={() => void continuePlanning()} planning={interactionStatus === "planning"} planningLabel={planningContinuation?.ctaLabel} chinese={chinese} /> : null}
       {timeline.length === 0 && !assistantResponse && proposal ? <CandidateReview project={project} proposal={proposal} onDismissCompletion={() => setDismissedCompletionId(candidateId)} /> : null}
       {visibleProposalError || candidateError || insightError ? <div role="alert" className="rounded-md bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700">{candidateError ?? visibleProposalError ?? insightError}</div> : null}
-      {modelUnavailable && interpreterMode === "natural" ? <button type="button" data-testid="assistant-use-basic" onClick={useBasicParser} className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700">{chinese ? "使用基础解析" : "Use basic parser"}</button> : null}
+      {failedTurn ? <div className="flex gap-1.5" data-testid="assistant-recovery-actions">
+        <button type="button" data-testid={failedTurn.failureKind === "stale_context" ? "assistant-regenerate-current" : "assistant-retry"} onClick={() => void recoverFailedTurn("remote")} className="flex-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700">{failedTurn.failureKind === "stale_context" ? (chinese ? "基于最新方案重新生成" : "Regenerate from current layout") : (chinese ? "重试" : "Retry")}</button>
+        {canFallbackToLocal(failedTurn.failureKind) ? <button type="button" data-testid="assistant-use-basic" onClick={() => void recoverFailedTurn("local")} className="flex-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700">{chinese ? "使用基础解析" : "Use basic parser"}</button> : null}
+      </div> : null}
       {showReplacementChoice && activeCandidate ? <div className="rounded-md border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-900" data-testid="candidate-replacement-choice"><p className="font-bold">{chinese ? "当前仍有未处理方案。你可以继续讨论；若要采用新规划，需要安全结束当前方案。" : "An option is still active. You may keep discussing it, or safely replace it with the new plan."}</p><div className="mt-2 flex gap-1.5"><button type="button" onClick={() => { resumeCandidateReview(); setShowReplacementChoice(false); }} className="flex-1 rounded bg-white px-2 py-1.5 font-bold ring-1 ring-amber-200">{chinese ? "继续处理" : "Continue"}</button><button type="button" onClick={replaceWithLatestProposal} className="flex-1 rounded bg-amber-600 px-2 py-1.5 font-bold text-white">{chinese ? "使用新方案" : "Use new plan"}</button></div></div> : null}
     </div>
       {newMessageAvailable ? <button type="button" className="mx-auto -mt-8 mb-1 z-20 rounded-full bg-slate-800 px-3 py-1 text-[10px] font-bold text-white shadow" onClick={() => { const element = timelineRef.current; if (element) element.scrollTo({ top: element.scrollHeight, behavior: "smooth" }); timelineWasNearBottom.current = true; setNewMessageAvailable(false); }}>{chinese ? "↓ 新消息" : "↓ New message"}</button> : null}

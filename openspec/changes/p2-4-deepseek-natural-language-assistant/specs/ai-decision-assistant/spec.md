@@ -254,3 +254,30 @@ The composer SHALL show at most one contextual follow-up for a layout transactio
 - **WHEN** the add transaction creates a local follow-up and its Insight later completes
 - **THEN** the same contextual prompt is retained or updated
 - **AND** contextual and ordinary examples together occupy no more than two rows.
+
+### Requirement: Provider recovery remains scoped to one conversation turn
+
+The Assistant SHALL preserve one stable user-turn identity across remote retries and explicit local fallback. Each recovery attempt SHALL use a new request ID, and a new ordinary user turn SHALL return to the configured model provider.
+
+#### Scenario: A failed turn uses local fallback
+
+- **WHEN** a provider, network, timeout, rate-limit, or validated-response failure offers local fallback and the user selects it
+- **THEN** the local interpreter processes the original requirement without adding another user message
+- **AND** the successful business-facing exchange is available to the next bounded model conversation
+- **AND** provider errors and parser diagnostics are excluded from that history.
+
+#### Scenario: A request is stale or superseded
+
+- **WHEN** a request becomes stale, aborted, or superseded
+- **THEN** stale context offers only regeneration from the current layout
+- **AND** aborted or superseded requests expose neither an unavailable error nor local fallback.
+
+### Requirement: Rate-limit failures expose their operational source
+
+The server SHALL distinguish local demonstration throttling from an upstream provider 429 in bounded diagnostics and API failure metadata without exposing secrets or request content.
+
+#### Scenario: CoSpace rejects an excessive local request rate
+
+- **WHEN** the local best-effort limiter rejects a request
+- **THEN** the failure identifies `local` as its source
+- **AND** it is not reported as evidence that the configured model provider is unstable.

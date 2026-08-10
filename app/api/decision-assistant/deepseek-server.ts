@@ -16,6 +16,15 @@ const DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions";
 const DEEPSEEK_MODEL = "deepseek-v4-flash";
 
 type FetchLike = typeof fetch;
+export type DecisionProviderDiagnosticEvent = {
+  event: "attempt_start" | "response_received" | "validation_success" | "validation_failed";
+  attempt: number;
+  durationMs: number;
+  status?: number;
+  retryAfterMs?: number;
+  failureKind?: "empty_content" | "invalid_json" | "schema_invalid";
+};
+
 type InterpreterOptions = {
   apiKey: string;
   signal?: AbortSignal;
@@ -23,6 +32,7 @@ type InterpreterOptions = {
   totalBudgetMs?: number;
   firstAttemptMaxMs?: number;
   now?: () => number;
+  onDiagnostic?: (event: DecisionProviderDiagnosticEvent) => void;
 };
 
 export type OpenAICompatibleDecisionProviderProfile = {
@@ -35,6 +45,7 @@ export type OpenAICompatibleDecisionProviderProfile = {
   totalBudgetMs?: number;
   firstAttemptMaxMs?: number;
   now?: () => number;
+  onDiagnostic?: (event: DecisionProviderDiagnosticEvent) => void;
 };
 
 type DeepSeekPayload = {
@@ -48,7 +59,9 @@ export class DecisionAssistantServiceError extends Error {
     message: string,
     readonly status?: number,
     readonly attempt?: number,
-    readonly durationMs?: number
+    readonly durationMs?: number,
+    readonly rateLimitSource?: "provider",
+    readonly retryAfterMs?: number
   ) {
     super(message);
     this.name = "DecisionAssistantServiceError";
@@ -127,7 +140,8 @@ async function interpretWithProfile(request: DecisionAssistantRequestEnvelope, p
     fetchImpl: profile.fetchImpl,
     totalBudgetMs: profile.totalBudgetMs,
     firstAttemptMaxMs: profile.firstAttemptMaxMs,
-    now: profile.now
+    now: profile.now,
+    onDiagnostic: profile.onDiagnostic
   };
   const fetchImpl = options.fetchImpl ?? fetch;
   const now = options.now ?? Date.now;
@@ -143,6 +157,7 @@ async function interpretWithProfile(request: DecisionAssistantRequestEnvelope, p
     if (remaining <= 0) throw new DecisionAssistantServiceError("timeout", "request", "Decision assistant request exceeded its total budget", undefined, attempt + 1, now() - startedAt);
     const attemptBudget = Math.max(1, attempt === 0 ? Math.min(firstAttemptMaxMs, remaining) : remaining);
     const attemptSignal = createAttemptSignal(options.signal, attemptBudget);
+    options.onDiagnostic?.({ event: "attempt_start", attempt: attempt + 1, durationMs: now() - startedAt });
     try {
       const response = await fetchImpl(completionEndpoint(profile.baseUrl), {
         method: "POST",
@@ -150,28 +165,36 @@ async function interpretWithProfile(request: DecisionAssistantRequestEnvelope, p
         body: JSON.stringify(modelRequestBody(request, repairIssues, profile)),
         signal: attemptSignal.signal
       });
+      const retryDelay = response.status === 429 ? retryAfterMs(response) : undefined;
+      options.onDiagnostic?.({ event: "response_received", attempt: attempt + 1, durationMs: now() - startedAt, status: response.status, retryAfterMs: retryDelay });
       if (!response.ok) {
         if (response.status === 429) {
-          const delay = retryAfterMs(response);
+          const delay = retryDelay;
           const retryRemaining = totalBudgetMs - (now() - startedAt);
           if (attempt === 0 && delay !== undefined && delay < retryRemaining) {
             await waitForRetry(delay, options.signal);
             repairIssues = ["the prior request was rate limited; return the complete JSON object"];
             continue;
           }
-          throw new DecisionAssistantServiceError("rate_limited", "request", "Decision assistant rate limit exceeded", response.status, attempt + 1, now() - startedAt);
+          throw new DecisionAssistantServiceError("rate_limited", "request", "Decision assistant rate limit exceeded", response.status, attempt + 1, now() - startedAt, "provider", delay);
         }
         if (response.status === 401 || response.status === 403) throw new DecisionAssistantServiceError("authentication", "request", "Decision assistant authentication failed", response.status, attempt + 1, now() - startedAt);
         throw new DecisionAssistantServiceError("service", "request", "Decision assistant service request failed", response.status, attempt + 1, now() - startedAt);
       }
       const payload = await response.json() as DeepSeekPayload;
       const content = payload.choices?.[0]?.message?.content?.trim();
-      if (!content) throw new DecisionAssistantValidationError("Decision model returned empty content", ["empty content"]);
+      if (!content) {
+        options.onDiagnostic?.({ event: "validation_failed", attempt: attempt + 1, durationMs: now() - startedAt, failureKind: "empty_content" });
+        throw new DecisionAssistantValidationError("Decision model returned empty content", ["empty content"]);
+      }
       try {
         const parsed = parseAssistantDecisionResponse(JSON.parse(content));
-        return validateAssistantDecisionSemantics(applyMinimalClarificationPolicy(parsed, request), request);
+        const validated = validateAssistantDecisionSemantics(applyMinimalClarificationPolicy(parsed, request), request);
+        options.onDiagnostic?.({ event: "validation_success", attempt: attempt + 1, durationMs: now() - startedAt });
+        return validated;
       } catch (error) {
         if (!(error instanceof DecisionAssistantValidationError) && !(error instanceof SyntaxError)) throw error;
+        options.onDiagnostic?.({ event: "validation_failed", attempt: attempt + 1, durationMs: now() - startedAt, failureKind: error instanceof SyntaxError ? "invalid_json" : "schema_invalid" });
         if (!profile.capabilities.supportsStructuredRepair) {
           throw new DecisionAssistantServiceError(error instanceof SyntaxError ? "invalid_json" : "schema_invalid", "validation", error.message, undefined, attempt + 1, now() - startedAt);
         }
@@ -230,7 +253,7 @@ const deepSeekCapabilities: DecisionModelProviderCapabilities = {
   supportsStructuredRepair: true
 };
 
-export function createConfiguredDecisionProvider(environment: NodeJS.ProcessEnv = process.env) {
+export function createConfiguredDecisionProvider(environment: NodeJS.ProcessEnv = process.env, onDiagnostic?: (event: DecisionProviderDiagnosticEvent) => void) {
   const providerId = environment.DECISION_ASSISTANT_PROVIDER?.trim() || "deepseek";
   const modelId = environment.DECISION_ASSISTANT_MODEL?.trim() || (providerId === "deepseek" ? DEEPSEEK_MODEL : "");
   const baseUrl = environment.DECISION_ASSISTANT_BASE_URL?.trim() || (providerId === "deepseek" ? "https://api.deepseek.com" : "");
@@ -241,6 +264,7 @@ export function createConfiguredDecisionProvider(environment: NodeJS.ProcessEnv 
     modelId,
     baseUrl,
     apiKey,
+    onDiagnostic,
     capabilities: providerId === "deepseek" ? deepSeekCapabilities : {
       supportsJsonMode: true,
       supportsThinkingControl: false,
@@ -260,7 +284,8 @@ export async function interpretDecisionRequest(request: DecisionAssistantRequest
     fetchImpl: options.fetchImpl,
     totalBudgetMs: options.totalBudgetMs,
     firstAttemptMaxMs: options.firstAttemptMaxMs,
-    now: options.now
+    now: options.now,
+    onDiagnostic: options.onDiagnostic
   }, options.signal);
 }
 

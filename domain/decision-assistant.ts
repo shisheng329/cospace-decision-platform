@@ -120,7 +120,9 @@ export type DecisionAssistantTimelineEntry = {
   role: "user" | "assistant" | "system";
   content?: string;
   createdAt: string;
+  turnId?: string;
   requestId?: string;
+  recoveryOfRequestId?: string;
   candidateId?: string;
 };
 
@@ -129,7 +131,9 @@ export type DecisionAssistantRequestEnvelope = {
   designId?: string;
   workingRevisionId: string;
   contextFingerprint: string;
+  turnId: string;
   requestId: string;
+  recoveryOfRequestId?: string;
   message: string;
   recentConversation: DecisionConversationMessage[];
   semanticContext: DecisionAssistantSemanticContext;
@@ -197,6 +201,8 @@ export type DecisionAssistantApiFailure = {
       | "repair_failed"
       | "invalid_response";
     message: string;
+    rateLimitSource?: "local" | "provider";
+    retryAfterMs?: number;
   };
 };
 

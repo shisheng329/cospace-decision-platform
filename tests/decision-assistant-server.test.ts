@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { POST } from "@/app/api/decision-assistant/route";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { POST, resetDecisionAssistantRouteStateForTests } from "@/app/api/decision-assistant/route";
 import { DecisionAssistantServiceError, interpretDecisionRequest, OpenAICompatibleDecisionProvider } from "@/app/api/decision-assistant/deepseek-server";
 import { assistantRequestFixture } from "./fixtures/decision-assistant";
 
@@ -13,6 +13,8 @@ const validAnswer = JSON.stringify({
   evidenceRefs: ["ev_dimension_spatial"],
   claims: [{ evidenceId: "ev_dimension_spatial", claimType: "weakness" }]
 });
+
+beforeEach(() => resetDecisionAssistantRouteStateForTests());
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -93,6 +95,9 @@ describe("DeepSeek decision interpreter", () => {
     const rejectedFetch = vi.fn<typeof fetch>(async () => deepSeekResponse(null, 401));
     await expect(interpretDecisionRequest(assistantRequestFixture(), { apiKey: "secret", fetchImpl: rejectedFetch })).rejects.toMatchObject({ code: "authentication", status: 401 });
     expect(rejectedFetch).toHaveBeenCalledTimes(1);
+
+    const upstreamLimited = vi.fn<typeof fetch>(async () => deepSeekResponse(null, 429, { "Retry-After": "30" }));
+    await expect(interpretDecisionRequest(assistantRequestFixture(), { apiKey: "secret", fetchImpl: upstreamLimited, totalBudgetMs: 10 })).rejects.toMatchObject({ code: "rate_limited", rateLimitSource: "provider", retryAfterMs: 30_000 });
   });
 
   it("honors abort and shared timeout failures", async () => {
@@ -121,5 +126,19 @@ describe("decision assistant route", () => {
     expect(crossOrigin.status).toBe(403);
     const oversized = await POST(new Request("http://localhost/api/decision-assistant", { method: "POST", headers: { Origin: "http://localhost", "Content-Type": "application/json" }, body: "x".repeat(65 * 1024) }));
     expect(oversized.status).toBe(413);
+  });
+
+  it("identifies CoSpace local rate limiting separately from provider limiting", async () => {
+    const body = JSON.stringify(assistantRequestFixture());
+    for (let index = 0; index < 10; index += 1) {
+      const response = await POST(new Request("http://localhost/api/decision-assistant", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost", "x-real-ip": "rate-test" }, body }));
+      expect(response.status).toBe(503);
+    }
+    const limited = await POST(new Request("http://localhost/api/decision-assistant", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost", "x-real-ip": "rate-test" }, body }));
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("Retry-After")).toBe("60");
+    const failure = await limited.json();
+    expect(failure).toMatchObject({ error: { code: "rate_limited", rateLimitSource: "local", message: "请求有些频繁，请稍后再试。" } });
+    expect(failure.error.retryAfterMs).toBeGreaterThan(59_000);
   });
 });

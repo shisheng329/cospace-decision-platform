@@ -11,7 +11,7 @@ function ViewportCompass({ northAngleDeg }: { northAngleDeg: number }) {
   return (
     <div
       aria-label={`画布北向，顺时针偏转 ${northAngleDeg} 度`}
-      className="pointer-events-none absolute right-4 top-4 z-30 flex h-12 w-12 flex-col items-center justify-center rounded-full border border-slate-200 bg-white/90 text-[10px] font-bold text-slate-700 shadow-sm backdrop-blur"
+      className="flex h-12 w-12 flex-col items-center justify-center rounded-full border border-slate-200 bg-white/90 text-[10px] font-bold text-slate-700 shadow-sm backdrop-blur"
       data-north-angle={northAngleDeg}
       data-testid="viewport-compass"
     >
@@ -45,7 +45,11 @@ export function ViewportContainer({ project }: { project: Project }) {
   return (
     <div className="relative h-full overscroll-contain" onWheel={(event) => { if (viewMode !== "2d" && viewMode !== "split") { event.preventDefault(); event.stopPropagation(); } }}>
       {content}
-      <ViewportCompass northAngleDeg={project.site.northAngleDeg} />
+      {viewMode === "2d" ? <div className="pointer-events-none absolute inset-0 z-30" data-testid="viewport-bottom-right-overlays">
+        <div className="absolute bottom-12 right-3 flex flex-col items-end gap-2">
+          <ViewportCompass northAngleDeg={project.site.northAngleDeg} />
+        </div>
+      </div> : null}
       {webglUnavailable ? <div role="alert" className="absolute bottom-4 left-1/2 z-40 -translate-x-1/2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 shadow-sm">当前设备无法启动三维视图，已返回 2D 工作区。</div> : null}
     </div>
   );

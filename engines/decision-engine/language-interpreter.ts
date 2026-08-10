@@ -13,7 +13,12 @@ export interface DecisionLanguageInterpreter {
 }
 
 export class DecisionLanguageInterpreterError extends Error {
-  constructor(readonly code: DecisionAssistantApiFailure["error"]["code"], message: string) {
+  constructor(
+    readonly code: DecisionAssistantApiFailure["error"]["code"],
+    message: string,
+    readonly rateLimitSource?: "local" | "provider",
+    readonly retryAfterMs?: number
+  ) {
     super(message);
     this.name = "DecisionLanguageInterpreterError";
   }
@@ -32,7 +37,7 @@ export class RemoteDecisionLanguageInterpreter implements DecisionLanguageInterp
     const payload = await response.json() as DecisionAssistantApiSuccess | DecisionAssistantApiFailure;
     if (!response.ok || "error" in payload) {
       const error = "error" in payload ? payload.error : { code: "unavailable" as const, message: "自然语言助手暂时不可用。" };
-      throw new DecisionLanguageInterpreterError(error.code, error.message);
+      throw new DecisionLanguageInterpreterError(error.code, error.message, error.rateLimitSource, error.retryAfterMs);
     }
     if (payload.requestId !== request.requestId || payload.promptVersion !== DECISION_INTENT_PROMPT_VERSION) {
       throw new DecisionLanguageInterpreterError("invalid_response", "方案已更新，请重新生成建议。");

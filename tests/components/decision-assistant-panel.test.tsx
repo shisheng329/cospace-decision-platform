@@ -2,8 +2,9 @@
 
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/components/layout/LocaleProvider";
+import { DECISION_INTENT_PROMPT_VERSION } from "@/domain/decision-assistant";
 import type { DecisionProposal } from "@/domain/decision";
 import type { Project } from "@/domain/types";
 import { DecisionAssistantPanel } from "@/features/studio/DecisionAssistantPanel";
@@ -24,15 +25,18 @@ describe("DecisionAssistantPanel", () => {
     useDecisionAssistantStore.setState({
       insights: [], insightStatus: "idle", insightError: undefined,
       proposalInput: "", proposal: undefined, proposalStatus: "idle", proposalError: undefined,
-      interpreterMode: "natural", interactionStatus: "idle", assistantResponse: undefined,
+      interactionStatus: "idle", assistantResponse: undefined,
       assistantEvidenceCatalog: [], conversation: [], timeline: [], retainedIntent: undefined,
       retainedIntentBaseline: undefined, retainedIntentRequirement: undefined,
       planningContinuation: undefined, planningContinuationBaseline: undefined,
-      lastSubmittedInput: undefined, contextualPrompt: undefined,
+      failedTurn: undefined, contextualPrompt: undefined,
       destructiveIntentState: undefined, modelUnavailable: false
     });
   });
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
 
   function proposal(issues: DecisionProposal["issues"] = []): DecisionProposal {
     return {
@@ -184,11 +188,96 @@ describe("DecisionAssistantPanel", () => {
   });
 
   it("shows the compact data notice and requires an explicit basic-parser action", () => {
-    useDecisionAssistantStore.setState({ modelUnavailable: true, proposalError: "自然语言助手暂时不可用。" });
+    useDecisionAssistantStore.setState({
+      modelUnavailable: true,
+      proposalError: "自然语言助手暂时不可用。",
+      failedTurn: { turnId: "turn-1", requestId: "request-1", message: "改善绿化", failureKind: "network" }
+    });
     render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
     fireEvent.click(screen.getByRole("button", { name: "查看AI数据说明" }));
     expect(screen.getByTestId("assistant-data-notice")).toHaveTextContent("仅发送理解需求所需的方案摘要");
     expect(screen.getByTestId("assistant-use-basic")).toHaveTextContent("使用基础解析");
+    expect(screen.getByTestId("assistant-retry")).toHaveTextContent("重试");
+    expect(screen.queryByText("基础模式")).not.toBeInTheDocument();
+  });
+
+  it("uses local parsing for only the failed turn and returns the next turn to the model without duplicating the user bubble", async () => {
+    useStudioStore.getState().setInitialLayout(project, []);
+    let remoteCalls = 0;
+    const remoteFetch = vi.fn<typeof fetch>(async (_url, init) => {
+      remoteCalls += 1;
+      const request = JSON.parse(String(init?.body));
+      if (remoteCalls === 1) {
+        return new Response(JSON.stringify({ error: { code: "network", message: "自然语言助手暂时不可用。" } }), { status: 503, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({
+        requestId: request.requestId,
+        promptVersion: DECISION_INTENT_PROMPT_VERSION,
+        response: { type: "answer", message: "我会继续把A3作为保护对象。", evidenceRefs: [], claims: [] }
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", remoteFetch);
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+
+    fireEvent.change(screen.getByTestId("decision-requirement"), { target: { value: "帮我改善中央区域绿化" } });
+    fireEvent.click(screen.getByTestId("decision-generate"));
+    await waitFor(() => expect(screen.getByTestId("assistant-use-basic")).toBeInTheDocument());
+    expect(screen.getAllByTestId("assistant-user-message")).toHaveLength(1);
+
+    fireEvent.click(screen.getByTestId("assistant-use-basic"));
+    await waitFor(() => expect(useDecisionAssistantStore.getState().conversation).toHaveLength(2), { timeout: 20_000 });
+    expect(screen.getAllByTestId("assistant-user-message")).toHaveLength(1);
+    expect(remoteFetch).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByTestId("decision-requirement"), { target: { value: "但是别动A3" } });
+    fireEvent.click(screen.getByTestId("decision-generate"));
+    await waitFor(() => expect(remoteFetch).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByText("我会继续把A3作为保护对象。")).toBeInTheDocument());
+    expect(screen.getAllByTestId("assistant-user-message")).toHaveLength(2);
+    expect(useDecisionAssistantStore.getState().conversation.map((message) => message.content)).toEqual(expect.arrayContaining([
+      "帮我改善中央区域绿化",
+      "但是别动A3"
+    ]));
+  });
+
+  it("offers current-layout regeneration but no local fallback for stale context", () => {
+    useDecisionAssistantStore.setState({
+      failedTurn: { turnId: "turn-stale", requestId: "request-stale", message: "改善绿化", failureKind: "stale_context" },
+      proposalError: "方案已更新，请重新生成建议。"
+    });
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    expect(screen.getByTestId("assistant-regenerate-current")).toBeInTheDocument();
+    expect(screen.queryByTestId("assistant-use-basic")).not.toBeInTheDocument();
+  });
+
+  it("does not append a late error from a superseded request", async () => {
+    useStudioStore.getState().setInitialLayout(project, []);
+    const revisionId = useStudioStore.getState().ensureWorkingRevision(project);
+    if (!revisionId) throw new Error("Expected a working revision");
+    let releaseFirst: (() => void) | undefined;
+    let call = 0;
+    const remoteFetch = vi.fn<typeof fetch>(async (_url, init) => {
+      call += 1;
+      const request = JSON.parse(String(init?.body));
+      if (call === 1) {
+        await new Promise<void>((resolve) => { releaseFirst = resolve; });
+        return new Response(JSON.stringify({ error: { code: "network", message: "自然语言助手暂时不可用。" } }), { status: 503, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ requestId: request.requestId, promptVersion: DECISION_INTENT_PROMPT_VERSION, response: { type: "answer", message: "第二个请求成功。", evidenceRefs: [], claims: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", remoteFetch);
+    const input = { project, placedUnits: [], workingRevisionId: revisionId, analysisState: undefined, isCurrent: () => true };
+    useDecisionAssistantStore.getState().setProposalInput("第一个请求");
+    const first = useDecisionAssistantStore.getState().requestAssistant(input);
+    await waitFor(() => expect(remoteFetch).toHaveBeenCalledTimes(1));
+    useDecisionAssistantStore.getState().setProposalInput("第二个请求");
+    const second = useDecisionAssistantStore.getState().requestAssistant(input);
+    await waitFor(() => expect(remoteFetch).toHaveBeenCalledTimes(2));
+    await second;
+    releaseFirst?.();
+    await first;
+    expect(useDecisionAssistantStore.getState().timeline.filter((entry) => entry.kind === "error")).toHaveLength(0);
+    expect(useDecisionAssistantStore.getState().timeline.some((entry) => entry.content === "第二个请求成功。")).toBe(true);
   });
 
   it("releases Candidate busy state after an unexpected rejection and links keyboard focus to its Ghost", async () => {

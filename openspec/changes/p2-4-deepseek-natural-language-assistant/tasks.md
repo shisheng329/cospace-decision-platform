@@ -63,3 +63,13 @@
 - [x] Make Candidate options combinable by default, preserve only semantic alternative groups, and accept one option atomically without terminating unrelated options.
 - [x] Persist comparison freshness, revalidate and rerank remaining options after acceptance, and recover or retry stale evaluation after refresh with CAS guards.
 - [ ] Verify the final real-provider conversation matrix and iterative A → remaining options → C workflow in Node 22 without archiving this Change.
+
+## P2.4-8: provider recovery and viewport runtime stabilization
+
+- [x] Give each user turn a stable identity across remote retry and one-request local fallback without duplicating the user message.
+- [x] Remove the long-lived basic mode and return every new user turn to the configured model provider.
+- [x] Guard superseded, aborted, stale, and recovered request lifecycles so each request ID produces at most one terminal presentation.
+- [x] Distinguish CoSpace-local and upstream-provider rate limiting and add bounded development diagnostics for route and provider attempts.
+- [x] Move the existing 2D product compass into a Viewport-owned bottom-right safe overlay and hide it from unsupported free-camera modes.
+- [x] Add unit, component, route, and E2E regressions for fallback continuity, duplicate prevention, late request results, rate-limit provenance, and compact viewport geometry.
+- [ ] Complete the real-provider 12-turn stability matrix and preserve the evidence outside Git.

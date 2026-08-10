@@ -103,6 +103,8 @@ The Assistant presents answer, clarification, interpreted non-executable intent,
 
 Missing server configuration and model failures use the product message `自然语言助手暂时不可用。`; development diagnostics record bounded provider/model, attempt, duration, stage, status, and failure-kind metadata without prompt text, user input, raw response, or secrets. Request lifecycle guards allow each request ID to create at most one terminal presentation, and aborted or superseded requests cannot append late errors. The user may explicitly select `使用基础解析`; no automatic fallback occurs.
 
+Runtime recovery is scoped to one stable user-turn identity. Remote retry and local fallback receive new request IDs but reuse the original user bubble; successful local fallback contributes only its business-facing exchange to later bounded model history. No basic-mode preference is persisted or retained for the next turn. Rate-limit diagnostics distinguish the local demonstration guard from upstream-provider 429 responses. The existing 2D compass is projected through a Viewport-owned bottom-right overlay stack and is not presented as a camera-relative free-3D compass.
+
 The composer clears immediately after submission while retaining a private sent snapshot for an explicit retry or basic-parser action. Transaction-linked contextual prompts are keyed by `triggerTransactionId`: a transaction creates one local business follow-up and a later Insight may update that same prompt, never add a duplicate. Contextual prompts and ordinary local examples share the existing two-row limit.
 
 ## Abuse protection and deployment scope

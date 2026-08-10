@@ -88,3 +88,13 @@ The composer SHALL remain sticky at the bottom, preserve native text selection, 
 - **WHEN** a new response arrives while the user has scrolled upward
 - **THEN** the timeline does not force the viewport to the bottom
 - **AND** a lightweight new-message control is offered.
+
+### Requirement: The product compass occupies a Viewport-owned safe overlay
+
+The 2D Viewport SHALL render its existing north indicator in a semantic bottom-right overlay stack that is independent of pan and zoom and does not compete with the Studio toolbar or left-side analysis controls.
+
+#### Scenario: The Studio uses a compact viewport
+
+- **WHEN** the viewport is displayed at 1280 by 620
+- **THEN** the compass remains visible inside the Viewport bottom-right region without covering the scrollbar or bottom guidance
+- **AND** free-camera 3D modes do not present the fixed 2D compass as a camera-relative direction control.

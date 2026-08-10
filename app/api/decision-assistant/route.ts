@@ -12,8 +12,16 @@ const RATE_LIMIT = 10;
 let activeRequests = 0;
 const requestTimesByClient = new Map<string, number[]>();
 
-function jsonFailure(code: DecisionAssistantApiFailure["error"]["code"], message: string, status: number) {
-  return NextResponse.json<DecisionAssistantApiFailure>({ error: { code, message } }, { status });
+function jsonFailure(
+  code: DecisionAssistantApiFailure["error"]["code"],
+  message: string,
+  status: number,
+  metadata?: Pick<DecisionAssistantApiFailure["error"], "rateLimitSource" | "retryAfterMs">
+) {
+  const headers = metadata?.retryAfterMs !== undefined
+    ? { "Retry-After": String(Math.max(1, Math.ceil(metadata.retryAfterMs / 1000))) }
+    : undefined;
+  return NextResponse.json<DecisionAssistantApiFailure>({ error: { code, message, ...metadata } }, { status, headers });
 }
 
 function sameOrigin(request: Request) {
@@ -25,12 +33,20 @@ function clientKey(request: Request) {
   return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "local";
 }
 
-function withinRateLimit(key: string, now: number) {
+function takeRateLimitSlot(key: string, now: number) {
   const recent = (requestTimesByClient.get(key) ?? []).filter((time) => now - time < RATE_WINDOW_MS);
-  if (recent.length >= RATE_LIMIT) return false;
+  if (recent.length >= RATE_LIMIT) {
+    const retryAfterMs = Math.max(1, RATE_WINDOW_MS - (now - (recent[0] ?? now)));
+    return { allowed: false, requestsInLast60s: recent.length, retryAfterMs };
+  }
   recent.push(now);
   requestTimesByClient.set(key, recent);
-  return true;
+  return { allowed: true, requestsInLast60s: recent.length, retryAfterMs: undefined };
+}
+
+function reportLifecycle(event: string, metadata: Record<string, unknown>) {
+  if (process.env.NODE_ENV !== "development") return;
+  console.info("[decision-assistant-lifecycle]", { event, ...metadata });
 }
 
 function reportFailure(error: unknown, requestId?: string) {
@@ -45,6 +61,8 @@ function reportFailure(error: unknown, requestId?: string) {
     modelId: process.env.DECISION_ASSISTANT_MODEL?.trim() || "deepseek-v4-flash",
     attempt: error instanceof DecisionAssistantServiceError ? error.attempt : undefined,
     durationMs: error instanceof DecisionAssistantServiceError ? error.durationMs : undefined,
+    rateLimitSource: error instanceof DecisionAssistantServiceError ? error.rateLimitSource : undefined,
+    retryAfterMs: error instanceof DecisionAssistantServiceError ? error.retryAfterMs : undefined,
     errorName: error instanceof Error ? error.name : "UnknownError",
     errorMessage: error instanceof Error ? error.message : "Unknown decision assistant error"
   });
@@ -54,33 +72,62 @@ export async function POST(request: Request) {
   if (!sameOrigin(request)) return jsonFailure("invalid_request", "请求来源无效。", 403);
   const contentLength = Number(request.headers.get("content-length") ?? 0);
   if (contentLength > MAX_BODY_BYTES) return jsonFailure("invalid_request", "请求内容过长。", 413);
-  if (activeRequests >= MAX_CONCURRENT_REQUESTS) return jsonFailure("rate_limited", "自然语言助手当前繁忙，请稍后重试。", 429);
-  if (!withinRateLimit(clientKey(request), Date.now())) return jsonFailure("rate_limited", "自然语言助手当前繁忙，请稍后重试。", 429);
+  if (activeRequests >= MAX_CONCURRENT_REQUESTS) return jsonFailure("rate_limited", "请求有些频繁，请稍后再试。", 429, { rateLimitSource: "local", retryAfterMs: 1000 });
 
   let requestId: string | undefined;
   activeRequests += 1;
   try {
     const bodyText = await request.text();
-    if (new TextEncoder().encode(bodyText).byteLength > MAX_BODY_BYTES) return jsonFailure("invalid_request", "请求内容过长。", 413);
+    const bodyBytes = new TextEncoder().encode(bodyText).byteLength;
+    if (bodyBytes > MAX_BODY_BYTES) return jsonFailure("invalid_request", "请求内容过长。", 413);
     const parsed = parseDecisionAssistantRequest(JSON.parse(bodyText));
     requestId = parsed.requestId;
-    const provider = createConfiguredDecisionProvider();
+    const routeRate = takeRateLimitSlot(clientKey(request), Date.now());
+    const turnIndex = Math.floor(parsed.recentConversation.length / 2) + 1;
+    const lifecycleBase = {
+      requestId,
+      turnId: parsed.turnId,
+      recoveryOfRequestId: parsed.recoveryOfRequestId,
+      turnIndex,
+      bodyBytes,
+      historyMessageCount: parsed.recentConversation.length,
+      routeRequestsInLast60s: routeRate.requestsInLast60s,
+      providerId: process.env.DECISION_ASSISTANT_PROVIDER?.trim() || "deepseek",
+      modelId: process.env.DECISION_ASSISTANT_MODEL?.trim() || "deepseek-v4-flash"
+    };
+    reportLifecycle("route_start", lifecycleBase);
+    if (!routeRate.allowed) {
+      reportLifecycle("route_rate_limited", { ...lifecycleBase, rateLimitSource: "local", retryAfterMs: routeRate.retryAfterMs });
+      return jsonFailure("rate_limited", "请求有些频繁，请稍后再试。", 429, { rateLimitSource: "local", retryAfterMs: routeRate.retryAfterMs });
+    }
+    const provider = createConfiguredDecisionProvider(process.env, (event) => reportLifecycle("provider", { ...lifecycleBase, ...event }));
     if (!provider) {
       const error = new DecisionAssistantServiceError("missing_configuration", "request", "Missing server configuration");
       reportFailure(error, requestId);
       return jsonFailure("missing_configuration", "自然语言助手暂时不可用。", 503);
     }
     const response = await provider.interpretTurn(parsed, { signal: request.signal });
+    reportLifecycle("route_success", lifecycleBase);
     return NextResponse.json<DecisionAssistantApiSuccess>({ requestId, promptVersion: decisionInterpreterRuntime.promptVersion, response });
   } catch (error) {
     reportFailure(error, requestId);
     if (error instanceof SyntaxError || error instanceof DecisionAssistantValidationError) return jsonFailure("invalid_request", "请求内容无效。", 400);
     if (error instanceof DecisionAssistantServiceError) {
       const status = error.code === "rate_limited" ? 429 : error.code === "timeout" ? 504 : error.code === "authentication" ? 502 : 503;
-      return jsonFailure(error.code, error.code === "rate_limited" ? "自然语言助手当前繁忙，请稍后重试。" : "自然语言助手暂时不可用。", status);
+      return jsonFailure(
+        error.code,
+        error.code === "rate_limited" ? "智能助手当前请求较多，请稍后重试。" : "自然语言助手暂时不可用。",
+        status,
+        error.code === "rate_limited" ? { rateLimitSource: error.rateLimitSource ?? "provider", retryAfterMs: error.retryAfterMs } : undefined
+      );
     }
     return jsonFailure("unavailable", "自然语言助手暂时不可用。", 503);
   } finally {
     activeRequests -= 1;
   }
+}
+
+export function resetDecisionAssistantRouteStateForTests() {
+  activeRequests = 0;
+  requestTimesByClient.clear();
 }

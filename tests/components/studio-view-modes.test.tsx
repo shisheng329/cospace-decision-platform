@@ -27,12 +27,15 @@ describe("Studio 2D/3D/axonometric viewport switching", () => {
   it("mounts orthographic axonometric from 2D, returns to perspective 3D, and falls back to 2D when WebGL is unavailable", () => {
     render(<LocaleProvider><ViewportContainer project={project} /></LocaleProvider>);
     expect(screen.getByTestId("viewport-compass")).toHaveAttribute("data-north-angle", "0");
+    expect(screen.getByTestId("viewport-bottom-right-overlays")).toContainElement(screen.getByTestId("viewport-compass"));
     act(() => useStudioStore.getState().setViewMode("axonometric"));
     expect(screen.getByTestId("lazy-three-canvas")).toHaveAttribute("data-projection", "orthographic");
+    expect(screen.queryByTestId("viewport-compass")).not.toBeInTheDocument();
     expect(document.querySelector('[data-three-viewport="orthographic"]')).not.toBeNull();
 
     act(() => useStudioStore.getState().setViewMode("3d"));
     expect(screen.getByTestId("lazy-three-canvas")).toHaveAttribute("data-projection", "perspective");
+    expect(screen.queryByTestId("viewport-compass")).not.toBeInTheDocument();
 
     act(() => useStudioStore.getState().setViewMode("axonometric"));
     fireEvent.click(screen.getByTestId("lazy-three-canvas"));

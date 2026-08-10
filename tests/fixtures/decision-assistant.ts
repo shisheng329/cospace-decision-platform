@@ -6,6 +6,7 @@ export function assistantRequestFixture(overrides: Partial<DecisionAssistantRequ
     designId: "design-private-id",
     workingRevisionId: "revision-private-id",
     contextFingerprint: "a".repeat(64),
+    turnId: "turn-private-id",
     requestId: "request-private-id",
     message: "中间有点挤",
     recentConversation: [],

@@ -83,7 +83,9 @@ export const DecisionAssistantRequestEnvelopeSchema = z.object({
   designId: z.string().max(200).optional(),
   workingRevisionId: boundedText(200),
   contextFingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  turnId: boundedText(200),
   requestId: boundedText(200),
+  recoveryOfRequestId: boundedText(200).optional(),
   message: boundedText(2000),
   recentConversation: z.array(z.object({
     turnId: boundedText(200),

@@ -139,8 +139,7 @@ test("routes analysis and unknown input without creating an empty Candidate", as
   await expect(page.getByTestId("decision-assistant-panel")).toHaveAttribute("data-assistant-state", "answer");
   await expect(page.getByTestId("candidate-review")).toHaveCount(0);
 
-  await page.getByTestId("decision-requirement").fill("让这里更舒服");
-  await page.getByTestId("decision-generate").click();
+  await submitWithBasicParser(page, "让这里更舒服");
   await expect(page.getByTestId("assistant-response-clarification")).toContainText("请明确操作、对象和区域", { timeout: 30_000 });
   await expect(page.getByTestId("decision-assistant-panel")).toHaveAttribute("data-assistant-state", "clarification");
   await expect(page.getByTestId("candidate-review")).toHaveCount(0);
@@ -162,8 +161,7 @@ test("move, rotate and remove A3 use one clear Candidate flow without freezing",
   await expect(page.getByTestId("candidate-completion-summary")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("decision-requirement")).toBeEditable();
 
-  await page.getByTestId("decision-requirement").fill("移动A3到中央区域");
-  await page.getByTestId("decision-generate").click();
+  await submitWithBasicParser(page, "移动A3到中央区域");
   await expect(page.getByText("移动 A3", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('[data-candidate-kind="move"][data-candidate-phase="before"]').first()).toBeVisible();
   await expect(page.locator('[data-candidate-kind="move"][data-candidate-phase="after"]').first()).toBeVisible();
@@ -171,8 +169,7 @@ test("move, rotate and remove A3 use one clear Candidate flow without freezing",
   await page.getByRole("button", { name: "接受此项" }).click();
   await expect(page.getByTestId("candidate-completion-summary")).toBeVisible({ timeout: 30_000 });
 
-  await page.getByTestId("decision-requirement").fill("删除A3");
-  await page.getByTestId("decision-generate").click();
+  await submitWithBasicParser(page, "删除A3");
   await expect(page.getByText("删除 A3", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('[data-candidate-kind="remove"][data-candidate-phase="before"]').first()).toBeVisible();
   await page.getByRole("button", { name: "接受此项" }).click();

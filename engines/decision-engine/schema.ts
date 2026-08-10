@@ -92,6 +92,12 @@ const groundedGoalSetSchema = z.object({
   preferredOperations: z.array(z.enum(["add", "move", "rotate", "remove"])),
   forbiddenOperations: z.array(z.enum(["add", "move", "rotate", "remove"])),
   assumptions: z.array(z.string()),
+  planningCoverage: z.array(z.object({
+    metricId: z.string().min(1),
+    priority: z.enum(["primary", "secondary"]),
+    support: z.enum(["actionable", "analyze-only", "unsupported"]),
+    reason: z.string().min(1).optional()
+  }).strict()).default([]),
   sourceRequirement: z.string().min(1),
   metricCatalogRevision: z.string().regex(/^[0-9a-f]{64}$/)
 }).strict();

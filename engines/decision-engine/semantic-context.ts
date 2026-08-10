@@ -6,6 +6,7 @@ import type {
 } from "@/domain/decision-assistant";
 import type { DecisionContext } from "@/domain/decision";
 import type { Project } from "@/domain/types";
+import { buildSpatialDirectionReference } from "./spatial-direction";
 
 const analysisLabels: Record<string, { zh: string; en: string }> = {
   "green-ratio": { zh: "绿化率", en: "Green ratio" },
@@ -54,6 +55,10 @@ export function buildDecisionAssistantSemanticContext(input: {
     { regionId: "south", label: locale === "zh" ? "南侧" : "South side", aliases: locale === "zh" ? ["南边"] : ["south"] },
     { regionId: "east", label: locale === "zh" ? "东侧" : "East side", aliases: locale === "zh" ? ["东边"] : ["east"] },
     { regionId: "west", label: locale === "zh" ? "西侧" : "West side", aliases: locale === "zh" ? ["西边"] : ["west"] },
+    { regionId: "northeast", label: locale === "zh" ? "东北侧" : "Northeast side", aliases: locale === "zh" ? ["东北", "右上"] : ["northeast", "top-right"] },
+    { regionId: "southeast", label: locale === "zh" ? "东南侧" : "Southeast side", aliases: locale === "zh" ? ["东南", "右下"] : ["southeast", "bottom-right"] },
+    { regionId: "southwest", label: locale === "zh" ? "西南侧" : "Southwest side", aliases: locale === "zh" ? ["西南", "左下"] : ["southwest", "bottom-left"] },
+    { regionId: "northwest", label: locale === "zh" ? "西北侧" : "Northwest side", aliases: locale === "zh" ? ["西北", "左上"] : ["northwest", "top-left"] },
     ...(selectionReference ? [{ regionId: "selected-neighborhood", label: locale === "zh" ? `${selectionReference.displayCode} 附近` : `Near ${selectionReference.displayCode}`, aliases: locale === "zh" ? ["这里", "附近", "周边"] : ["here", "nearby"] }] : [])
   ], (region) => region.regionId);
 
@@ -99,6 +104,7 @@ export function buildDecisionAssistantSemanticContext(input: {
     selection: selectionReference,
     references,
     regions,
+    spatialDirectionReference: buildSpatialDirectionReference(context.grid.northAngleDeg),
     evaluation: { overall, dimensions, indicators },
     analysis,
     evidenceCatalog,

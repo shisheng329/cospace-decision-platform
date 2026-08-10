@@ -52,3 +52,14 @@
 - [x] Restore an active persisted Candidate into a new session through a synthetic `resumed-candidate` entry without fabricating chat history.
 - [x] Allow ordinary questions during active Candidate review and replace an active Candidate only after a complete valid replacement can be persisted coherently.
 - [x] Add unit, component, route, and E2E coverage for provider switching, routing, timeline behavior, refresh recovery, stale CTAs, active-Candidate questions, CandidateOption terminal state, and all final regression fixtures.
+
+## P2.4-7: runtime and iterative recommendation convergence
+
+- [x] Separate viewport-relative and cardinal directions, add local explicit spatial anchors, stable region reference cells, four-angle conversion tests, and a production Viewport compass.
+- [x] Replace prose-driven planning CTAs with grounded `PlanningContinuation`, feasibility and planning-coverage checks without silently promoting analyze-only primary goals.
+- [x] Clear the composer on send, retain only an explicit retry/basic-parser snapshot, and guard every request ID against late or duplicate terminal timeline entries.
+- [x] Add bounded provider failure taxonomy and development diagnostics without logging prompts, user input, raw responses, or secrets.
+- [x] Deduplicate transaction and Insight follow-up prompts by `triggerTransactionId` and share the two-row composer prompt budget.
+- [ ] Make Candidate options combinable by default, preserve only semantic alternative groups, and accept one option atomically without terminating unrelated options.
+- [ ] Persist comparison freshness, revalidate and rerank remaining options after acceptance, and recover or retry stale evaluation after refresh with CAS guards.
+- [ ] Verify the final real-provider conversation matrix and iterative A → remaining options → C workflow in Node 22 without archiving this Change.

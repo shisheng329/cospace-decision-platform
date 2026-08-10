@@ -89,19 +89,25 @@ export async function groundDecisionIntent(input: {
 
   const goals: GroundedDecisionGoal[] = [];
   const assumptions: string[] = [];
+  const planningCoverage: GroundedGoalSet["planningCoverage"] = [];
   for (const semanticGoal of intent.goals) {
     const entry = metricCatalogEntry(context.metricCatalog, semanticGoal.metricId);
     if (!entry) throw new DecisionGoalGroundingError([`未知指标：${semanticGoal.metricId}`]);
     if (entry.planningSupport === "analyze-only") {
-      assumptions.push(`${entry.businessName.zh}当前仅支持分析说明。`);
+      const reason = `${entry.businessName.zh}当前仅支持分析说明。`;
+      planningCoverage.push({ metricId: entry.metricId, priority: semanticGoal.priority, support: "analyze-only", reason });
+      assumptions.push(reason);
       continue;
     }
     if (entry.planningSupport === "composite") {
       const children = actionableChildren(entry, context.metricCatalog);
       if (children.length === 0) {
-        assumptions.push(`${entry.businessName.zh}无法可靠分解为当前可规划指标。`);
+        const reason = `${entry.businessName.zh}无法可靠分解为当前可规划指标。`;
+        planningCoverage.push({ metricId: entry.metricId, priority: semanticGoal.priority, support: "analyze-only", reason });
+        assumptions.push(reason);
         continue;
       }
+      planningCoverage.push({ metricId: entry.metricId, priority: semanticGoal.priority, support: "actionable" });
       const primaryChild = children[0];
       goals.push(groundedGoal({
         entry: primaryChild,
@@ -124,6 +130,7 @@ export async function groundDecisionIntent(input: {
       assumptions.push(`${entry.businessName.zh}按当前最弱且可规划的子指标分解。`);
       continue;
     }
+    planningCoverage.push({ metricId: entry.metricId, priority: semanticGoal.priority, support: "actionable" });
     goals.push(groundedGoal({
       entry,
       source: sourceRequirement,
@@ -132,10 +139,6 @@ export async function groundDecisionIntent(input: {
       fallbackDirection: semanticGoal.direction,
       index: goals.length
     }));
-  }
-
-  if (goals.length === 0 && intent.mode === "optimize") {
-    throw new DecisionGoalGroundingError(["当前目标只能分析，尚不能形成可靠的布局操作。"]);
   }
 
   const forbidden = [...new Set(intent.forbiddenOperations)];
@@ -157,6 +160,7 @@ export async function groundDecisionIntent(input: {
     preferredOperations: [...new Set(intent.preferredOperations)].filter((operation) => allowedOperations.includes(operation)),
     forbiddenOperations: forbidden,
     assumptions,
+    planningCoverage,
     sourceRequirement,
     metricCatalogRevision: context.metricCatalogRevision
   };
@@ -178,16 +182,25 @@ export type DecisionFeasibility = {
 };
 
 export function analyzeDecisionFeasibility(context: DecisionContext, goalSet: GroundedGoalSet): DecisionFeasibility {
-  const primary = goalSet.primaryGoals;
-  const perGoal = primary.map((goal) => {
+  const planningGoals = goalSet.primaryGoals.length > 0 ? goalSet.primaryGoals : goalSet.secondaryGoals;
+  const perGoal = planningGoals.map((goal) => {
     const entry = metricCatalogEntry(context.metricCatalog, goal.metricId);
     return goalSet.allowedOperations.filter((operation) => entry?.operationSensitivity[operation] && entry.operationSensitivity[operation] !== "none");
   });
   const allowedStrategies = goalSet.allowedOperations.filter((operation) => perGoal.length === 0 || perGoal.every((operations) => operations.includes(operation)));
   const issues: string[] = [];
   const alternatives: string[] = [];
-  if (primary.length > 0 && allowedStrategies.length === 0) {
-    const labels = primary.map((goal) => metricCatalogEntry(context.metricCatalog, goal.metricId)?.businessName.zh ?? goal.metricId).join("、");
+  const actionableCoverage = goalSet.planningCoverage.filter((item) => item.support === "actionable");
+  const uncoveredPrimary = goalSet.planningCoverage.filter((item) => item.priority === "primary" && item.support !== "actionable");
+  const explicitOperationWithoutMetricGoal = goalSet.planningCoverage.length === 0 && goalSet.allowedOperations.length === 1;
+  if (actionableCoverage.length === 0 && !explicitOperationWithoutMetricGoal) {
+    allowedStrategies.splice(0, allowedStrategies.length);
+    issues.push("当前主要目标只能分析，尚不能形成可靠的布局操作。");
+  } else if (uncoveredPrimary.length > 0) {
+    issues.push("部分主要目标当前只能作为分析或评价参考，不会被静默替换为其他优化目标。");
+  }
+  if (planningGoals.length > 0 && allowedStrategies.length === 0 && actionableCoverage.length > 0) {
+    const labels = planningGoals.map((goal) => metricCatalogEntry(context.metricCatalog, goal.metricId)?.businessName.zh ?? goal.metricId).join("、");
     issues.push(`当前允许的操作无法真实改变主要目标：${labels}。`);
     alternatives.push("允许该指标敏感的操作，或将目标改为可由当前操作影响的区域指标。 ");
   }
@@ -196,5 +209,5 @@ export function analyzeDecisionFeasibility(context: DecisionContext, goalSet: Gr
     allowedStrategies.splice(0, allowedStrategies.length, ...filtered);
     issues.push("当前方案已达到最大放置数量，不能继续新增。 ");
   }
-  return { feasible: allowedStrategies.length > 0 || primary.length === 0, allowedStrategies, issues, alternatives };
+  return { feasible: allowedStrategies.length > 0 && (actionableCoverage.length > 0 || explicitOperationWithoutMetricGoal), allowedStrategies, issues, alternatives };
 }

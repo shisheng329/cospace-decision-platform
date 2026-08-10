@@ -3,6 +3,7 @@ import type {
   AssistantDecisionResponse,
   DecisionAssistantRequestEnvelope
 } from "@/domain/decision-assistant";
+import { resolveExplicitSpatialAnchor } from "./spatial-direction";
 
 const boundedText = (max: number) => z.string().trim().min(1).max(max);
 const displayCodeSchema = z.string().regex(/^[A-Z]+[1-9][0-9]*$/);
@@ -54,6 +55,10 @@ const semanticContextSchema = z.object({
   selection: z.object({ displayCode: displayCodeSchema, name: boundedText(200), category: boundedText(100) }).strict().optional(),
   references: z.array(z.object({ displayCode: displayCodeSchema, name: boundedText(200), category: boundedText(100) }).strict()).max(100),
   regions: z.array(z.object({ regionId: boundedText(100), label: boundedText(200), aliases: z.array(boundedText(100)).max(20) }).strict()).max(30),
+  spatialDirectionReference: z.object({
+    northAngleDeg: z.number().finite(),
+    viewportTopCardinal: z.enum(["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"])
+  }).strict(),
   evaluation: z.object({
     overall: z.object({ label: boundedText(200), value: z.number().finite(), unit: z.string().max(40).optional(), evidenceId: boundedText(120) }).strict().optional(),
     dimensions: z.array(z.object({ metricId: boundedText(100), label: boundedText(200), value: z.number().finite(), unit: z.string().max(40).optional(), evidenceId: boundedText(120) }).strict()).max(20),
@@ -194,6 +199,19 @@ export function validateAssistantDecisionSemantics(response: AssistantDecisionRe
   if (intent && explicitMetricIds.length > 0) {
     const responseMetrics = new Set(intent.goals.map((goal) => goal.metricId));
     explicitMetricIds.forEach((metricId) => { if (!responseMetrics.has(metricId)) issues.push(`explicit metric anchor omitted: ${metricId}`); });
+  }
+  const explicitSpatialAnchor = resolveExplicitSpatialAnchor(
+    request.message,
+    request.semanticContext.spatialDirectionReference.northAngleDeg
+  );
+  if (intent && explicitSpatialAnchor) {
+    const responseRegions = new Set([
+      ...intent.regionIds,
+      ...intent.goals.flatMap((goal) => goal.regionId ? [goal.regionId] : [])
+    ]);
+    if (!responseRegions.has(explicitSpatialAnchor.regionId)) {
+      issues.push(`explicit spatial anchor conflicts with model region: ${explicitSpatialAnchor.regionId}`);
+    }
   }
   if (issues.length > 0) throw new DecisionAssistantValidationError("Decision assistant response references unknown catalog data", [...new Set(issues)].slice(0, 12));
   return response;

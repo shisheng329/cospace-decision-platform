@@ -194,3 +194,43 @@ Planning actions SHALL bind layout and rule context. Active Candidates SHALL per
 - **WHEN** the layout or relevant scoring, simulation, or metric-catalog revision changes before the action is used
 - **THEN** the old grounded goal is not directly applied
 - **AND** the Assistant rechecks the goal against the current context or asks the user to regenerate.
+
+### Requirement: Spatial anchors use one local direction reference
+
+The platform SHALL resolve unambiguous viewport-relative direction language locally, convert it to geographic direction through the project north reference, and reject a model response that substitutes a conflicting region. Region geometry SHALL use stable in-site reference cells, while metric aggregation MAY use a metric-specific eligible subset.
+
+#### Scenario: The user refers to the lower-left of a north-up canvas
+
+- **WHEN** the user asks to improve greenery in the lower-left area and `northAngleDeg` is zero
+- **THEN** CoSpace grounds the viewport-relative `bottom-left` anchor to the cardinal `southwest` region
+- **AND** the same region cells remain stable when occupancy or active analysis eligibility changes.
+
+### Requirement: Planning actions represent real grounded feasibility
+
+The Assistant SHALL expose a planning action only when the validated intent has actionable grounded coverage and a feasible local strategy. Analyze-only primary goals SHALL retain their priority and SHALL NOT be silently replaced by secondary actionable goals.
+
+#### Scenario: Only part of a multi-goal request is actionable
+
+- **WHEN** a primary goal is analyze-only and another goal is locally plannable
+- **THEN** the Assistant explains the planning coverage accurately
+- **AND** any offered action is labelled as planning only the adjustable goals.
+
+### Requirement: Assistant requests have one terminal presentation
+
+The browser SHALL bind remote results to the active request lifecycle. Aborted, stale, or superseded requests SHALL NOT append a late response, clarification, Candidate, or duplicate unavailable error.
+
+#### Scenario: A newer request replaces a slower request
+
+- **WHEN** request B supersedes request A and B succeeds
+- **THEN** a late failure from request A is ignored
+- **AND** the timeline contains only the terminal presentation for the current request.
+
+### Requirement: Transaction follow-ups are deduplicated
+
+The composer SHALL show at most one contextual follow-up for a layout transaction, keyed by `triggerTransactionId`. A later DecisionInsight MAY update that prompt but SHALL NOT create a second prompt for the same transaction.
+
+#### Scenario: Insight follows a successful add transaction
+
+- **WHEN** the add transaction creates a local follow-up and its Insight later completes
+- **THEN** the same contextual prompt is retained or updated
+- **AND** contextual and ordinary examples together occupy no more than two rows.

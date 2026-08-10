@@ -41,6 +41,10 @@ function reportFailure(error: unknown, requestId?: string) {
     code: error instanceof DecisionAssistantServiceError ? error.code : error instanceof DecisionAssistantValidationError ? error.code : "UNKNOWN",
     stage: error instanceof DecisionAssistantServiceError ? error.stage : "request",
     status: error instanceof DecisionAssistantServiceError ? error.status : undefined,
+    providerId: process.env.DECISION_ASSISTANT_PROVIDER?.trim() || "deepseek",
+    modelId: process.env.DECISION_ASSISTANT_MODEL?.trim() || "deepseek-v4-flash",
+    attempt: error instanceof DecisionAssistantServiceError ? error.attempt : undefined,
+    durationMs: error instanceof DecisionAssistantServiceError ? error.durationMs : undefined,
     errorName: error instanceof Error ? error.name : "UnknownError",
     errorMessage: error instanceof Error ? error.message : "Unknown decision assistant error"
   });
@@ -62,9 +66,9 @@ export async function POST(request: Request) {
     requestId = parsed.requestId;
     const provider = createConfiguredDecisionProvider();
     if (!provider) {
-      const error = new DecisionAssistantServiceError("unavailable", "request", "Missing server configuration");
+      const error = new DecisionAssistantServiceError("missing_configuration", "request", "Missing server configuration");
       reportFailure(error, requestId);
-      return jsonFailure("unavailable", "自然语言助手暂时不可用。", 503);
+      return jsonFailure("missing_configuration", "自然语言助手暂时不可用。", 503);
     }
     const response = await provider.interpretTurn(parsed, { signal: request.signal });
     return NextResponse.json<DecisionAssistantApiSuccess>({ requestId, promptVersion: decisionInterpreterRuntime.promptVersion, response });
@@ -72,7 +76,7 @@ export async function POST(request: Request) {
     reportFailure(error, requestId);
     if (error instanceof SyntaxError || error instanceof DecisionAssistantValidationError) return jsonFailure("invalid_request", "请求内容无效。", 400);
     if (error instanceof DecisionAssistantServiceError) {
-      const status = error.code === "rate_limited" ? 429 : error.code === "timeout" ? 504 : error.code === "invalid_response" ? 502 : 503;
+      const status = error.code === "rate_limited" ? 429 : error.code === "timeout" ? 504 : error.code === "authentication" ? 502 : 503;
       return jsonFailure(error.code, error.code === "rate_limited" ? "自然语言助手当前繁忙，请稍后重试。" : "自然语言助手暂时不可用。", status);
     }
     return jsonFailure("unavailable", "自然语言助手暂时不可用。", 503);

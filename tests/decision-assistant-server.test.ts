@@ -91,7 +91,7 @@ describe("DeepSeek decision interpreter", () => {
     expect(rateLimitedFetch).toHaveBeenCalledTimes(2);
 
     const rejectedFetch = vi.fn<typeof fetch>(async () => deepSeekResponse(null, 401));
-    await expect(interpretDecisionRequest(assistantRequestFixture(), { apiKey: "secret", fetchImpl: rejectedFetch })).rejects.toMatchObject({ code: "unavailable", status: 401 });
+    await expect(interpretDecisionRequest(assistantRequestFixture(), { apiKey: "secret", fetchImpl: rejectedFetch })).rejects.toMatchObject({ code: "authentication", status: 401 });
     expect(rejectedFetch).toHaveBeenCalledTimes(1);
   });
 
@@ -111,7 +111,7 @@ describe("decision assistant route", () => {
     const body = JSON.stringify(assistantRequestFixture({ message: "private user message" }));
     const response = await POST(new Request("http://localhost/api/decision-assistant", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost" }, body }));
     expect(response.status).toBe(503);
-    await expect(response.json()).resolves.toEqual({ error: { code: "unavailable", message: "自然语言助手暂时不可用。" } });
+    await expect(response.json()).resolves.toEqual({ error: { code: "missing_configuration", message: "自然语言助手暂时不可用。" } });
     expect(JSON.stringify(warn.mock.calls)).not.toContain("private user message");
     expect(JSON.stringify(warn.mock.calls)).not.toContain("DEEPSEEK_API_KEY");
   });

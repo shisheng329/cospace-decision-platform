@@ -75,7 +75,9 @@ Claims reference only system-provided evidence IDs and allowed claim types. All 
 
 For non-destructive requests, the interpreter and semantic validator prefer current selection, conversation referents, named regions, `TargetRegionResolver`, display codes, and current analysis. One obvious safe interpretation is accepted with `requiresConfirmation: false`; missing optional preferences do not force clarification. Clarification is reserved for ambiguity that prevents safe planning, such as an unknown remove target, a pronoun with no referent, indistinguishable objects, fundamentally different unsafe goals, or a destructive assumption requiring user authorization.
 
-A validated non-executable but plannable intent is retained in session memory. The UI first explains the interpretation and offers a `生成调整方案` action; that action sends the same validated intent directly to the deterministic planner without another model call.
+A validated non-executable intent is grounded and checked for feasibility before the UI exposes a planning action. The resulting `PlanningContinuation` carries the validated intent, grounded goals, planning coverage, source revision, context fingerprint, and rule/catalog revision. Analyze-only primary goals are never silently replaced by actionable secondary goals. A partial continuation uses an accurate `为可调整目标生成方案` label; an intent with no actionable coverage exposes no planning action.
+
+Viewport-relative language and geographic directions are separate domain concepts. CoSpace resolves unambiguous phrases such as “左下角” locally, converts them through the project `SpatialDirectionReference`, and validates that the model preserved the resulting region. Direction and central-region geometry use stable in-site reference cells; each metric then selects its own eligible subset without redefining the region. The Viewport renders a low-interference production compass from the same reference.
 
 ## Deterministic planning and destructive provenance
 
@@ -97,7 +99,9 @@ Capability questions are answered from `CapabilityCatalog`, not from unrestricte
 
 The Assistant presents answer, clarification, interpreted non-executable intent, executable Candidate, failure, retry, cancel, and explicit basic-parser states without duplicating the same result. It provides a compact notice that natural-language requirements are sent to an AI service for semantic understanding while spatial calculation and final changes remain in CoSpace and only the necessary summary is sent.
 
-Missing server configuration and model failures use the product message `自然语言助手暂时不可用。`; development diagnostics may record bounded stage/code metadata without prompt text, user input, raw response, or secrets. The user may explicitly select `使用基础解析`; no automatic fallback occurs.
+Missing server configuration and model failures use the product message `自然语言助手暂时不可用。`; development diagnostics record bounded provider/model, attempt, duration, stage, status, and failure-kind metadata without prompt text, user input, raw response, or secrets. Request lifecycle guards allow each request ID to create at most one terminal presentation, and aborted or superseded requests cannot append late errors. The user may explicitly select `使用基础解析`; no automatic fallback occurs.
+
+The composer clears immediately after submission while retaining a private sent snapshot for an explicit retry or basic-parser action. Transaction-linked contextual prompts are keyed by `triggerTransactionId`: a transaction creates one local business follow-up and a later Insight may update that same prompt, never add a duplicate. Contextual prompts and ordinary local examples share the existing two-row limit.
 
 ## Abuse protection and deployment scope
 

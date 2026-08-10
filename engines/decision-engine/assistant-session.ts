@@ -4,19 +4,30 @@ import type {
   DecisionIntent,
   DestructiveIntentState
 } from "@/domain/decision-assistant";
-import type { DecisionProposal, DecisionRequestEnvelope } from "@/domain/decision";
+import type { DecisionProposal, DecisionRequestEnvelope, GroundedGoalSet } from "@/domain/decision";
 import { DeterministicDecisionPlanner } from "./local-provider";
 import type { DecisionLanguageInterpreter } from "./language-interpreter";
 import { routeLocalConversationTurn, type LocalCandidateConversationSummary } from "./conversation-router";
 import { hasConfirmedDestructiveIntent, updateDestructiveIntentState } from "./conversation-policy";
 import { decisionScoreDeltas } from "./metric-evaluation";
+import type { DecisionFeasibility } from "./goal-grounder";
 
 export type DecisionAssistantRequestIdentity = Pick<DecisionAssistantRequestEnvelope, "projectId" | "designId" | "workingRevisionId" | "contextFingerprint" | "requestId">;
+
+export type PlanningContinuation = {
+  continuationId: string;
+  intent: DecisionIntent;
+  sourceRequirement: string;
+  goalSet: GroundedGoalSet;
+  feasibility: DecisionFeasibility;
+  ctaLabel: string;
+};
 
 export type DecisionAssistantSessionResult = {
   response: AssistantDecisionResponse;
   proposal?: DecisionProposal;
   retainedIntent?: DecisionIntent;
+  planningContinuation?: PlanningContinuation;
   destructiveIntentState?: DestructiveIntentState;
 };
 
@@ -89,7 +100,22 @@ export class DecisionAssistantSession {
       return { response: destructiveClarification(response), destructiveIntentState };
     }
     if (!response.executableRequested || response.assumptions.some((assumption) => assumption.requiresConfirmation)) {
-      return { response, retainedIntent: response.intent, destructiveIntentState };
+      const preparation = await this.planner.prepare(input.plannerRequest.input.context, response.intent, input.assistantRequest.message);
+      const actionable = preparation.feasibility.feasible;
+      const partial = preparation.goalSet.planningCoverage.some((item) => item.support !== "actionable");
+      return {
+        response,
+        retainedIntent: actionable ? response.intent : undefined,
+        planningContinuation: actionable ? {
+          continuationId: `planning-${preparation.goalSet.goalSetId}`,
+          intent: response.intent,
+          sourceRequirement: input.assistantRequest.message,
+          goalSet: preparation.goalSet,
+          feasibility: preparation.feasibility,
+          ctaLabel: partial ? "为可调整目标生成方案" : "生成调整方案"
+        } : undefined,
+        destructiveIntentState
+      };
     }
     const proposal = await this.planner.generate(input.plannerRequest, response.intent, input.assistantRequest.message);
     if (!sameIdentity(baseline, input.getCurrentIdentity())) throw new DecisionAssistantStaleError();
@@ -105,6 +131,23 @@ export class DecisionAssistantSession {
   }) {
     if (!sameIdentity(input.baseline, input.getCurrentIdentity())) throw new DecisionAssistantStaleError();
     const proposal = await this.planner.generate(input.plannerRequest, input.intent, input.sourceRequirement);
+    if (!sameIdentity(input.baseline, input.getCurrentIdentity())) throw new DecisionAssistantStaleError();
+    return proposal;
+  }
+
+  async planContinuation(input: {
+    continuation: PlanningContinuation;
+    plannerRequest: DecisionRequestEnvelope;
+    baseline: DecisionAssistantRequestIdentity;
+    getCurrentIdentity: () => DecisionAssistantRequestIdentity | undefined;
+  }) {
+    if (!sameIdentity(input.baseline, input.getCurrentIdentity())) throw new DecisionAssistantStaleError();
+    const preparation = await this.planner.prepare(
+      input.plannerRequest.input.context,
+      input.continuation.intent,
+      input.continuation.sourceRequirement
+    );
+    const proposal = await this.planner.generate(input.plannerRequest, input.continuation.intent, input.continuation.sourceRequirement, preparation);
     if (!sameIdentity(input.baseline, input.getCurrentIdentity())) throw new DecisionAssistantStaleError();
     return proposal;
   }

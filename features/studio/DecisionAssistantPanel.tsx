@@ -22,11 +22,12 @@ function formatEvidence(item: DecisionEvidenceCatalogItem, chinese: boolean) {
   return `${value}${item.unit ? ` ${item.unit}` : ""}`;
 }
 
-function AssistantResponseCard({ response, evidence, onPlan, planning, chinese }: {
+function AssistantResponseCard({ response, evidence, onPlan, planning, planningLabel, chinese }: {
   response: AssistantDecisionResponse;
   evidence: DecisionEvidenceCatalogItem[];
   onPlan: () => void;
   planning: boolean;
+  planningLabel?: string;
   chinese: boolean;
 }) {
   const evidenceIds = response.type === "clarification"
@@ -37,7 +38,7 @@ function AssistantResponseCard({ response, evidence, onPlan, planning, chinese }
     return item ? [item] : [];
   });
   const assumptions = response.type === "answer" ? [] : response.assumptions;
-  const canPlan = response.type === "intent" && !response.executableRequested && assumptions.every((assumption) => !assumption.requiresConfirmation);
+  const canPlan = Boolean(planningLabel);
   const tone = response.type === "clarification"
     ? "border-amber-200 bg-amber-50 text-amber-900"
     : "border-blue-100 bg-blue-50 text-blue-900";
@@ -50,7 +51,7 @@ function AssistantResponseCard({ response, evidence, onPlan, planning, chinese }
     {assumptions.length > 0 ? <div className="mt-2 space-y-1 text-[10px] text-slate-600" data-testid="assistant-assumptions">
       {assumptions.map((assumption, index) => <p key={`${assumption.description}-${index}`}>{chinese ? "理解：" : "Assumption: "}{assumption.description}{assumption.requiresConfirmation ? (chinese ? "（需要确认）" : " (confirmation required)") : ""}</p>)}
     </div> : null}
-    {canPlan ? <button type="button" data-testid="assistant-plan-intent" disabled={planning} onClick={onPlan} className="mt-2 inline-flex w-full items-center justify-center gap-1 rounded-md bg-blue-600 px-2 py-1.5 font-bold text-white disabled:bg-slate-300"><Sparkles size={12} />{planning ? (chinese ? "正在计算…" : "Planning…") : (chinese ? "生成调整方案" : "Generate adjustment")}</button> : null}
+    {canPlan ? <button type="button" data-testid="assistant-plan-intent" disabled={planning} onClick={onPlan} className="mt-2 inline-flex w-full items-center justify-center gap-1 rounded-md bg-blue-600 px-2 py-1.5 font-bold text-white disabled:bg-slate-300"><Sparkles size={12} />{planning ? (chinese ? "正在计算…" : "Planning…") : planningLabel}</button> : null}
   </article>;
 }
 
@@ -83,6 +84,9 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   const conversation = useDecisionAssistantStore((state) => state.conversation);
   const timeline = useDecisionAssistantStore((state) => state.timeline);
   const modelUnavailable = useDecisionAssistantStore((state) => state.modelUnavailable);
+  const planningContinuation = useDecisionAssistantStore((state) => state.planningContinuation);
+  const lastSubmittedInput = useDecisionAssistantStore((state) => state.lastSubmittedInput);
+  const contextualPrompt = useDecisionAssistantStore((state) => state.contextualPrompt);
   const setProposalInput = useDecisionAssistantStore((state) => state.setProposalInput);
   const setInterpreterMode = useDecisionAssistantStore((state) => state.setInterpreterMode);
   const restoreProposal = useDecisionAssistantStore((state) => state.restoreProposal);
@@ -238,8 +242,9 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   }
 
   function useBasicParser() {
+    if (lastSubmittedInput) setProposalInput(lastSubmittedInput);
     setInterpreterMode("basic");
-    void runGeneration();
+    queueMicrotask(() => void runGeneration());
   }
 
   const busy = proposalStatus === "calculating" || interactionStatus === "interpreting" || interactionStatus === "planning";
@@ -256,6 +261,13 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
 
   const latestAssistantRequestId = [...timeline].reverse().find((entry) => entry.kind === "assistant")?.requestId;
   const showExamples = !timeline.some((entry) => entry.kind === "user");
+  const composerPrompts = [...new Set([
+    ...(contextualPrompt ? [contextualPrompt.text] : []),
+    ...(showExamples ? examples : [])
+  ])].slice(0, 2);
+  const visibleProposalError = proposalError && !timeline.some((entry) => entry.kind === "error" && entry.content === proposalError)
+    ? proposalError
+    : undefined;
 
   return <section className="flex h-full min-h-0 flex-col bg-white" aria-label={chinese ? "智能助手" : "Decision assistant"} data-testid="decision-assistant-panel" data-assistant-state={assistantState}>
     <header className="flex shrink-0 items-center gap-1.5 border-b border-slate-200 px-3 py-2">
@@ -269,17 +281,17 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
     <div ref={timelineRef} className="relative min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-2" data-testid="assistant-conversation-timeline" onScroll={(event) => { const element = event.currentTarget; const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 72; timelineWasNearBottom.current = nearBottom; if (nearBottom) setNewMessageAvailable(false); }}>
       {timeline.length === 0 && insights.length === 0 ? <p className="rounded-lg bg-slate-50 p-3 text-[11px] leading-5 text-slate-600">{chinese ? "直接描述你对方案的疑问、感受或调整目标。我会先判断是在回答问题、解释分析，还是需要计算可执行方案。" : "Describe a question, concern, or design goal. I will determine whether to answer, explain, or calculate an executable plan."}</p> : null}
       {insightStatus === "calculating" ? <div role="status" className="flex items-center gap-1 rounded-md bg-blue-50 px-2 py-1.5 text-[10px] text-blue-700"><LoaderCircle size={12} className="animate-spin" />{chinese ? "正在分析布局" : "Analyzing layout"}</div> : null}
-      {insights.length > 0 ? <div className="space-y-2" data-testid="decision-insights">{insights.map((insight) => <article key={insight.insightId} className="mr-6 rounded-lg border border-blue-100 bg-blue-50 p-2" data-insight-severity={insight.severity}><div className="flex items-center gap-1 text-[11px] font-bold text-slate-800"><Lightbulb size={12} />{insight.title}</div><p className="mt-0.5 text-[10px] leading-4 text-slate-700">{insight.description}</p>{insight.suggestedIntent ? <button type="button" className="mt-1 text-[10px] font-bold text-blue-700 underline" onClick={() => { setProposalInput(insight.suggestedIntent ?? ""); document.getElementById("decision-requirement")?.focus(); }}>{insight.suggestedIntentMode === "analysis" ? (chinese ? "查看当前分析" : "View analysis") : (chinese ? "查看调整建议" : "View suggestion")}</button> : null}</article>)}</div> : null}
+      {insights.length > 0 ? <div className="space-y-2" data-testid="decision-insights">{insights.map((insight) => <article key={insight.insightId} className="mr-6 rounded-lg border border-blue-100 bg-blue-50 p-2" data-insight-severity={insight.severity}><div className="flex items-center gap-1 text-[11px] font-bold text-slate-800"><Lightbulb size={12} />{insight.title}</div><p className="mt-0.5 text-[10px] leading-4 text-slate-700">{insight.description}</p></article>)}</div> : null}
       {timeline.map((entry) => {
         if (entry.kind === "candidate" || entry.kind === "resumed-candidate") return entry.candidateId === candidateId && (activeCandidate || candidateId !== dismissedCompletionId) ? <div key={entry.entryId}><p className="mr-6 rounded-lg bg-blue-50 px-2.5 py-2 text-[11px] text-blue-900">{entry.content}</p><CandidateReview project={project} proposal={proposal} onDismissCompletion={() => setDismissedCompletionId(candidateId)} /></div> : null;
         if (entry.kind === "user") return <div key={entry.entryId} className="ml-8 rounded-lg bg-blue-600 px-2.5 py-2 text-[11px] leading-4 text-white" data-testid="assistant-user-message">{entry.content}</div>;
         if (entry.kind === "error") return <div key={entry.entryId} role="alert" className="mr-6 rounded-lg bg-rose-50 px-2.5 py-2 text-[11px] text-rose-700">{entry.content}</div>;
-        if (entry.kind === "assistant" && entry.requestId === latestAssistantRequestId && assistantResponse) return <AssistantResponseCard key={entry.entryId} response={assistantResponse} evidence={assistantEvidenceCatalog} onPlan={() => void continuePlanning()} planning={interactionStatus === "planning"} chinese={chinese} />;
+        if (entry.kind === "assistant" && entry.requestId === latestAssistantRequestId && assistantResponse) return <AssistantResponseCard key={entry.entryId} response={assistantResponse} evidence={assistantEvidenceCatalog} onPlan={() => void continuePlanning()} planning={interactionStatus === "planning"} planningLabel={planningContinuation?.ctaLabel} chinese={chinese} />;
         return <div key={entry.entryId} className="mr-6 rounded-lg bg-slate-100 px-2.5 py-2 text-[11px] leading-4 text-slate-700" data-testid="assistant-message">{entry.content}</div>;
       })}
-      {timeline.length === 0 && assistantResponse ? <AssistantResponseCard response={assistantResponse} evidence={assistantEvidenceCatalog} onPlan={() => void continuePlanning()} planning={interactionStatus === "planning"} chinese={chinese} /> : null}
+      {timeline.length === 0 && assistantResponse ? <AssistantResponseCard response={assistantResponse} evidence={assistantEvidenceCatalog} onPlan={() => void continuePlanning()} planning={interactionStatus === "planning"} planningLabel={planningContinuation?.ctaLabel} chinese={chinese} /> : null}
       {timeline.length === 0 && !assistantResponse && proposal ? <CandidateReview project={project} proposal={proposal} onDismissCompletion={() => setDismissedCompletionId(candidateId)} /> : null}
-      {proposalError || candidateError || insightError ? <div role="alert" className="rounded-md bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700">{candidateError ?? proposalError ?? insightError}</div> : null}
+      {visibleProposalError || candidateError || insightError ? <div role="alert" className="rounded-md bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700">{candidateError ?? visibleProposalError ?? insightError}</div> : null}
       {modelUnavailable && interpreterMode === "natural" ? <button type="button" data-testid="assistant-use-basic" onClick={useBasicParser} className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700">{chinese ? "使用基础解析" : "Use basic parser"}</button> : null}
       {showReplacementChoice && activeCandidate ? <div className="rounded-md border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-900" data-testid="candidate-replacement-choice"><p className="font-bold">{chinese ? "当前仍有未处理方案。你可以继续讨论；若要采用新规划，需要安全结束当前方案。" : "An option is still active. You may keep discussing it, or safely replace it with the new plan."}</p><div className="mt-2 flex gap-1.5"><button type="button" onClick={() => { resumeCandidateReview(); setShowReplacementChoice(false); }} className="flex-1 rounded bg-white px-2 py-1.5 font-bold ring-1 ring-amber-200">{chinese ? "继续处理" : "Continue"}</button><button type="button" onClick={replaceWithLatestProposal} className="flex-1 rounded bg-amber-600 px-2 py-1.5 font-bold text-white">{chinese ? "使用新方案" : "Use new plan"}</button></div></div> : null}
     </div>
@@ -287,7 +299,7 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
 
     <div className="sticky bottom-0 z-10 shrink-0 border-t border-slate-200 bg-white p-2.5" data-testid="assistant-composer">
       <textarea id="decision-requirement" data-testid="decision-requirement" maxLength={2000} value={proposalInput} onChange={(event) => setProposalInput(event.target.value)} placeholder={chinese ? "描述你的想法、问题或希望调整的空间，例如“中央区域有点拥挤，帮我优化一下”" : "Describe an idea, question, or desired spatial change."} className="min-h-16 w-full resize-y select-text rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs outline-none focus:border-blue-400" />
-      {showExamples ? <div className="mt-1.5 grid grid-cols-1 gap-1" data-testid="assistant-local-examples">{examples.slice(0, 2).map((example) => <button key={example} type="button" onClick={() => { setProposalInput(example); document.getElementById("decision-requirement")?.focus(); }} className="truncate rounded-full border border-slate-200 bg-white px-2 py-1 text-left text-[9px] text-slate-600 hover:border-blue-300 hover:text-blue-700">{example}</button>)}</div> : null}
+      {composerPrompts.length > 0 ? <div className="mt-1.5 grid grid-cols-1 gap-1" data-testid="assistant-local-examples">{composerPrompts.map((example) => <button key={example} type="button" onClick={() => { setProposalInput(example); document.getElementById("decision-requirement")?.focus(); }} className="truncate rounded-full border border-slate-200 bg-white px-2 py-1 text-left text-[9px] text-slate-600 hover:border-blue-300 hover:text-blue-700">{example}</button>)}</div> : null}
       <div className="mt-1.5 flex gap-1.5"><button type="button" data-testid="decision-generate" onClick={generate} disabled={busy} className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-blue-600 px-2 py-1.5 text-[11px] font-bold text-white disabled:bg-slate-300">{busy ? <LoaderCircle size={12} className="animate-spin" /> : <Send size={12} />}{busy ? (chinese ? interactionStatus === "planning" ? "正在计算…" : "正在理解…" : interactionStatus === "planning" ? "Planning…" : "Interpreting…") : (chinese ? "发送" : "Send")}</button>{busy ? <button type="button" data-testid="decision-cancel" onClick={cancelProposal} className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700"><XCircle size={12} />{chinese ? "取消" : "Cancel"}</button> : null}</div>
     </div>
   </section>;

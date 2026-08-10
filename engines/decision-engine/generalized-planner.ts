@@ -15,7 +15,8 @@ import type { PlacedSpaceUnit } from "@/domain/types";
 import { getPlacedGridCells, getRectFootprintCells, rotatePlacementAroundCenter } from "@/engines/grid-edit-engine";
 import { canonicalSerialize, fingerprintDecisionContext, fingerprintLayout, sha256Fingerprint } from "./fingerprint";
 import { analyzeDecisionFeasibility, groundDecisionIntent } from "./goal-grounder";
-import { resolveDecisionIntentTarget } from "./intent-target";
+import { resolveDecisionIntentTarget, type IntentTargetResolution } from "./intent-target";
+import type { DecisionFeasibility } from "./goal-grounder";
 import { metricCatalogEntry } from "./metric-catalog";
 import { parseDecisionProposal } from "./schema";
 
@@ -388,18 +389,37 @@ function materializeOptions(plans: EvaluatedPlan[]) {
   return { operations, options };
 }
 
+export type GroundedPlanningPreparation = {
+  goalSet: GroundedGoalSet;
+  feasibility: DecisionFeasibility;
+  targetResolution: IntentTargetResolution;
+};
+
+export async function prepareGroundedDecisionPlanning(input: {
+  context: DecisionContext;
+  intent: DecisionIntent;
+  sourceRequirement: string;
+}): Promise<GroundedPlanningPreparation> {
+  const goalSet = await groundDecisionIntent(input);
+  return {
+    goalSet,
+    feasibility: analyzeDecisionFeasibility(input.context, goalSet),
+    targetResolution: resolveDecisionIntentTarget(input.context, input.intent)
+  };
+}
+
 export async function generateGroundedDecisionProposal(input: {
   request: DecisionRequestEnvelope;
   intent: DecisionIntent;
   sourceRequirement: string;
+  preparation?: GroundedPlanningPreparation;
 }): Promise<DecisionProposal> {
   const { request, intent, sourceRequirement } = input;
   const context = request.input.context;
-  const goalSet = await groundDecisionIntent({ intent, context, sourceRequirement });
-  const feasibility = analyzeDecisionFeasibility(context, goalSet);
+  const preparation = input.preparation ?? await prepareGroundedDecisionPlanning({ intent, context, sourceRequirement });
+  const { goalSet, feasibility, targetResolution } = preparation;
   const layoutFingerprint = await fingerprintLayout(context);
   const contextFingerprint = await fingerprintDecisionContext(context);
-  const targetResolution = resolveDecisionIntentTarget(context, intent);
   const unresolvedConstraints = [...feasibility.issues];
   const issues: DecisionProposal["issues"] = feasibility.issues.map((message, index) => ({ issueId: `feasibility-${index + 1}`, kind: "infeasible", message }));
   if (targetResolution.clarification) {

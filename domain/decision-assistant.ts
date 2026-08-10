@@ -78,6 +78,10 @@ export type DecisionAssistantSemanticContext = {
     label: string;
     aliases: string[];
   }>;
+  spatialDirectionReference: {
+    northAngleDeg: number;
+    viewportTopCardinal: "north" | "northeast" | "east" | "southeast" | "south" | "southwest" | "west" | "northwest";
+  };
   evaluation: {
     overall?: { label: string; value: number; unit?: string; evidenceId: string };
     dimensions: Array<{ metricId: string; label: string; value: number; unit?: string; evidenceId: string }>;
@@ -179,7 +183,19 @@ export type DecisionAssistantApiSuccess = {
 
 export type DecisionAssistantApiFailure = {
   error: {
-    code: "unavailable" | "invalid_request" | "rate_limited" | "timeout" | "invalid_response";
+    code:
+      | "unavailable"
+      | "invalid_request"
+      | "missing_configuration"
+      | "authentication"
+      | "rate_limited"
+      | "timeout"
+      | "network"
+      | "service"
+      | "invalid_json"
+      | "schema_invalid"
+      | "repair_failed"
+      | "invalid_response";
     message: string;
   };
 };

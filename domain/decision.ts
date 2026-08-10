@@ -96,6 +96,13 @@ export type GroundedDecisionGoal = {
   sourceMeaning: string;
 };
 
+export type DecisionPlanningCoverage = {
+  metricId: string;
+  priority: "primary" | "secondary";
+  support: "actionable" | "analyze-only" | "unsupported";
+  reason?: string;
+};
+
 export type GroundedGoalSet = {
   goalSetId: string;
   primaryGoals: GroundedDecisionGoal[];
@@ -108,6 +115,7 @@ export type GroundedGoalSet = {
   preferredOperations: Array<"add" | "move" | "rotate" | "remove">;
   forbiddenOperations: Array<"add" | "move" | "rotate" | "remove">;
   assumptions: string[];
+  planningCoverage: DecisionPlanningCoverage[];
   sourceRequirement: string;
   metricCatalogRevision: string;
 };

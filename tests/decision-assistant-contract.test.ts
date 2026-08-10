@@ -138,4 +138,43 @@ describe("decision assistant contract", () => {
     });
     expect(validateAssistantDecisionSemantics(response, assistantRequestFixture())).toEqual(response);
   });
+
+  it("rejects a model region that conflicts with an explicit viewport-relative anchor", () => {
+    const request = assistantRequestFixture({
+      message: "帮我优化左下角的绿化率",
+      semanticContext: {
+        ...assistantRequestFixture().semanticContext,
+        regions: [
+          ...assistantRequestFixture().semanticContext.regions,
+          { regionId: "southwest", label: "西南侧", aliases: ["左下", "西南"] },
+          { regionId: "south", label: "南侧", aliases: ["南侧"] }
+        ]
+      }
+    });
+    const response = parseAssistantDecisionResponse({
+      type: "intent",
+      message: "优化南侧绿化率。",
+      executableRequested: true,
+      evidenceRefs: [],
+      claims: [],
+      assumptions: [],
+      intent: {
+        mode: "optimize",
+        goals: [{ metricId: "green-ratio", direction: "increase", priority: "primary", regionId: "south" }],
+        regionIds: ["south"],
+        referencedDisplayCodes: [],
+        protectedDisplayCodes: [],
+        forbiddenOperations: ["remove"],
+        preferredOperations: ["add"],
+        spaceUnitReferences: []
+      }
+    });
+    try {
+      validateAssistantDecisionSemantics(response, request);
+      throw new Error("expected spatial anchor validation to fail");
+    } catch (error) {
+      expect(error).toBeInstanceOf(DecisionAssistantValidationError);
+      expect((error as DecisionAssistantValidationError).issues).toContain("explicit spatial anchor conflicts with model region: southwest");
+    }
+  });
 });

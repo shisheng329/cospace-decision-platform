@@ -43,10 +43,12 @@ type DeepSeekPayload = {
 
 export class DecisionAssistantServiceError extends Error {
   constructor(
-    readonly code: "unavailable" | "rate_limited" | "timeout" | "invalid_response",
+    readonly code: "missing_configuration" | "authentication" | "rate_limited" | "timeout" | "network" | "service" | "invalid_json" | "schema_invalid" | "repair_failed" | "invalid_response",
     readonly stage: "request" | "response" | "validation",
     message: string,
-    readonly status?: number
+    readonly status?: number,
+    readonly attempt?: number,
+    readonly durationMs?: number
   ) {
     super(message);
     this.name = "DecisionAssistantServiceError";
@@ -138,7 +140,7 @@ async function interpretWithProfile(request: DecisionAssistantRequestEnvelope, p
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (options.signal?.aborted) throw options.signal.reason ?? new DOMException("Aborted", "AbortError");
     const remaining = totalBudgetMs - (now() - startedAt);
-    if (remaining <= 0) throw new DecisionAssistantServiceError("timeout", "request", "Decision assistant request exceeded its total budget");
+    if (remaining <= 0) throw new DecisionAssistantServiceError("timeout", "request", "Decision assistant request exceeded its total budget", undefined, attempt + 1, now() - startedAt);
     const attemptBudget = Math.max(1, attempt === 0 ? Math.min(firstAttemptMaxMs, remaining) : remaining);
     const attemptSignal = createAttemptSignal(options.signal, attemptBudget);
     try {
@@ -157,9 +159,10 @@ async function interpretWithProfile(request: DecisionAssistantRequestEnvelope, p
             repairIssues = ["the prior request was rate limited; return the complete JSON object"];
             continue;
           }
-          throw new DecisionAssistantServiceError("rate_limited", "request", "Decision assistant rate limit exceeded", response.status);
+          throw new DecisionAssistantServiceError("rate_limited", "request", "Decision assistant rate limit exceeded", response.status, attempt + 1, now() - startedAt);
         }
-        throw new DecisionAssistantServiceError("unavailable", "request", "Decision assistant service request failed", response.status);
+        if (response.status === 401 || response.status === 403) throw new DecisionAssistantServiceError("authentication", "request", "Decision assistant authentication failed", response.status, attempt + 1, now() - startedAt);
+        throw new DecisionAssistantServiceError("service", "request", "Decision assistant service request failed", response.status, attempt + 1, now() - startedAt);
       }
       const payload = await response.json() as DeepSeekPayload;
       const content = payload.choices?.[0]?.message?.content?.trim();
@@ -170,7 +173,7 @@ async function interpretWithProfile(request: DecisionAssistantRequestEnvelope, p
       } catch (error) {
         if (!(error instanceof DecisionAssistantValidationError) && !(error instanceof SyntaxError)) throw error;
         if (!profile.capabilities.supportsStructuredRepair) {
-          throw new DecisionAssistantServiceError("invalid_response", "validation", error.message);
+          throw new DecisionAssistantServiceError(error instanceof SyntaxError ? "invalid_json" : "schema_invalid", "validation", error.message, undefined, attempt + 1, now() - startedAt);
         }
         lastValidationError = error;
         repairIssues = compactRepairIssues(error);
@@ -178,26 +181,29 @@ async function interpretWithProfile(request: DecisionAssistantRequestEnvelope, p
     } catch (error) {
       if (attemptSignal.signal.aborted) {
         if (options.signal?.aborted) throw options.signal.reason ?? new DOMException("Aborted", "AbortError");
-        throw new DecisionAssistantServiceError("timeout", "request", "Decision assistant attempt timed out");
+        throw new DecisionAssistantServiceError("timeout", "request", "Decision assistant attempt timed out", undefined, attempt + 1, now() - startedAt);
       }
       if (error instanceof DecisionAssistantServiceError) throw error;
       if (error instanceof DecisionAssistantValidationError || error instanceof SyntaxError) {
         if (!profile.capabilities.supportsStructuredRepair) {
-          throw new DecisionAssistantServiceError("invalid_response", "validation", error.message);
+          throw new DecisionAssistantServiceError(error instanceof SyntaxError ? "invalid_json" : "schema_invalid", "validation", error.message, undefined, attempt + 1, now() - startedAt);
         }
         lastValidationError = error;
         repairIssues = compactRepairIssues(error);
       } else {
-        throw new DecisionAssistantServiceError("unavailable", "request", "Decision assistant service is unavailable");
+        throw new DecisionAssistantServiceError("network", "request", "Decision assistant service is unavailable", undefined, attempt + 1, now() - startedAt);
       }
     } finally {
       attemptSignal.cleanup();
     }
   }
   throw new DecisionAssistantServiceError(
-    "invalid_response",
+    "repair_failed",
     "validation",
-    lastValidationError instanceof Error ? lastValidationError.message : "Decision assistant returned an invalid response"
+    lastValidationError instanceof Error ? lastValidationError.message : "Decision assistant returned an invalid response",
+    undefined,
+    2,
+    now() - startedAt
   );
 }
 

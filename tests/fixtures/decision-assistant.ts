@@ -16,6 +16,7 @@ export function assistantRequestFixture(overrides: Partial<DecisionAssistantRequ
       selection: { displayCode: "A3", name: "学习与活动空间", category: "building" },
       references: [{ displayCode: "A3", name: "学习与活动空间", category: "building" }],
       regions: [{ regionId: "central", label: "中央区域", aliases: ["中间"] }],
+      spatialDirectionReference: { northAngleDeg: 0, viewportTopCardinal: "north" },
       evaluation: {
         overall: { label: "综合评分", value: 72, evidenceId: "ev_score_overall" },
         dimensions: [{ metricId: "spatial-efficiency", label: "空间效率", value: 55, evidenceId: "ev_dimension_spatial" }],

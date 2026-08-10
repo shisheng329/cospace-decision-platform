@@ -34,7 +34,7 @@ import { analyzeVisibilityProbe, createDefaultVisibilityProbe, validateVisibilit
 import { resolveGridSurface } from "@/engines/grid-surface-engine";
 import { LocalStorageAnalysisRepository, LocalStorageDesignRepository } from "@/repositories";
 import type { CoordinatedWorkingCommitResult } from "@/repositories/local-storage/LocalStorageDesignRepository";
-import { useDecisionAssistantStore } from "./decision-assistant-store";
+import { contextualPromptForTransaction, useDecisionAssistantStore } from "./decision-assistant-store";
 import type { AnalysisAuxiliaryVisibility, PrimaryAnalysisLayer } from "@/repositories";
 import { isEvaluationLayerAvailable } from "./Layers/layer-availability";
 import {
@@ -387,6 +387,7 @@ function persistWorkingRevisionAfterOperation(
 function triggerDecisionInsight(project: Project, beforePlacedUnits: PlacedSpaceUnit[], afterPlacedUnits: PlacedSpaceUnit[], transaction: LayoutTransaction, beforeRevisionId?: string, sourceRevisionId?: string) {
   const state = useStudioStore.getState();
   const revisionId = sourceRevisionId ?? state.workingRevisionId ?? `working-${project.id}`;
+  useDecisionAssistantStore.getState().setContextualPrompt(transaction.id, contextualPromptForTransaction(transaction));
   void useDecisionAssistantStore.getState().requestInsight(project, {
     beforePlacedUnits,
     afterPlacedUnits,
@@ -394,6 +395,7 @@ function triggerDecisionInsight(project: Project, beforePlacedUnits: PlacedSpace
     designId: state.activeLayoutId,
     beforeRevisionId,
     sourceRevisionId: revisionId,
+    triggerTransactionId: transaction.id,
     analysisState: {
       visibilityProbes: state.visibilityProbes,
       activeProbeId: state.activeProbeId,

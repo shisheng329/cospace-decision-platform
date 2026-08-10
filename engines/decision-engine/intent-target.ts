@@ -1,5 +1,6 @@
 import type { DecisionContext, IntentTargetAggregate, TargetRegionSnapshot } from "@/domain/decision";
 import type { DecisionIntent } from "@/domain/decision-assistant";
+import { cardinalDirectionLabel, resolveExplicitSpatialAnchor, type CardinalDirection } from "./spatial-direction";
 
 export type IntentTargetResolution = {
   aggregate?: IntentTargetAggregate;
@@ -24,20 +25,34 @@ function stableCells(cells: GridCell[]) {
     .sort((left, right) => left.row - right.row || left.col - right.col);
 }
 
-function directionCells(surfaces: GridCell[], direction: "北侧" | "南侧" | "东侧" | "西侧", northAngleDeg = 0) {
+function directionCells(surfaces: GridCell[], direction: CardinalDirection, northAngleDeg = 0) {
   if (surfaces.length === 0) return [];
   const centerRow = surfaces.reduce((sum, cell) => sum + cell.row, 0) / surfaces.length;
   const centerCol = surfaces.reduce((sum, cell) => sum + cell.col, 0) / surfaces.length;
   const radians = (northAngleDeg * Math.PI) / 180;
   const north = { row: -Math.cos(radians), col: Math.sin(radians) };
   const east = { row: Math.sin(radians), col: Math.cos(radians) };
-  const vector = direction === "北侧" ? north : direction === "南侧" ? { row: -north.row, col: -north.col } : direction === "东侧" ? east : { row: -east.row, col: -east.col };
-  const ranked = [...surfaces].sort((left, right) => {
-    const leftProjection = (left.row - centerRow) * vector.row + (left.col - centerCol) * vector.col;
-    const rightProjection = (right.row - centerRow) * vector.row + (right.col - centerCol) * vector.col;
-    return rightProjection - leftProjection || left.row - right.row || left.col - right.col;
-  });
-  return ranked.slice(0, Math.max(1, Math.ceil(surfaces.length / 3)));
+  const south = { row: -north.row, col: -north.col };
+  const west = { row: -east.row, col: -east.col };
+  const vector = ({
+    north,
+    northeast: { row: north.row + east.row, col: north.col + east.col },
+    east,
+    southeast: { row: south.row + east.row, col: south.col + east.col },
+    south,
+    southwest: { row: south.row + west.row, col: south.col + west.col },
+    west,
+    northwest: { row: north.row + west.row, col: north.col + west.col }
+  } satisfies Record<CardinalDirection, GridCell>)[direction];
+  const projected = surfaces.map((cell) => ({
+    cell,
+    value: (cell.row - centerRow) * vector.row + (cell.col - centerCol) * vector.col
+  }));
+  const min = Math.min(...projected.map((item) => item.value));
+  const max = Math.max(...projected.map((item) => item.value));
+  const selected = projected.filter((item) => item.value >= min + ((max - min) * 2) / 3).map((item) => item.cell);
+  if (selected.length > 0) return stableCells(selected);
+  return stableCells(projected.sort((left, right) => right.value - left.value || left.cell.row - right.cell.row || left.cell.col - right.cell.col).slice(0, 1).map((item) => item.cell));
 }
 
 function centralCells(surfaces: GridCell[]) {
@@ -98,7 +113,7 @@ function finish(context: DecisionContext, region: TargetRegionSnapshot): IntentT
 }
 
 export function resolveIntentTarget(context: DecisionContext, requirement: string): IntentTargetResolution {
-  const surfaces = stableCells(context.grid.surfaces.filter((cell) => cell.analysisEnabled && cell.surface !== "outside").map(({ row, col }) => ({ row, col })));
+  const surfaces = stableCells(context.grid.surfaces.filter((cell) => cell.surface !== "outside").map(({ row, col }) => ({ row, col })));
   const validKeys = new Set(surfaces.map((cell) => cellKey(cell.row, cell.col)));
   const named = [...(context.targetRegions ?? [])]
     .sort((left, right) => (left.source === right.source ? left.id.localeCompare(right.id) : left.source === "project" ? -1 : 1))
@@ -114,10 +129,13 @@ export function resolveIntentTarget(context: DecisionContext, requirement: strin
     return finish(context, { targetType: "central", label: "中央区域", source: "geometry", cells: centralCells(surfaces) });
   }
 
-  const direction = requirement.match(/[北南东西]侧/)?.[0] as "北侧" | "南侧" | "东侧" | "西侧" | undefined;
-  if (direction) {
-    if (surfaces.length === 0) return { cells: [], issueKind: "region_unavailable", clarification: `当前场地没有可用于${direction}分析的网格。` };
-    return finish(context, { targetType: "direction", label: direction, source: "geometry", cells: directionCells(surfaces, direction, context.grid.northAngleDeg) });
+  const explicitDirection = resolveExplicitSpatialAnchor(requirement, context.grid.northAngleDeg);
+  if (explicitDirection) {
+    const label = explicitDirection.source === "viewport-relative"
+      ? `${explicitDirection.matchedText}（${cardinalDirectionLabel(explicitDirection.cardinalDirection)}）`
+      : cardinalDirectionLabel(explicitDirection.cardinalDirection);
+    if (surfaces.length === 0) return { cells: [], issueKind: "region_unavailable", clarification: `当前场地没有可用于${label}分析的网格。` };
+    return finish(context, { targetType: "direction", label, source: "geometry", cells: directionCells(surfaces, explicitDirection.cardinalDirection, context.grid.northAngleDeg) });
   }
   if (requirement.includes("入口附近")) return { cells: [], issueKind: "clarification", clarification: "当前项目没有可信的入口数据，请指定入口网格或选择其他空间范围。" };
 
@@ -136,7 +154,7 @@ export function resolveIntentTarget(context: DecisionContext, requirement: strin
 }
 
 export function resolveDecisionIntentTarget(context: DecisionContext, intent: DecisionIntent): IntentTargetResolution {
-  const surfaces = stableCells(context.grid.surfaces.filter((cell) => cell.analysisEnabled && cell.surface !== "outside").map(({ row, col }) => ({ row, col })));
+  const surfaces = stableCells(context.grid.surfaces.filter((cell) => cell.surface !== "outside").map(({ row, col }) => ({ row, col })));
   const validKeys = new Set(surfaces.map((cell) => cellKey(cell.row, cell.col)));
   const requestedRegionId = intent.regionIds[0] ?? intent.goals.find((goal) => goal.regionId)?.regionId;
   if (requestedRegionId) {
@@ -152,11 +170,12 @@ export function resolveDecisionIntentTarget(context: DecisionContext, intent: De
       if (surfaces.length === 0) return { cells: [], issueKind: "region_unavailable", clarification: "当前场地没有可用于中央区域分析的网格。" };
       return finish(context, { targetType: "central", label: "中央区域", source: "geometry", cells: centralCells(surfaces) });
     }
-    const directions: Record<string, "北侧" | "南侧" | "东侧" | "西侧"> = { north: "北侧", south: "南侧", east: "东侧", west: "西侧" };
-    const direction = directions[requestedRegionId];
-    if (direction) {
-      if (surfaces.length === 0) return { cells: [], issueKind: "region_unavailable", clarification: `当前场地没有可用于${direction}分析的网格。` };
-      return finish(context, { targetType: "direction", label: direction, source: "geometry", cells: directionCells(surfaces, direction, context.grid.northAngleDeg) });
+    const directions = new Set<CardinalDirection>(["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"]);
+    if (directions.has(requestedRegionId as CardinalDirection)) {
+      const direction = requestedRegionId as CardinalDirection;
+      const label = cardinalDirectionLabel(direction);
+      if (surfaces.length === 0) return { cells: [], issueKind: "region_unavailable", clarification: `当前场地没有可用于${label}分析的网格。` };
+      return finish(context, { targetType: "direction", label, source: "geometry", cells: directionCells(surfaces, direction, context.grid.northAngleDeg) });
     }
     if (requestedRegionId === "entrance") return { cells: [], issueKind: "clarification", clarification: "当前项目没有可信的入口数据，请指定其他空间范围。" };
     const neighborhoodCode = requestedRegionId.startsWith("near-") ? requestedRegionId.slice(5).toLocaleUpperCase() : undefined;

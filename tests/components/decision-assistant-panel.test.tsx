@@ -25,6 +25,8 @@ describe("DecisionAssistantPanel", () => {
       interpreterMode: "natural", interactionStatus: "idle", assistantResponse: undefined,
       assistantEvidenceCatalog: [], conversation: [], timeline: [], retainedIntent: undefined,
       retainedIntentBaseline: undefined, retainedIntentRequirement: undefined,
+      planningContinuation: undefined, planningContinuationBaseline: undefined,
+      lastSubmittedInput: undefined, contextualPrompt: undefined,
       destructiveIntentState: undefined, modelUnavailable: false
     });
   });
@@ -74,14 +76,15 @@ describe("DecisionAssistantPanel", () => {
     expect(screen.queryByTestId("proposal-analysis")).not.toBeInTheDocument();
   });
 
-  it("uses the insight intent mode for the call-to-action label", () => {
-    useDecisionAssistantStore.setState({ insights: [{ insightId: "analysis-insight", severity: "info", title: "布局已更新", description: "已刷新", evidence: [], suggestedIntent: "检查新增单元影响", suggestedIntentMode: "analysis", relatedPlacementIds: [] }] });
-    const view = render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
-    expect(screen.getByRole("button", { name: "查看当前分析" })).toBeInTheDocument();
-    view.unmount();
-    useDecisionAssistantStore.setState({ insights: [{ insightId: "adjustment-insight", severity: "attention", title: "布局已移动", description: "已刷新", evidence: [], suggestedIntent: "改善移动后位置", suggestedIntentMode: "adjustment", relatedPlacementIds: [] }] });
+  it("projects one transaction-linked contextual prompt beside the composer", () => {
+    useDecisionAssistantStore.setState({
+      insights: [{ insightId: "analysis-insight", severity: "info", title: "布局已更新", description: "已刷新", evidence: [], suggestedIntent: "检查新增单元影响", suggestedIntentMode: "analysis", relatedPlacementIds: [] }],
+      contextualPrompt: { triggerTransactionId: "transaction-1", text: "检查新增单元影响" }
+    });
     render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
-    expect(screen.getByRole("button", { name: "查看调整建议" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "检查新增单元影响" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "查看当前分析" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("assistant-local-examples").querySelectorAll("button")).toHaveLength(2);
   });
 
   it("renders natural-language answer, clarification, retained-intent CTA, evidence, and local examples", () => {
@@ -106,7 +109,16 @@ describe("DecisionAssistantPanel", () => {
         evidenceRefs: [], claims: [], assumptions: [{ description: "中间指中央区域", requiresConfirmation: false }],
         intent: { mode: "optimize", goals: [], regionIds: ["central"], referencedDisplayCodes: [], protectedDisplayCodes: [], forbiddenOperations: ["remove"], preferredOperations: ["move"], spaceUnitReferences: [] }
       },
-      retainedIntent: { mode: "optimize", goals: [], regionIds: ["central"], referencedDisplayCodes: [], protectedDisplayCodes: [], forbiddenOperations: ["remove"], preferredOperations: ["move"], spaceUnitReferences: [] }
+      planningContinuation: {
+        continuationId: "planning-grounded-test",
+        intent: { mode: "optimize", goals: [], regionIds: ["central"], referencedDisplayCodes: [], protectedDisplayCodes: [], forbiddenOperations: ["remove"], preferredOperations: ["move"], spaceUnitReferences: [] },
+        sourceRequirement: "中间有点挤",
+        goalSet: {
+          goalSetId: "grounded-test", primaryGoals: [], secondaryGoals: [], hardConstraints: [], softConstraints: [], protectedDisplayCodes: [], allowedOperations: ["move"], preferredOperations: ["move"], forbiddenOperations: ["remove"], assumptions: [], planningCoverage: [{ metricId: "target-open-cell-ratio", priority: "primary", support: "actionable" }], sourceRequirement: "中间有点挤", metricCatalogRevision: "a".repeat(64)
+        },
+        feasibility: { feasible: true, allowedStrategies: ["move"], issues: [], alternatives: [] },
+        ctaLabel: "生成调整方案"
+      }
     });
     view.rerender(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
     expect(screen.getByTestId("assistant-response-intent")).toHaveTextContent("中央区域");

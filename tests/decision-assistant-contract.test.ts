@@ -9,6 +9,7 @@ import {
 import { DecisionInterpreterPromptV1, buildDecisionInterpreterMessages } from "@/engines/decision-engine/decision-interpreter-prompt";
 import { assistantRequestFixture } from "./fixtures/decision-assistant";
 import { DecisionAssistantSession } from "@/engines/decision-engine/assistant-session";
+import { applyMinimalClarificationPolicy } from "@/engines/decision-engine/semantic-policy";
 import { decisionContextFixture } from "./fixtures/decision-context";
 
 describe("decision assistant contract", () => {
@@ -137,6 +138,39 @@ describe("decision assistant contract", () => {
       }
     });
     expect(validateAssistantDecisionSemantics(response, assistantRequestFixture())).toEqual(response);
+  });
+
+  it("turns an unavailable formal object reference into a business clarification instead of a runtime validation failure", () => {
+    const base = assistantRequestFixture();
+    const request = assistantRequestFixture({
+      message: "不要动A3。",
+      semanticContext: {
+        ...base.semanticContext,
+        selection: undefined,
+        references: base.semanticContext.references.filter((reference) => reference.displayCode !== "A3")
+      }
+    });
+    const response = parseAssistantDecisionResponse({
+      type: "intent",
+      message: "我会保护A3。",
+      executableRequested: false,
+      evidenceRefs: [],
+      claims: [],
+      assumptions: [],
+      intent: {
+        mode: "optimize",
+        goals: [{ metricId: "relative-wind", direction: "increase", priority: "primary" }],
+        regionIds: [],
+        referencedDisplayCodes: [],
+        protectedDisplayCodes: ["A3"],
+        forbiddenOperations: ["remove"],
+        preferredOperations: ["move"],
+        spaceUnitReferences: []
+      }
+    });
+    const clarified = applyMinimalClarificationPolicy(response, request);
+    expect(clarified).toMatchObject({ type: "clarification", missingFields: ["displayCode"] });
+    expect(validateAssistantDecisionSemantics(clarified, request)).toEqual(clarified);
   });
 
   it("rejects a model region that conflicts with an explicit viewport-relative anchor", () => {

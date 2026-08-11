@@ -9,7 +9,7 @@ import type { DecisionProposal } from "@/domain/decision";
 import type { Project } from "@/domain/types";
 import { DecisionAssistantPanel } from "@/features/studio/DecisionAssistantPanel";
 import { CandidateReview } from "@/features/studio/CandidateReview";
-import { useDecisionAssistantStore } from "@/features/studio/decision-assistant-store";
+import { recoveryActionsForFailure, useDecisionAssistantStore } from "@/features/studio/decision-assistant-store";
 import { useStudioStore } from "@/features/studio/studio-store";
 import { JsonProjectRepository } from "@/repositories";
 
@@ -29,7 +29,7 @@ describe("DecisionAssistantPanel", () => {
       assistantEvidenceCatalog: [], conversation: [], timeline: [], retainedIntent: undefined,
       retainedIntentBaseline: undefined, retainedIntentRequirement: undefined,
       planningContinuation: undefined, planningContinuationBaseline: undefined,
-      failedTurn: undefined, contextualPrompt: undefined,
+      failedTurn: undefined, recoveryState: "idle", contextualPrompt: undefined,
       destructiveIntentState: undefined, modelUnavailable: false
     });
   });
@@ -191,7 +191,8 @@ describe("DecisionAssistantPanel", () => {
     useDecisionAssistantStore.setState({
       modelUnavailable: true,
       proposalError: "自然语言助手暂时不可用。",
-      failedTurn: { turnId: "turn-1", requestId: "request-1", message: "改善绿化", failureKind: "network" }
+      failedTurn: { turnId: "turn-1", requestId: "request-1", message: "改善绿化", failureKind: "network", recoveryState: "failed" },
+      recoveryState: "failed"
     });
     render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
     fireEvent.click(screen.getByRole("button", { name: "查看AI数据说明" }));
@@ -242,12 +243,39 @@ describe("DecisionAssistantPanel", () => {
 
   it("offers current-layout regeneration but no local fallback for stale context", () => {
     useDecisionAssistantStore.setState({
-      failedTurn: { turnId: "turn-stale", requestId: "request-stale", message: "改善绿化", failureKind: "stale_context" },
+      failedTurn: { turnId: "turn-stale", requestId: "request-stale", message: "改善绿化", failureKind: "stale_context", recoveryState: "stale" },
+      recoveryState: "stale",
       proposalError: "方案已更新，请重新生成建议。"
     });
     render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
     expect(screen.getByTestId("assistant-regenerate-current")).toBeInTheDocument();
     expect(screen.queryByTestId("assistant-use-basic")).not.toBeInTheDocument();
+  });
+
+  it("uses one recovery policy and disables both actions while the same Turn is recovering", () => {
+    expect(recoveryActionsForFailure({ turnId: "turn-network", requestId: "request-network", message: "改善绿化", failureKind: "network", recoveryState: "failed" })).toEqual(["retry", "local_fallback"]);
+    expect(recoveryActionsForFailure({ turnId: "turn-stale", requestId: "request-stale", message: "改善绿化", failureKind: "stale_context", recoveryState: "stale" })).toEqual(["regenerate_current"]);
+    expect(recoveryActionsForFailure({ turnId: "turn-invalid", requestId: "request-invalid", message: "改善绿化", failureKind: "invalid_request", recoveryState: "failed" })).toEqual([]);
+
+    useDecisionAssistantStore.setState({
+      failedTurn: { turnId: "turn-running", requestId: "request-running", message: "改善绿化", failureKind: "network", recoveryState: "retrying" },
+      recoveryState: "retrying",
+      proposalStatus: "calculating",
+      interactionStatus: "interpreting"
+    });
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    expect(screen.getByTestId("assistant-retry")).toBeDisabled();
+    expect(screen.getByTestId("assistant-use-basic")).toBeDisabled();
+  });
+
+  it("keeps an automatic DecisionInsight failure out of the conversation error area", () => {
+    useDecisionAssistantStore.setState({
+      insightStatus: "error",
+      insightError: "当前布局的反馈暂时不可用，请稍后重试。"
+    });
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    expect(screen.queryByText("当前布局的反馈暂时不可用，请稍后重试。")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("does not append a late error from a superseded request", async () => {

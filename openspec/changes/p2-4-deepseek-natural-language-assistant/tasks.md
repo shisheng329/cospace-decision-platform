@@ -72,4 +72,4 @@
 - [x] Distinguish CoSpace-local and upstream-provider rate limiting and add bounded development diagnostics for route and provider attempts.
 - [x] Move the existing 2D product compass into a Viewport-owned bottom-right safe overlay and hide it from unsupported free-camera modes.
 - [x] Add unit, component, route, and E2E regressions for fallback continuity, duplicate prevention, late request results, rate-limit provenance, and compact viewport geometry.
-- [ ] Complete the real-provider 12-turn stability matrix and preserve the evidence outside Git.
+- [x] Complete the real-provider 12-turn stability matrix and preserve the evidence outside Git.

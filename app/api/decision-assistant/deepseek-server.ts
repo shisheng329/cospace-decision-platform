@@ -23,6 +23,8 @@ export type DecisionProviderDiagnosticEvent = {
   status?: number;
   retryAfterMs?: number;
   failureKind?: "empty_content" | "invalid_json" | "schema_invalid";
+  validationIssueCategories?: string[];
+  validationIssueFields?: string[];
 };
 
 type InterpreterOptions = {
@@ -110,6 +112,34 @@ function compactRepairIssues(error: unknown) {
   return ["empty content"];
 }
 
+function diagnosticIssueCategories(error: unknown) {
+  if (error instanceof SyntaxError) return ["invalid_json"];
+  if (!(error instanceof DecisionAssistantValidationError)) return ["empty_content"];
+  return [...new Set(error.issues.map((issue) => {
+    if (issue.startsWith("unknown field")) return "unknown_field";
+    if (issue.startsWith("invalid type")) return "invalid_type";
+    if (issue.startsWith("invalid enum")) return "invalid_enum";
+    if (issue.startsWith("unknown evidenceId")) return "unknown_evidence";
+    if (issue.startsWith("unknown metricId")) return "unknown_metric";
+    if (issue.startsWith("unknown regionId")) return "unknown_region";
+    if (issue.startsWith("unknown displayCode")) return "unknown_display_code";
+    if (issue.startsWith("explicit metric anchor")) return "explicit_metric_anchor_conflict";
+    if (issue.startsWith("explicit spatial anchor")) return "explicit_spatial_anchor_conflict";
+    if (issue.startsWith("unsupported intent mode")) return "unsupported_intent_mode";
+    return "schema_constraint";
+  }))].slice(0, 12);
+}
+
+function diagnosticIssueFields(error: unknown) {
+  if (!(error instanceof DecisionAssistantValidationError)) return undefined;
+  const fields = error.issues.flatMap((issue) => {
+    const match = /^unknown field at ([a-zA-Z0-9_.]+): ([a-zA-Z0-9_, -]+)$/.exec(issue);
+    if (!match) return [];
+    return match[2].split(",").map((field) => `${match[1]}:${field.trim()}`).filter((field) => /^[a-zA-Z0-9_.:-]+$/.test(field));
+  });
+  return fields.length > 0 ? [...new Set(fields)].slice(0, 12) : undefined;
+}
+
 function completionEndpoint(baseUrl: string) {
   const normalized = baseUrl.replace(/\/+$/, "");
   return normalized.endsWith("/chat/completions") ? normalized : `${normalized}/chat/completions`;
@@ -184,7 +214,7 @@ async function interpretWithProfile(request: DecisionAssistantRequestEnvelope, p
       const payload = await response.json() as DeepSeekPayload;
       const content = payload.choices?.[0]?.message?.content?.trim();
       if (!content) {
-        options.onDiagnostic?.({ event: "validation_failed", attempt: attempt + 1, durationMs: now() - startedAt, failureKind: "empty_content" });
+        options.onDiagnostic?.({ event: "validation_failed", attempt: attempt + 1, durationMs: now() - startedAt, failureKind: "empty_content", validationIssueCategories: ["empty_content"] });
         throw new DecisionAssistantValidationError("Decision model returned empty content", ["empty content"]);
       }
       try {
@@ -194,7 +224,14 @@ async function interpretWithProfile(request: DecisionAssistantRequestEnvelope, p
         return validated;
       } catch (error) {
         if (!(error instanceof DecisionAssistantValidationError) && !(error instanceof SyntaxError)) throw error;
-        options.onDiagnostic?.({ event: "validation_failed", attempt: attempt + 1, durationMs: now() - startedAt, failureKind: error instanceof SyntaxError ? "invalid_json" : "schema_invalid" });
+        options.onDiagnostic?.({
+          event: "validation_failed",
+          attempt: attempt + 1,
+          durationMs: now() - startedAt,
+          failureKind: error instanceof SyntaxError ? "invalid_json" : "schema_invalid",
+          validationIssueCategories: diagnosticIssueCategories(error),
+          validationIssueFields: diagnosticIssueFields(error)
+        });
         if (!profile.capabilities.supportsStructuredRepair) {
           throw new DecisionAssistantServiceError(error instanceof SyntaxError ? "invalid_json" : "schema_invalid", "validation", error.message, undefined, attempt + 1, now() - startedAt);
         }

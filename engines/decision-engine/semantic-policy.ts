@@ -39,6 +39,23 @@ function inferSafeRegion(request: DecisionAssistantRequestEnvelope) {
 }
 
 export function applyMinimalClarificationPolicy(response: AssistantDecisionResponse, request: DecisionAssistantRequestEnvelope): AssistantDecisionResponse {
+  const draftIntent = response.type === "intent" ? response.intent : response.type === "clarification" ? response.intentDraft : undefined;
+  if (draftIntent) {
+    const availableCodes = new Set(request.semanticContext.references.map((reference) => reference.displayCode));
+    if (request.semanticContext.selection) availableCodes.add(request.semanticContext.selection.displayCode);
+    const unknownCodes = [...new Set([...draftIntent.referencedDisplayCodes, ...draftIntent.protectedDisplayCodes])]
+      .filter((code) => !availableCodes.has(code));
+    if (unknownCodes.length > 0) {
+      return {
+        type: "clarification",
+        message: request.semanticContext.locale === "zh"
+          ? `当前方案中没有正式对象 ${unknownCodes.join("、")}，请确认要引用的对象代号。`
+          : `The current design has no formal object ${unknownCodes.join(", ")}. Please confirm the object code.`,
+        missingFields: ["displayCode"],
+        assumptions: []
+      };
+    }
+  }
   if (response.type !== "clarification") return response;
   const inferredRegion = inferSafeRegion(request);
   const goal = inferredGoal(request);

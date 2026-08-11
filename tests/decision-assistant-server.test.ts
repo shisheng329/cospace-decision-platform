@@ -18,6 +18,7 @@ beforeEach(() => resetDecisionAssistantRouteStateForTests());
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   delete process.env.DEEPSEEK_API_KEY;
   delete process.env.DECISION_ASSISTANT_PROVIDER;
   delete process.env.DECISION_ASSISTANT_MODEL;
@@ -47,6 +48,27 @@ describe("DeepSeek decision interpreter", () => {
     expect(first.messages).not.toEqual(second.messages);
     expect(second.messages.at(-1).content).toContain("unknown field");
     expect(second.messages.at(-1).content).not.toContain("DecisionAssistantValidationError");
+  });
+
+  it("reports only compact validation categories and schema field names", async () => {
+    const diagnostics: Array<Record<string, unknown>> = [];
+    const provider = new OpenAICompatibleDecisionProvider({
+      providerId: "diagnostic",
+      modelId: "diagnostic-model",
+      baseUrl: "https://models.example.test/v1",
+      apiKey: "secret",
+      capabilities: { supportsJsonMode: true, supportsThinkingControl: false, supportsSystemPrompt: true, supportsStructuredRepair: true },
+      fetchImpl: vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(deepSeekResponse('{"type":"answer","message":"private model text","evidenceRefs":[],"claims":[],"reasoning":"private reasoning"}'))
+        .mockResolvedValueOnce(deepSeekResponse(validAnswer)),
+      onDiagnostic: (event) => diagnostics.push(event as unknown as Record<string, unknown>)
+    });
+    await expect(provider.interpretTurn(assistantRequestFixture())).resolves.toMatchObject({ type: "answer" });
+    const serialized = JSON.stringify(diagnostics);
+    expect(serialized).toContain("unknown_field");
+    expect(serialized).toContain("response:reasoning");
+    expect(serialized).not.toContain("private model text");
+    expect(serialized).not.toContain("private reasoning");
   });
 
   it("keeps generic OpenAI-compatible provider capabilities inside the adapter", async () => {
@@ -130,7 +152,7 @@ describe("decision assistant route", () => {
 
   it("identifies CoSpace local rate limiting separately from provider limiting", async () => {
     const body = JSON.stringify(assistantRequestFixture());
-    for (let index = 0; index < 10; index += 1) {
+    for (let index = 0; index < 30; index += 1) {
       const response = await POST(new Request("http://localhost/api/decision-assistant", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://localhost", "x-real-ip": "rate-test" }, body }));
       expect(response.status).toBe(503);
     }
@@ -140,5 +162,24 @@ describe("decision assistant route", () => {
     const failure = await limited.json();
     expect(failure).toMatchObject({ error: { code: "rate_limited", rateLimitSource: "local", message: "请求有些频繁，请稍后再试。" } });
     expect(failure.error.retryAfterMs).toBeGreaterThan(59_000);
+  });
+
+  it("records one browser Route and internal upstream attempts without logging the user message", async () => {
+    process.env.DEEPSEEK_API_KEY = "server-secret";
+    vi.stubEnv("NODE_ENV", "development");
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => deepSeekResponse(validAnswer)));
+    const body = JSON.stringify(assistantRequestFixture({ message: "private route message" }));
+    const response = await POST(new Request("http://localhost/api/decision-assistant", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "http://localhost", "x-real-ip": "diagnostic-count" },
+      body
+    }));
+    expect(response.status).toBe(200);
+    const serialized = JSON.stringify(info.mock.calls);
+    expect(serialized).toContain("routeRequestsInLast60s");
+    expect(serialized).toContain("upstreamAttemptsInLast60s");
+    expect(serialized).toContain("repairAttemptsInLast60s");
+    expect(serialized).not.toContain("private route message");
   });
 });

@@ -8,9 +8,11 @@ export const runtime = "nodejs";
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_CONCURRENT_REQUESTS = 4;
 const RATE_WINDOW_MS = 60_000;
-const RATE_LIMIT = 10;
+const RATE_LIMIT = 30;
 let activeRequests = 0;
 const requestTimesByClient = new Map<string, number[]>();
+const upstreamAttemptTimesByClient = new Map<string, number[]>();
+const repairAttemptTimesByClient = new Map<string, number[]>();
 
 function jsonFailure(
   code: DecisionAssistantApiFailure["error"]["code"],
@@ -44,6 +46,19 @@ function takeRateLimitSlot(key: string, now: number) {
   return { allowed: true, requestsInLast60s: recent.length, retryAfterMs: undefined };
 }
 
+function recordRollingEvent(store: Map<string, number[]>, key: string, now: number) {
+  const recent = (store.get(key) ?? []).filter((time) => now - time < RATE_WINDOW_MS);
+  recent.push(now);
+  store.set(key, recent);
+  return recent.length;
+}
+
+function rollingEventCount(store: Map<string, number[]>, key: string, now: number) {
+  const recent = (store.get(key) ?? []).filter((time) => now - time < RATE_WINDOW_MS);
+  store.set(key, recent);
+  return recent.length;
+}
+
 function reportLifecycle(event: string, metadata: Record<string, unknown>) {
   if (process.env.NODE_ENV !== "development") return;
   console.info("[decision-assistant-lifecycle]", { event, ...metadata });
@@ -75,6 +90,7 @@ export async function POST(request: Request) {
   if (activeRequests >= MAX_CONCURRENT_REQUESTS) return jsonFailure("rate_limited", "请求有些频繁，请稍后再试。", 429, { rateLimitSource: "local", retryAfterMs: 1000 });
 
   let requestId: string | undefined;
+  let lifecycleBase: Record<string, unknown> | undefined;
   activeRequests += 1;
   try {
     const bodyText = await request.text();
@@ -82,16 +98,21 @@ export async function POST(request: Request) {
     if (bodyBytes > MAX_BODY_BYTES) return jsonFailure("invalid_request", "请求内容过长。", 413);
     const parsed = parseDecisionAssistantRequest(JSON.parse(bodyText));
     requestId = parsed.requestId;
-    const routeRate = takeRateLimitSlot(clientKey(request), Date.now());
+    const key = clientKey(request);
+    const now = Date.now();
+    const routeRate = takeRateLimitSlot(key, now);
     const turnIndex = Math.floor(parsed.recentConversation.length / 2) + 1;
-    const lifecycleBase = {
+    lifecycleBase = {
       requestId,
       turnId: parsed.turnId,
       recoveryOfRequestId: parsed.recoveryOfRequestId,
       turnIndex,
       bodyBytes,
       historyMessageCount: parsed.recentConversation.length,
+      historyCharacterCount: parsed.recentConversation.reduce((total, message) => total + message.content.length, 0),
       routeRequestsInLast60s: routeRate.requestsInLast60s,
+      upstreamAttemptsInLast60s: rollingEventCount(upstreamAttemptTimesByClient, key, now),
+      repairAttemptsInLast60s: rollingEventCount(repairAttemptTimesByClient, key, now),
       providerId: process.env.DECISION_ASSISTANT_PROVIDER?.trim() || "deepseek",
       modelId: process.env.DECISION_ASSISTANT_MODEL?.trim() || "deepseek-v4-flash"
     };
@@ -100,7 +121,16 @@ export async function POST(request: Request) {
       reportLifecycle("route_rate_limited", { ...lifecycleBase, rateLimitSource: "local", retryAfterMs: routeRate.retryAfterMs });
       return jsonFailure("rate_limited", "请求有些频繁，请稍后再试。", 429, { rateLimitSource: "local", retryAfterMs: routeRate.retryAfterMs });
     }
-    const provider = createConfiguredDecisionProvider(process.env, (event) => reportLifecycle("provider", { ...lifecycleBase, ...event }));
+    const provider = createConfiguredDecisionProvider(process.env, (event) => {
+      const eventAt = Date.now();
+      const upstreamAttemptsInLast60s = event.event === "attempt_start"
+        ? recordRollingEvent(upstreamAttemptTimesByClient, key, eventAt)
+        : rollingEventCount(upstreamAttemptTimesByClient, key, eventAt);
+      const repairAttemptsInLast60s = event.event === "attempt_start" && event.attempt > 1
+        ? recordRollingEvent(repairAttemptTimesByClient, key, eventAt)
+        : rollingEventCount(repairAttemptTimesByClient, key, eventAt);
+      reportLifecycle("provider", { ...lifecycleBase, ...event, upstreamAttemptsInLast60s, repairAttemptsInLast60s });
+    });
     if (!provider) {
       const error = new DecisionAssistantServiceError("missing_configuration", "request", "Missing server configuration");
       reportFailure(error, requestId);
@@ -110,6 +140,16 @@ export async function POST(request: Request) {
     reportLifecycle("route_success", lifecycleBase);
     return NextResponse.json<DecisionAssistantApiSuccess>({ requestId, promptVersion: decisionInterpreterRuntime.promptVersion, response });
   } catch (error) {
+    if (lifecycleBase) {
+      reportLifecycle("route_failure", {
+        ...lifecycleBase,
+        failureKind: error instanceof DecisionAssistantServiceError ? error.code : error instanceof DecisionAssistantValidationError ? "invalid_request" : "unavailable",
+        stage: error instanceof DecisionAssistantServiceError ? error.stage : "request",
+        status: error instanceof DecisionAssistantServiceError ? error.status : undefined,
+        rateLimitSource: error instanceof DecisionAssistantServiceError ? error.rateLimitSource : undefined,
+        retryAfterMs: error instanceof DecisionAssistantServiceError ? error.retryAfterMs : undefined
+      });
+    }
     reportFailure(error, requestId);
     if (error instanceof SyntaxError || error instanceof DecisionAssistantValidationError) return jsonFailure("invalid_request", "请求内容无效。", 400);
     if (error instanceof DecisionAssistantServiceError) {
@@ -130,4 +170,6 @@ export async function POST(request: Request) {
 export function resetDecisionAssistantRouteStateForTests() {
   activeRequests = 0;
   requestTimesByClient.clear();
+  upstreamAttemptTimesByClient.clear();
+  repairAttemptTimesByClient.clear();
 }

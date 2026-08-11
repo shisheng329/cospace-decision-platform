@@ -11,7 +11,7 @@ import { LocalDeterministicResponseComposer } from "@/engines/decision-engine/re
 import { getPlacementDisplayCode } from "@/engines/placement-code-engine";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { CandidateReview } from "./CandidateReview";
-import { canFallbackToLocal, useDecisionAssistantStore } from "./decision-assistant-store";
+import { recoveryActionsForFailure, useDecisionAssistantStore } from "./decision-assistant-store";
 import { useStudioStore } from "./studio-store";
 
 const responseComposer = new LocalDeterministicResponseComposer();
@@ -72,7 +72,6 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   const ensureWorkingRevision = useStudioStore((state) => state.ensureWorkingRevision);
   const insights = useDecisionAssistantStore((state) => state.insights);
   const insightStatus = useDecisionAssistantStore((state) => state.insightStatus);
-  const insightError = useDecisionAssistantStore((state) => state.insightError);
   const proposalInput = useDecisionAssistantStore((state) => state.proposalInput);
   const proposal = useDecisionAssistantStore((state) => state.proposal);
   const proposalStatus = useDecisionAssistantStore((state) => state.proposalStatus);
@@ -83,6 +82,7 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   const conversation = useDecisionAssistantStore((state) => state.conversation);
   const timeline = useDecisionAssistantStore((state) => state.timeline);
   const failedTurn = useDecisionAssistantStore((state) => state.failedTurn);
+  const recoveryState = useDecisionAssistantStore((state) => state.recoveryState);
   const planningContinuation = useDecisionAssistantStore((state) => state.planningContinuation);
   const contextualPrompt = useDecisionAssistantStore((state) => state.contextualPrompt);
   const setProposalInput = useDecisionAssistantStore((state) => state.setProposalInput);
@@ -254,7 +254,7 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
     ? "candidate-review"
     : busy
       ? interactionStatus
-      : proposalStatus === "error" || insightStatus === "error"
+      : proposalStatus === "error"
         ? "error"
         : assistantResponse?.type
           ?? (proposal?.operations.length === 0
@@ -267,7 +267,9 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
     ...(contextualPrompt ? [contextualPrompt.text] : []),
     ...(showExamples ? examples : [])
   ])].slice(0, 2);
-  const visibleProposalError = proposalError && !timeline.some((entry) => entry.kind === "error" && entry.content === proposalError)
+  const recoveryActions = recoveryActionsForFailure(failedTurn);
+  const recoveryRunning = recoveryState === "retrying" || recoveryState === "local_fallback_running";
+  const visibleProposalError = !failedTurn && proposalError && !timeline.some((entry) => entry.kind === "error" && entry.content === proposalError)
     ? proposalError
     : undefined;
 
@@ -292,10 +294,10 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
       })}
       {timeline.length === 0 && assistantResponse ? <AssistantResponseCard response={assistantResponse} evidence={assistantEvidenceCatalog} onPlan={() => void continuePlanning()} planning={interactionStatus === "planning"} planningLabel={planningContinuation?.ctaLabel} chinese={chinese} /> : null}
       {timeline.length === 0 && !assistantResponse && proposal ? <CandidateReview project={project} proposal={proposal} onDismissCompletion={() => setDismissedCompletionId(candidateId)} /> : null}
-      {visibleProposalError || candidateError || insightError ? <div role="alert" className="rounded-md bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700">{candidateError ?? visibleProposalError ?? insightError}</div> : null}
-      {failedTurn ? <div className="flex gap-1.5" data-testid="assistant-recovery-actions">
-        <button type="button" data-testid={failedTurn.failureKind === "stale_context" ? "assistant-regenerate-current" : "assistant-retry"} onClick={() => void recoverFailedTurn("remote")} className="flex-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700">{failedTurn.failureKind === "stale_context" ? (chinese ? "基于最新方案重新生成" : "Regenerate from current layout") : (chinese ? "重试" : "Retry")}</button>
-        {canFallbackToLocal(failedTurn.failureKind) ? <button type="button" data-testid="assistant-use-basic" onClick={() => void recoverFailedTurn("local")} className="flex-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700">{chinese ? "使用基础解析" : "Use basic parser"}</button> : null}
+      {visibleProposalError || candidateError ? <div role="alert" className="rounded-md bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700">{candidateError ?? visibleProposalError}</div> : null}
+      {failedTurn && recoveryActions.length > 0 ? <div className="flex gap-1.5" data-testid="assistant-recovery-actions" data-recovery-state={recoveryState}>
+        {recoveryActions.includes("retry") || recoveryActions.includes("regenerate_current") ? <button type="button" disabled={busy || recoveryRunning} data-testid={recoveryActions.includes("regenerate_current") ? "assistant-regenerate-current" : "assistant-retry"} onClick={() => void recoverFailedTurn("remote")} className="flex-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700 disabled:bg-slate-100 disabled:text-slate-400">{recoveryRunning ? (chinese ? "正在恢复…" : "Recovering…") : recoveryActions.includes("regenerate_current") ? (chinese ? "基于最新方案重新生成" : "Regenerate from current layout") : (chinese ? "重试" : "Retry")}</button> : null}
+        {recoveryActions.includes("local_fallback") ? <button type="button" disabled={busy || recoveryRunning} data-testid="assistant-use-basic" onClick={() => void recoverFailedTurn("local")} className="flex-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700 disabled:bg-slate-100 disabled:text-slate-400">{recoveryRunning ? (chinese ? "正在恢复…" : "Recovering…") : (chinese ? "使用基础解析" : "Use basic parser")}</button> : null}
       </div> : null}
       {showReplacementChoice && activeCandidate ? <div className="rounded-md border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-900" data-testid="candidate-replacement-choice"><p className="font-bold">{chinese ? "当前仍有未处理方案。你可以继续讨论；若要采用新规划，需要安全结束当前方案。" : "An option is still active. You may keep discussing it, or safely replace it with the new plan."}</p><div className="mt-2 flex gap-1.5"><button type="button" onClick={() => { resumeCandidateReview(); setShowReplacementChoice(false); }} className="flex-1 rounded bg-white px-2 py-1.5 font-bold ring-1 ring-amber-200">{chinese ? "继续处理" : "Continue"}</button><button type="button" onClick={replaceWithLatestProposal} className="flex-1 rounded bg-amber-600 px-2 py-1.5 font-bold text-white">{chinese ? "使用新方案" : "Use new plan"}</button></div></div> : null}
     </div>

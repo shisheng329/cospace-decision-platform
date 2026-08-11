@@ -159,6 +159,66 @@ test("recovers one failed turn with local parsing and returns the next turn to t
   await expect(page.getByText("基础模式", { exact: true })).toHaveCount(0);
 });
 
+test("retries the same User Turn with a new request identity and resolves its failure presentation", async ({ page }) => {
+  const requests: Array<{ turnId: string; requestId: string; recoveryOfRequestId?: string }> = [];
+  await page.route("**/api/decision-assistant", async (route) => {
+    const request = JSON.parse(route.request().postData() ?? "{}") as { turnId: string; requestId: string; recoveryOfRequestId?: string };
+    requests.push(request);
+    if (requests.length === 1) {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ error: { code: "repair_failed", message: "自然语言助手暂时不可用。" } }) });
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await mockAssistant(route, "answer");
+  });
+
+  await page.getByTestId("decision-requirement").fill("绿化情况怎么样？");
+  await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("assistant-retry")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("assistant-user-message")).toHaveCount(1);
+
+  await page.getByTestId("assistant-retry").click();
+  await expect(page.getByTestId("assistant-retry")).toBeDisabled();
+  await expect(page.getByTestId("assistant-response-answer")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("assistant-user-message")).toHaveCount(1);
+  await expect(page.getByText("自然语言助手暂时不可用。", { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId("assistant-recovery-actions")).toHaveCount(0);
+  expect(requests).toHaveLength(2);
+  expect(requests[1]?.turnId).toBe(requests[0]?.turnId);
+  expect(requests[1]?.requestId).not.toBe(requests[0]?.requestId);
+  expect(requests[1]?.recoveryOfRequestId).toBe(requests[0]?.requestId);
+});
+
+test("regenerates a stale failed Turn from the latest layout baseline", async ({ page }) => {
+  const requests: Array<{ turnId: string; requestId: string; workingRevisionId: string; contextFingerprint: string; recoveryOfRequestId?: string }> = [];
+  await page.route("**/api/decision-assistant", async (route) => {
+    const request = route.request().postDataJSON() as (typeof requests)[number];
+    requests.push(request);
+    if (requests.length === 1) {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ error: { code: "network", message: "自然语言助手暂时不可用。" } }) });
+      return;
+    }
+    await mockAssistant(route, "answer");
+  });
+
+  await page.getByTestId("decision-requirement").fill("分析当前绿化情况");
+  await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("assistant-use-basic")).toBeVisible({ timeout: 30_000 });
+  await placeFirstUnit(page);
+  await expect(page.getByTestId("assistant-regenerate-current")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("assistant-use-basic")).toHaveCount(0);
+
+  await page.getByTestId("assistant-regenerate-current").click();
+  await expect(page.getByTestId("assistant-response-answer")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("assistant-user-message")).toHaveCount(1);
+  expect(requests).toHaveLength(2);
+  expect(requests[1]?.turnId).toBe(requests[0]?.turnId);
+  expect(requests[1]?.requestId).not.toBe(requests[0]?.requestId);
+  expect(requests[1]?.recoveryOfRequestId).toBe(requests[0]?.requestId);
+  expect(requests[1]?.workingRevisionId).not.toBe(requests[0]?.workingRevisionId);
+  expect(requests[1]?.contextFingerprint).not.toBe(requests[0]?.contextFingerprint);
+});
+
 test("keeps the 2D compass in the viewport bottom-right safe overlay at 1280 by 620", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 620 });
   const overlay = page.getByTestId("viewport-bottom-right-overlays");
@@ -226,7 +286,7 @@ test("discards a model response when the formal layout changes during interpreta
   await page.getByTestId("decision-requirement").fill("中间有点挤");
   await page.getByTestId("decision-generate").click();
   await placeFirstUnit(page);
-  await expect(page.getByText("方案已更新，请重新生成建议。", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("方案已更新，请基于最新方案重新生成。", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("candidate-review")).toHaveCount(0);
 });
 
@@ -238,7 +298,7 @@ test("guards a retained planning CTA when the layout changes before it is used",
   await expect(page.getByTestId("assistant-plan-intent")).toBeVisible({ timeout: 30_000 });
   await placeFirstUnit(page);
   await page.getByTestId("assistant-plan-intent").click();
-  await expect(page.getByText("方案已更新，请重新生成建议。", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("方案已更新，请基于最新方案重新生成。", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("candidate-review")).toHaveCount(0);
   expect(apiCalls).toBe(1);
 });

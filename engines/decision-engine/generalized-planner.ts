@@ -442,15 +442,33 @@ export type GroundedPlanningPreparation = {
   targetResolution: IntentTargetResolution;
 };
 
+export class DecisionPlanningStageError extends Error {
+  constructor(readonly stage: "grounding" | "feasibility" | "planning", options?: { cause?: unknown }) {
+    super(`DECISION_${stage.toUpperCase()}_FAILED`, options);
+    this.name = "DecisionPlanningStageError";
+  }
+}
+
 export async function prepareGroundedDecisionPlanning(input: {
   context: DecisionContext;
   intent: DecisionIntent;
   sourceRequirement: string;
 }): Promise<GroundedPlanningPreparation> {
-  const goalSet = await groundDecisionIntent(input);
+  let goalSet: GroundedGoalSet;
+  try {
+    goalSet = await groundDecisionIntent(input);
+  } catch (error) {
+    throw new DecisionPlanningStageError("grounding", { cause: error });
+  }
+  let feasibility: DecisionFeasibility;
+  try {
+    feasibility = analyzeDecisionFeasibility(input.context, goalSet);
+  } catch (error) {
+    throw new DecisionPlanningStageError("feasibility", { cause: error });
+  }
   return {
     goalSet,
-    feasibility: analyzeDecisionFeasibility(input.context, goalSet),
+    feasibility,
     targetResolution: resolveDecisionIntentTarget(input.context, input.intent)
   };
 }

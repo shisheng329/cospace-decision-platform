@@ -11,6 +11,8 @@ import { routeLocalConversationTurn, type LocalCandidateConversationSummary } fr
 import { hasConfirmedDestructiveIntent, updateDestructiveIntentState } from "./conversation-policy";
 import { decisionScoreDeltas } from "./metric-evaluation";
 import type { DecisionFeasibility } from "./goal-grounder";
+import { DecisionPlanningStageError } from "./generalized-planner";
+import { runtimeError } from "./runtime-error";
 
 export type DecisionAssistantRequestIdentity = Pick<DecisionAssistantRequestEnvelope, "projectId" | "designId" | "workingRevisionId" | "contextFingerprint" | "requestId">;
 
@@ -100,7 +102,13 @@ export class DecisionAssistantSession {
       return { response: destructiveClarification(response), destructiveIntentState };
     }
     if (!response.executableRequested || response.assumptions.some((assumption) => assumption.requiresConfirmation)) {
-      const preparation = await this.planner.prepare(input.plannerRequest.input.context, response.intent, input.assistantRequest.message);
+      let preparation;
+      try {
+        preparation = await this.planner.prepare(input.plannerRequest.input.context, response.intent, input.assistantRequest.message);
+      } catch (error) {
+        const stage = error instanceof DecisionPlanningStageError ? error.stage : "grounding";
+        throw runtimeError(stage, `runtime_${stage}`, baseline, { cause: error });
+      }
       const actionable = preparation.feasibility.feasible;
       const partial = preparation.goalSet.planningCoverage.some((item) => item.support !== "actionable");
       return {
@@ -117,7 +125,13 @@ export class DecisionAssistantSession {
         destructiveIntentState
       };
     }
-    const proposal = await this.planner.generate(input.plannerRequest, response.intent, input.assistantRequest.message);
+    let proposal: DecisionProposal;
+    try {
+      proposal = await this.planner.generate(input.plannerRequest, response.intent, input.assistantRequest.message);
+    } catch (error) {
+      const stage = error instanceof DecisionPlanningStageError ? error.stage : "planning";
+      throw runtimeError(stage, `runtime_${stage}`, baseline, { cause: error });
+    }
     if (!sameIdentity(baseline, input.getCurrentIdentity())) throw new DecisionAssistantStaleError();
     return { response, proposal, destructiveIntentState };
   }
@@ -130,7 +144,13 @@ export class DecisionAssistantSession {
     getCurrentIdentity: () => DecisionAssistantRequestIdentity | undefined;
   }) {
     if (!sameIdentity(input.baseline, input.getCurrentIdentity())) throw new DecisionAssistantStaleError();
-    const proposal = await this.planner.generate(input.plannerRequest, input.intent, input.sourceRequirement);
+    let proposal: DecisionProposal;
+    try {
+      proposal = await this.planner.generate(input.plannerRequest, input.intent, input.sourceRequirement);
+    } catch (error) {
+      const stage = error instanceof DecisionPlanningStageError ? error.stage : "planning";
+      throw runtimeError(stage, `runtime_${stage}`, input.baseline, { cause: error });
+    }
     if (!sameIdentity(input.baseline, input.getCurrentIdentity())) throw new DecisionAssistantStaleError();
     return proposal;
   }
@@ -142,12 +162,18 @@ export class DecisionAssistantSession {
     getCurrentIdentity: () => DecisionAssistantRequestIdentity | undefined;
   }) {
     if (!sameIdentity(input.baseline, input.getCurrentIdentity())) throw new DecisionAssistantStaleError();
-    const preparation = await this.planner.prepare(
-      input.plannerRequest.input.context,
-      input.continuation.intent,
-      input.continuation.sourceRequirement
-    );
-    const proposal = await this.planner.generate(input.plannerRequest, input.continuation.intent, input.continuation.sourceRequirement, preparation);
+    let proposal: DecisionProposal;
+    try {
+      const preparation = await this.planner.prepare(
+        input.plannerRequest.input.context,
+        input.continuation.intent,
+        input.continuation.sourceRequirement
+      );
+      proposal = await this.planner.generate(input.plannerRequest, input.continuation.intent, input.continuation.sourceRequirement, preparation);
+    } catch (error) {
+      const stage = error instanceof DecisionPlanningStageError ? error.stage : "planning";
+      throw runtimeError(stage, `runtime_${stage}`, input.baseline, { cause: error });
+    }
     if (!sameIdentity(input.baseline, input.getCurrentIdentity())) throw new DecisionAssistantStaleError();
     return proposal;
   }

@@ -5,7 +5,6 @@ import type { DecisionContextBundle, DecisionInsight, DecisionProposal, Decision
 import type {
   AssistantDecisionResponse,
   AssistantLocale,
-  DecisionAssistantApiFailure,
   DecisionAssistantRequestEnvelope,
   DecisionAssistantTimelineEntry,
   DecisionConversationMessage,
@@ -23,7 +22,15 @@ import { LocalDecisionProvider, normalizeRequirement } from "@/engines/decision-
 import { getDecisionCryptoReadiness } from "@/engines/decision-engine/fingerprint";
 import { applyLayoutTransaction, createLayoutTransaction } from "@/engines/layout-operation-engine";
 import { buildDecisionAssistantSemanticContext } from "@/engines/decision-engine/semantic-context";
-import { RemoteDecisionLanguageInterpreter, DecisionLanguageInterpreterError } from "@/engines/decision-engine/language-interpreter";
+import { RemoteDecisionLanguageInterpreter } from "@/engines/decision-engine/language-interpreter";
+import {
+  classifyRuntimeError,
+  DecisionAssistantRuntimeError,
+  projectFailureKind,
+  runtimeError,
+  type AssistantFailureKind,
+  type DecisionAssistantRuntimeErrorSnapshot
+} from "@/engines/decision-engine/runtime-error";
 import {
   DecisionAssistantSession,
   DecisionAssistantStaleError,
@@ -66,8 +73,6 @@ type ProposalRequestInput = {
   isCurrent?: () => boolean;
 };
 
-export type AssistantFailureKind = DecisionAssistantApiFailure["error"]["code"] | "stale_context";
-
 export type TurnRecoveryState =
   | "idle"
   | "requesting"
@@ -87,6 +92,8 @@ export type FailedAssistantTurn = {
   requestId: string;
   message: string;
   failureKind: AssistantFailureKind;
+  /** Present for all new failures. Missing only while reading a pre-stage-aware session snapshot. */
+  runtimeError?: DecisionAssistantRuntimeErrorSnapshot;
   recoveryState: Extract<TurnRecoveryState, "failed" | "retrying" | "local_fallback_running" | "stale">;
   baseline?: AssistantRecoveryBaseline;
 };
@@ -114,9 +121,14 @@ const LOCAL_FALLBACK_FAILURES = new Set<AssistantFailureKind>([
 
 export function recoveryActionsForFailure(snapshot?: FailedAssistantTurn): AssistantRecoveryAction[] {
   if (!snapshot) return [];
-  if (snapshot.failureKind === "stale_context") return ["regenerate_current"];
-  if (snapshot.failureKind === "invalid_request") return [];
-  return LOCAL_FALLBACK_FAILURES.has(snapshot.failureKind) ? ["retry", "local_fallback"] : ["retry"];
+  const recoverability = snapshot.runtimeError?.recoverability
+    ?? (snapshot.failureKind === "stale_context" ? "regenerate_current"
+      : snapshot.failureKind === "invalid_request" ? "none"
+        : LOCAL_FALLBACK_FAILURES.has(snapshot.failureKind) ? "retry_with_local_fallback" : "retry");
+  if (recoverability === "regenerate_current") return ["regenerate_current"];
+  if (recoverability === "none") return [];
+  if (recoverability === "retry_with_local_fallback") return ["retry", "local_fallback"];
+  return ["retry"];
 }
 
 export type AssistantInteractionStatus = "idle" | "interpreting" | "planning" | "ready" | "error";
@@ -184,13 +196,18 @@ function isAbortError(error: unknown) {
   return error instanceof DOMException && error.name === "AbortError";
 }
 
-function reportDecisionRuntimeFailure(phase: "context" | "proposal" | "insight", error: unknown) {
+function reportDecisionRuntimeFailure(phase: "context" | "proposal" | "insight", error: unknown, metadata?: { revisionId?: string }) {
   if (process.env.NODE_ENV === "production") return;
+  const runtimeFailure = error instanceof DecisionAssistantRuntimeError ? error : undefined;
   console.warn("[decision-runtime]", {
     phase,
     readiness: getDecisionCryptoReadiness(),
     errorName: error instanceof Error ? error.name : "UnknownError",
-    errorMessage: error instanceof Error ? error.message : String(error)
+    stage: runtimeFailure?.stage ?? "unknown",
+    code: runtimeFailure?.code ?? "unclassified",
+    requestId: runtimeFailure?.requestId,
+    turnId: runtimeFailure?.turnId,
+    revisionId: metadata?.revisionId
   });
 }
 
@@ -375,9 +392,9 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
     activeAssistantRequestId = undefined;
     activeAssistantTurn = undefined;
     const staleSnapshot = activeTurn
-      ? { ...activeTurn, failureKind: "stale_context" as const, recoveryState: "stale" as const }
+      ? (() => { const error = runtimeError("stale", "stale_context", activeTurn, { recoverability: "regenerate_current" }); return { ...activeTurn, failureKind: projectFailureKind(error), runtimeError: error.snapshot(), recoveryState: "stale" as const }; })()
       : failedTurn
-        ? { ...failedTurn, failureKind: "stale_context" as const, recoveryState: "stale" as const }
+        ? (() => { const error = runtimeError("stale", "stale_context", failedTurn, { recoverability: "regenerate_current" }); return { ...failedTurn, failureKind: projectFailureKind(error), runtimeError: error.snapshot(), recoveryState: "stale" as const }; })()
         : undefined;
     const recoveryBecameStale = Boolean(staleSnapshot);
     const timelineWithoutPreviousFailure = failedTurn
@@ -540,16 +557,21 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       timeline: recovery ? timelineWithoutRecoveredError : appendTimeline(timelineWithoutRecoveredError, userEntry)
     });
     try {
-      const bundle = await buildDecisionContext({
-        project: input.project,
-        placedUnits: input.placedUnits,
-        workingRevisionId: input.workingRevisionId,
-        designId: input.designId,
-        selectedPlacementId: input.selectedPlacementId,
-        selectedSpaceUnitId: input.selectedSpaceUnitId,
-        analysisState: input.analysisState,
-        signal: controller.signal
-      });
+      let bundle: Awaited<ReturnType<typeof buildDecisionContext>>;
+      try {
+        bundle = await buildDecisionContext({
+          project: input.project,
+          placedUnits: input.placedUnits,
+          workingRevisionId: input.workingRevisionId,
+          designId: input.designId,
+          selectedPlacementId: input.selectedPlacementId,
+          selectedSpaceUnitId: input.selectedSpaceUnitId,
+          analysisState: input.analysisState,
+          signal: controller.signal
+        });
+      } catch (error) {
+        throw classifyRuntimeError(error, { requestId, turnId }, "context_build");
+      }
       if (controller.signal.aborted || (input.isCurrent && !input.isCurrent())) return undefined;
       const semanticContext = buildDecisionAssistantSemanticContext({
         project: input.project,
@@ -672,22 +694,25 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       return result;
     } catch (error) {
       if (isAbortError(error) || activeAssistantRequestId !== requestId || controller.signal.aborted) return undefined;
-      const stale = error instanceof DecisionAssistantStaleError;
-      const unavailable = error instanceof DecisionLanguageInterpreterError;
-      const failureKind: AssistantFailureKind = stale ? "stale_context" : unavailable ? error.code : "unavailable";
+      const classified = error instanceof DecisionAssistantStaleError
+        ? runtimeError("stale", "stale_context", { requestId, turnId }, { recoverability: "regenerate_current" })
+        : classifyRuntimeError(error, { requestId, turnId }, "unknown");
+      const stale = classified.stage === "stale";
+      const failureKind = projectFailureKind(classified);
       if (!markAssistantRequestTerminal(requestId)) return undefined;
-      if (!stale && !unavailable) reportDecisionRuntimeFailure("proposal", error);
+      reportDecisionRuntimeFailure("proposal", classified, { revisionId: activeAssistantTurn?.baseline?.workingRevisionId });
       set({
         proposal: undefined,
         proposalStatus: "error",
         interactionStatus: "error",
-        proposalError: stale ? "方案已更新，请基于最新方案重新生成。" : unavailable ? error.message : productFailureMessage("proposal"),
-        modelUnavailable: unavailable,
+        proposalError: classified.safeMessage,
+        modelUnavailable: classified.stage === "transport" || classified.stage === "response_decode" || classified.stage === "provider_schema",
         failedTurn: {
           turnId,
           requestId,
           message,
           failureKind,
+          runtimeError: classified.snapshot(),
           recoveryState: stale ? "stale" : "failed",
           baseline: activeAssistantTurn?.baseline
         },
@@ -701,7 +726,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
           entryId: `${requestId}-error-entry`,
           kind: "error",
           role: "system",
-          content: stale ? "方案已更新，请基于最新方案重新生成。" : unavailable ? error.message : productFailureMessage("proposal"),
+          content: classified.safeMessage,
           createdAt: new Date().toISOString(),
           turnId,
           recoveryOfRequestId: recovery?.snapshot.requestId,
@@ -713,6 +738,9 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         requestId,
         recoveryOfRequestId: recovery?.snapshot.requestId,
         failureKind,
+        stage: classified.stage,
+        code: classified.code,
+        recoverability: classified.recoverability,
         recoveryState: stale ? "stale" : "failed"
       });
       return undefined;

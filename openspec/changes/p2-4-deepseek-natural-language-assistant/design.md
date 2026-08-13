@@ -35,6 +35,18 @@ Before search, `FeasibilityAnalyzer` intersects grounded goals, allowed user ope
 
 Accepting one option atomically persists its operations, authoritative allocator update, next WorkingRevision, Candidate base fingerprint, and same-alternative-group terminal results as one transaction and one Undo entry. Unrelated pending options remain available. Their persisted `evaluationRevisionId` and `evaluationContextFingerprint` become stale when the Candidate base advances, so old deltas and recommendation badges are hidden. A second-stage refresh revalidates, recomputes goal satisfaction, removes options that are invalid or no longer beneficial, and reranks the remainder. Refresh writes use Candidate-base and request-id compare-and-swap guards; refresh failure never rolls back the already accepted formal layout.
 
+Runtime errors use one fact model but not one global mutable slot. A bounded `RuntimeFailureRegistry` keys records by operation scope and stable operation identity. Assistant turns, continuations, Candidate creation/replacement/acceptance, and remaining-option refresh may therefore fail concurrently without overwriting one another. A successful retry clears only its own record. Candidate command APIs distinguish domain statuses from runtime failure keys, and UI selectors render the registry record instead of reconstructing a second error classification.
+
+The route boundary distinguishes `request_validation`, `response_decode`, `response_contract`, `provider_schema`, and `semantic_validation`. A parseable but invalid CoSpace envelope is not a provider-schema failure; an ambiguous user request, missing user-referenced object, unsupported capability, infeasible goal, or empty legal strategy remains an answer, clarification, or domain result rather than a runtime failure.
+
+## Local recovery and deterministic development runtime
+
+Explicit local recovery implements the same `DecisionLanguageInterpreter` contract as the configured remote interpreter: answer, clarification, or intent. It uses only the current semantic context catalogs, never invents metrics, regions, display codes, SpaceUnits, or capabilities, and sends only validated intent into the shared `DecisionAssistantSession`, grounding, feasibility, and deterministic planner. The recovery attempt retains the original turn identity, receives a new request identity, performs no remote route call, and does not change the provider used by the next ordinary turn.
+
+All repository npm scripts that invoke Next pass through a cross-platform launcher. The launcher requires Node `v22.23.1` and acquires one external lock for the repository's shared `.next` directory. Its key uses a canonical real repository path; stale recovery requires both recorded processes to be dead; release requires the original owner token. Direct `next` invocation is outside the supported development path.
+
+Fingerprint canonicalization sorts only collections whose domain semantics are sets, using complete records and stable business keys. It preserves user goal priority, operation order, conversation order, multi-step Candidate order, and every other semantic sequence. Parallel cell/value associations are never sorted independently.
+
 ## Provider abstraction and conversation routing
 
 The Agent core depends on `DecisionModelProvider`, `DecisionModelProviderRegistry`, and declared provider capabilities, not on DeepSeek request details. The generic OpenAI-compatible adapter owns JSON mode, optional thinking control, system messages, repair behavior, base URL, and model configuration. The DeepSeek preset remains backward compatible with `DEEPSEEK_API_KEY`, while server-only `DECISION_ASSISTANT_*` configuration can replace provider, model, base URL, and key without changing grounding, planning, Candidate, or Studio code.
@@ -58,6 +70,12 @@ One request has a 25-second wall-clock budget. Attempt one receives at most 15 s
 ## Request envelope and data minimization
 
 `DecisionAssistantRequestEnvelope` contains `projectId`, `designId`, `workingRevisionId`, `contextFingerprint`, and `requestId` for CoSpace request correlation and stale checks, plus bounded conversation and `DecisionAssistantSemanticContext`. The internal identifiers never enter the model prompt.
+
+## Runtime failure authority and goal coverage
+
+`DecisionAssistantRuntimeError` is the sole runtime-failure authority. Its stage says where execution failed, its code says why, and its recovery policy says which action is truthful. The legacy `failureKind` is only a compatibility projection. Local fallback is limited to remote-language interpretation failures; context, fingerprint, grounding, planning, Candidate construction, persistence, and stale failures retain their own recovery semantics.
+
+Every explicit semantic goal receives one stable semantic goal identity and one planning-coverage record. Coverage and planning-objective participation are distinct: only `drives-planning` goals drive search and ranking, while `evaluation-only` goals remain visible as comparison evidence or trade-offs. Candidate refresh preserves goal identities and recomputes satisfaction against the new formal Revision. Legacy snapshots never infer missing historical goals and instead expose limited coverage completeness.
 
 The semantic context contains business-facing selection data, formal display codes and names, known regions and directions, compact score/indicator/analysis summaries, an `EvidenceCatalog`, a `CapabilityCatalog`, and available SpaceUnit names/codes/categories. It excludes the full `DecisionContext`, precise candidate-search coordinates, per-cell grids, BaseUnit records, registry internals, storage envelopes, Candidate internals, workspace preferences, historical versions, and internal IDs. The route rejects bodies over 64 KiB; current input is limited to 2,000 characters and conversation messages have per-message and total limits.
 

@@ -44,11 +44,12 @@ import {
   acceptCandidateOptionActionAsync,
   acceptAllCandidateOperationsActionAsync,
   createDemoCandidateAction,
-  createDecisionCandidateAction,
+  createDecisionCandidateAction, createDecisionCandidateActionDetailed,
   rejectCandidateAction,
   rejectCandidateOperationAction,
   refreshRemainingCandidateOptionsActionAsync,
   replaceDecisionCandidateAction,
+  replaceDecisionCandidateActionDetailed,
   restoreDesignVersionAction
 } from "./p0b-actions";
 
@@ -139,12 +140,14 @@ type StudioState = {
   recompute: (project: Project) => void;
   createDemoCandidate: (project: Project) => LayoutOperationStatus;
   createDecisionCandidate: (project: Project, proposal: DecisionProposal) => LayoutOperationStatus;
+  createDecisionCandidateDetailed: (project: Project, proposal: DecisionProposal) => import("./p0b-actions").DecisionCandidateActionResult;
   replaceDecisionCandidate: (project: Project, proposal: DecisionProposal) => LayoutOperationStatus;
+  replaceDecisionCandidateDetailed: (project: Project, proposal: DecisionProposal) => import("./p0b-actions").DecisionCandidateActionResult;
   acceptCandidateOperation: (project: Project, operationId: string) => LayoutOperationStatus;
-  acceptCandidateOperationAsync: (project: Project, operationId: string) => Promise<LayoutOperationStatus>;
-  acceptCandidateOptionAsync: (project: Project, optionId: string) => Promise<LayoutOperationStatus>;
-  refreshCandidateOptionsAsync: (project: Project) => Promise<LayoutOperationStatus>;
-  acceptAllCandidateOperationsAsync: (project: Project) => Promise<LayoutOperationStatus>;
+  acceptCandidateOperationAsync: (project: Project, operationId: string) => Promise<import("./p0b-actions").CandidateCommandResult>;
+  acceptCandidateOptionAsync: (project: Project, optionId: string) => Promise<import("./p0b-actions").CandidateCommandResult>;
+  refreshCandidateOptionsAsync: (project: Project) => Promise<import("./p0b-actions").CandidateCommandResult>;
+  acceptAllCandidateOperationsAsync: (project: Project) => Promise<import("./p0b-actions").CandidateCommandResult>;
   acceptAllCandidateOperations: (project: Project) => LayoutOperationStatus;
   rejectCandidateOperation: (project: Project, operationId: string) => LayoutOperationStatus;
   rejectCandidate: () => LayoutOperationStatus;
@@ -755,7 +758,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   recompute: (project) => scheduleEvaluation(project, get().placedUnits),
   createDemoCandidate: (project) => { const status = createDemoCandidateAction(project, get, set); if (status === "valid") set({ canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }); return status; },
   createDecisionCandidate: (project, proposal) => { const status = createDecisionCandidateAction(project, proposal, get, set); if (status === "valid") set({ canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }); return status; },
+  createDecisionCandidateDetailed: (project, proposal) => { const result = createDecisionCandidateActionDetailed(project, proposal, get, set); if (result.status === "valid") set({ canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }); return result; },
   replaceDecisionCandidate: (project, proposal) => replaceDecisionCandidateAction(project, proposal, get, set),
+  replaceDecisionCandidateDetailed: (project, proposal) => replaceDecisionCandidateActionDetailed(project, proposal, get, set),
   acceptCandidateOperation: (project, operationId) => acceptCandidateOperationAction(project, operationId, get, set),
   acceptCandidateOperationAsync: (project, operationId) => acceptCandidateOperationActionAsync(project, operationId, get, set),
   acceptCandidateOptionAsync: (project, optionId) => acceptCandidateOptionActionAsync(project, optionId, get, set),

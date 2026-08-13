@@ -154,9 +154,18 @@ export async function POST(request: Request) {
     if (error instanceof SyntaxError || error instanceof DecisionAssistantValidationError) return jsonFailure("invalid_request", "请求内容无效。", 400);
     if (error instanceof DecisionAssistantServiceError) {
       const status = error.code === "rate_limited" ? 429 : error.code === "timeout" ? 504 : error.code === "authentication" ? 502 : 503;
+      const safeMessage = error.code === "rate_limited"
+        ? "\u667a\u80fd\u52a9\u624b\u5f53\u524d\u8bf7\u6c42\u8f83\u591a\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002"
+        : error.code === "invalid_json" || error.code === "empty_content"
+          ? "\u81ea\u7136\u8bed\u8a00\u54cd\u5e94\u672a\u80fd\u8bfb\u53d6\uff0c\u8bf7\u91cd\u8bd5\u3002"
+          : error.code === "schema_invalid" || error.code === "repair_failed"
+            ? "\u81ea\u7136\u8bed\u8a00\u54cd\u5e94\u683c\u5f0f\u65e0\u6548\uff0c\u8bf7\u91cd\u8bd5\u3002"
+            : error.code === "semantic_invalid"
+              ? "\u81ea\u7136\u8bed\u8a00\u7ed3\u679c\u672a\u901a\u8fc7\u8bed\u4e49\u6821\u9a8c\uff0c\u8bf7\u91cd\u8bd5\u3002"
+              : "\u81ea\u7136\u8bed\u8a00\u52a9\u624b\u6682\u65f6\u4e0d\u53ef\u7528\u3002";
       return jsonFailure(
         error.code,
-        error.code === "rate_limited" ? "智能助手当前请求较多，请稍后重试。" : "自然语言助手暂时不可用。",
+        safeMessage,
         status,
         error.code === "rate_limited" ? { rateLimitSource: error.rateLimitSource ?? "provider", retryAfterMs: error.retryAfterMs } : undefined
       );

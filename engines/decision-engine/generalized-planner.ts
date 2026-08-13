@@ -98,7 +98,8 @@ function sortedLegalCells(context: DecisionContext) {
 }
 
 function primaryMetric(goalSet: GroundedGoalSet) {
-  return goalSet.primaryGoals[0]?.metricId;
+  const planningIds = new Set(goalSet.planningCoverage.filter((coverage) => coverage.support === "drives-planning").map((coverage) => coverage.goalId));
+  return [...goalSet.primaryGoals, ...goalSet.secondaryGoals].find((goal) => planningIds.has(goal.goalId))?.metricId;
 }
 
 function unitMetricPreference(unit: DecisionContext["availableSpaceUnits"][number], metricId: string | undefined) {
@@ -286,6 +287,8 @@ export function evaluateGoalSatisfaction(goalSet: GroundedGoalSet, context: Deci
       label: entry?.businessName.zh ?? goal.metricId,
       valueBasis: goal.valueBasis,
       scope: goal.scope,
+      priority: goal.priority,
+      support: goalSet.planningCoverage.find((item) => item.goalId === goal.goalId)?.support ?? "evaluation-only",
       unit: observation?.unit ?? entry?.unit ?? "",
       before,
       after,
@@ -298,11 +301,12 @@ export function evaluateGoalSatisfaction(goalSet: GroundedGoalSet, context: Deci
 }
 
 export function evaluateGoalSatisfactionPolicy(
-  goalSet: Pick<GroundedGoalSet, "primaryGoals" | "maxOverallScoreDecrease">,
+  goalSet: Pick<GroundedGoalSet, "primaryGoals" | "planningCoverage" | "maxOverallScoreDecrease">,
   satisfaction: GoalSatisfaction[],
   overallScoreDelta: number | null | undefined
 ) {
-  const primaryById = new Map(goalSet.primaryGoals.map((goal) => [goal.goalId, goal]));
+  const planningIds = new Set(goalSet.planningCoverage.filter((item) => item.support === "drives-planning").map((item) => item.goalId));
+  const primaryById = new Map(goalSet.primaryGoals.filter((goal) => planningIds.has(goal.goalId)).map((goal) => [goal.goalId, goal]));
   const primary = satisfaction.filter((goal) => primaryById.has(goal.goalId));
   const violatesTolerance = primary.some((result) => {
     const goal = primaryById.get(result.goalId);
@@ -325,8 +329,9 @@ export function evaluateGoalSatisfactionPolicy(
 
 function evaluatedPlan(candidate: StrategyCandidate, evaluation: PlanEvaluation, goalSet: GroundedGoalSet, context: DecisionContext): EvaluatedPlan {
   const satisfaction = evaluateGoalSatisfaction(goalSet, context, evaluation);
-  const primaryIds = new Set(goalSet.primaryGoals.map((goal) => goal.goalId));
-  const secondaryIds = new Set(goalSet.secondaryGoals.map((goal) => goal.goalId));
+  const planningIds = new Set(goalSet.planningCoverage.filter((item) => item.support === "drives-planning").map((item) => item.goalId));
+  const primaryIds = new Set(goalSet.primaryGoals.filter((goal) => planningIds.has(goal.goalId)).map((goal) => goal.goalId));
+  const secondaryIds = new Set(goalSet.secondaryGoals.filter((goal) => planningIds.has(goal.goalId)).map((goal) => goal.goalId));
   const primary = satisfaction.filter((goal) => primaryIds.has(goal.goalId));
   const secondary = satisfaction.filter((goal) => secondaryIds.has(goal.goalId));
   const policy = evaluateGoalSatisfactionPolicy(goalSet, satisfaction, evaluation.scoreDeltas?.overall);
@@ -575,7 +580,7 @@ export async function generateGroundedDecisionProposal(input: {
     groundedGoalSet: goalSet,
     candidateOptions: materialized.options,
     intentTargetAggregate: targetResolution.aggregate,
-    schemaVersion: "1.2.0",
+    schemaVersion: "1.3.0",
     requestBaseline: {
       contextFingerprint,
       layoutFingerprint,

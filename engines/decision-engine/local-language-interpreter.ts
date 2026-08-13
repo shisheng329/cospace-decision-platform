@@ -1,0 +1,175 @@
+import type {
+  AssistantDecisionResponse,
+  DecisionAssistantRequestEnvelope,
+  DecisionIntent,
+  DecisionIntentGoal,
+  DecisionIntentMode
+} from "@/domain/decision-assistant";
+import type { DecisionLanguageInterpreter } from "./language-interpreter";
+
+function normalized(value: string) {
+  return value.toLocaleLowerCase().replace(/\s+/g, "");
+}
+
+function includesAny(value: string, candidates: string[]) {
+  return candidates.some((candidate) => value.includes(normalized(candidate)));
+}
+
+function referencedCodes(message: string) {
+  return [...new Set(message.toLocaleUpperCase().match(/\b[A-Z]+[1-9][0-9]*\b/g) ?? [])];
+}
+
+function requestedMode(message: string): DecisionIntentMode | undefined {
+  const value = normalized(message);
+  if (includesAny(value, ["删除", "移除", "remove", "delete"])) return "remove";
+  if (includesAny(value, ["旋转", "rotate"])) return "rotate";
+  if (includesAny(value, ["移动", "挪", "move"])) return "move";
+  if (includesAny(value, ["新增一个", "增加一个", "放置一个", "添加一个", "add"])) return "add";
+  if (includesAny(value, ["优化", "改善", "提高", "降低", "增大", "减少", "不够", "有点挤", "调整"])) return "optimize";
+  return undefined;
+}
+
+function goalDirection(message: string) {
+  const value = normalized(message);
+  if (includesAny(value, ["降低", "减少", "减小", "decrease", "reduce"])) return "decrease" as const;
+  if (includesAny(value, ["保持", "不要改变", "preserve", "keep"])) return "preserve" as const;
+  if (includesAny(value, ["评估", "分析", "如何", "怎么样", "assess"])) return "assess" as const;
+  return "increase" as const;
+}
+
+function matchingRegions(request: DecisionAssistantRequestEnvelope) {
+  const message = normalized(request.message);
+  return request.semanticContext.regions.filter((region) => [region.regionId, region.label, ...region.aliases]
+    .some((alias) => alias.length >= 2 && message.includes(normalized(alias))));
+}
+
+function matchingGoals(request: DecisionAssistantRequestEnvelope, regionId?: string): DecisionIntentGoal[] {
+  const message = normalized(request.message);
+  return request.semanticContext.metricCatalog.flatMap((metric) => {
+    const anchors = [metric.metricId, metric.label, ...metric.aliases];
+    return anchors.some((anchor) => normalized(anchor).length >= 2 && message.includes(normalized(anchor)))
+      ? [{ metricId: metric.metricId, direction: goalDirection(request.message), priority: "primary" as const, ...(regionId ? { regionId } : {}) }]
+      : [];
+  });
+}
+
+function capabilityAnswer(request: DecisionAssistantRequestEnvelope): AssistantDecisionResponse {
+  const supported = request.semanticContext.capabilityCatalog.filter((item) => item.supported);
+  return {
+    type: "answer",
+    message: supported.length > 0
+      ? `我可以${supported.map((item) => item.label).join("、")}。涉及布局调整时，我会先形成可审查的候选方案，不会直接改动正式布局。`
+      : "当前项目没有开放可由助手执行的布局能力，我仍可以解释已有评价与分析结果。",
+    evidenceRefs: [],
+    claims: []
+  };
+}
+
+function analysisAnswer(request: DecisionAssistantRequestEnvelope): AssistantDecisionResponse {
+  const metrics = request.semanticContext.analysis.filter((item) => item.value !== null);
+  const weakest = [...request.semanticContext.evaluation.dimensions].sort((left, right) => left.value - right.value)[0];
+  const evidence = metrics[0] ?? weakest;
+  return {
+    type: "answer",
+    message: evidence
+      ? `当前可核对的结果中，${evidence.label}为 ${Number(evidence.value).toFixed(1)}${evidence.unit ? ` ${evidence.unit}` : ""}。如需调整，请继续说明目标区域或要保护的对象。`
+      : "当前没有足够的评价或空间分析结果可以可靠回答，请先完成相应分析或明确要检查的指标。",
+    evidenceRefs: evidence ? [evidence.evidenceId] : [],
+    claims: evidence ? [{ evidenceId: evidence.evidenceId, claimType: "supports" }] : []
+  };
+}
+
+export class LocalDecisionLanguageInterpreter implements DecisionLanguageInterpreter {
+  async interpret(request: DecisionAssistantRequestEnvelope, signal: AbortSignal): Promise<AssistantDecisionResponse> {
+    if (signal.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+    const value = normalized(request.message);
+    if (["你能做什么", "你能帮我做什么", "可以做什么", "支持什么", "whatcanyoudo", "capability"].some((candidate) => value.includes(normalized(candidate)))) return capabilityAnswer(request);
+
+    const codes = referencedCodes(request.message);
+    const existingCodes = new Set([
+      ...request.semanticContext.references.map((item) => item.displayCode),
+      ...(request.semanticContext.selection ? [request.semanticContext.selection.displayCode] : [])
+    ]);
+    const missingCodes = codes.filter((code) => !existingCodes.has(code));
+    if (missingCodes.length > 0) {
+      return {
+        type: "clarification",
+        message: `当前方案中找不到 ${missingCodes.join("、")}。请使用画布中真实存在的显示代号，或先选择目标对象。`,
+        missingFields: ["referencedDisplayCode"],
+        assumptions: []
+      };
+    }
+
+    const mode = requestedMode(request.message);
+    const regions = matchingRegions(request);
+    const goals = matchingGoals(request, regions.length === 1 ? regions[0]?.regionId : undefined);
+    const analysisQuestion = includesAny(value, ["分析", "检查", "问题", "怎么样", "如何", "合理吗", "多少", "当前", "现状", "最大问题"]);
+    if (!mode && analysisQuestion) return analysisAnswer(request);
+
+    if (!mode) {
+      return {
+        type: "clarification",
+        message: "我还不能可靠判断你要分析什么或调整什么。请说明指标、区域，或使用画布中的对象显示代号。",
+        missingFields: ["goalOrQuestion"],
+        assumptions: []
+      };
+    }
+
+    const supportedModes = new Set(request.semanticContext.capabilityCatalog.filter((item) => item.supported).flatMap((item) => item.modes));
+    if (!supportedModes.has(mode)) {
+      return {
+        type: "answer",
+        message: "当前项目不支持这类自动布局操作。我可以解释现有评价，或帮助你改写为项目支持的目标。",
+        evidenceRefs: [],
+        claims: []
+      };
+    }
+    if ((mode === "move" || mode === "rotate" || mode === "remove") && codes.length === 0 && !request.semanticContext.selection) {
+      return {
+        type: "clarification",
+        message: "请先选择对象，或提供画布中真实存在的显示代号。",
+        missingFields: ["referencedDisplayCode"],
+        assumptions: []
+      };
+    }
+    if (mode === "move" && regions.length === 0) {
+      return {
+        type: "clarification",
+        message: "请说明要移动到哪个区域。",
+        missingFields: ["targetRegion"],
+        assumptions: []
+      };
+    }
+    if (mode === "optimize" && goals.length === 0) {
+      return {
+        type: "clarification",
+        message: "请说明希望改善的具体指标；本地解析不会猜测或补造目标。",
+        missingFields: ["goalMetric"],
+        assumptions: []
+      };
+    }
+
+    const selectedCode = request.semanticContext.selection?.displayCode;
+    const referencedDisplayCodes = codes.length > 0 ? codes : selectedCode ? [selectedCode] : [];
+    const protectsTarget = includesAny(value, ["别动", "不要移动", "保留", "保护", "keep", "protect"]);
+    const intent: DecisionIntent = {
+      mode,
+      goals,
+      regionIds: regions.map((region) => region.regionId),
+      referencedDisplayCodes,
+      protectedDisplayCodes: protectsTarget ? referencedDisplayCodes : [],
+      forbiddenOperations: protectsTarget ? ["move", "rotate", "remove"] : [],
+      preferredOperations: mode === "optimize" || mode === "analyze" ? [] : [mode],
+      spaceUnitReferences: []
+    };
+    return {
+      type: "intent",
+      message: "已按当前项目中的真实指标、区域和对象理解这次请求。",
+      executableRequested: true,
+      evidenceRefs: [],
+      claims: [],
+      assumptions: [],
+      intent
+    };
+  }
+}

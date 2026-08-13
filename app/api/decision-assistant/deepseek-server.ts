@@ -6,6 +6,7 @@ import {
 import { buildDecisionInterpreterMessages } from "@/engines/decision-engine/decision-interpreter-prompt";
 import {
   DecisionAssistantValidationError,
+  DecisionAssistantSemanticValidationError,
   parseAssistantDecisionResponse,
   validateAssistantDecisionSemantics
 } from "@/engines/decision-engine/assistant-schema";
@@ -22,7 +23,7 @@ export type DecisionProviderDiagnosticEvent = {
   durationMs: number;
   status?: number;
   retryAfterMs?: number;
-  failureKind?: "empty_content" | "invalid_json" | "schema_invalid";
+  failureKind?: "empty_content" | "invalid_json" | "schema_invalid" | "semantic_invalid";
   validationIssueCategories?: string[];
   validationIssueFields?: string[];
 };
@@ -56,7 +57,7 @@ type DeepSeekPayload = {
 
 export class DecisionAssistantServiceError extends Error {
   constructor(
-    readonly code: "missing_configuration" | "authentication" | "rate_limited" | "timeout" | "network" | "service" | "invalid_json" | "schema_invalid" | "repair_failed" | "invalid_response",
+    readonly code: "missing_configuration" | "authentication" | "rate_limited" | "timeout" | "network" | "service" | "invalid_json" | "empty_content" | "schema_invalid" | "repair_failed" | "semantic_invalid" | "invalid_response",
     readonly stage: "request" | "response" | "validation",
     message: string,
     readonly status?: number,
@@ -110,6 +111,12 @@ function compactRepairIssues(error: unknown) {
   if (error instanceof DecisionAssistantValidationError) return error.issues;
   if (error instanceof SyntaxError) return ["invalid JSON object"];
   return ["empty content"];
+}
+
+function validationFailureCode(error: unknown): "invalid_json" | "schema_invalid" | "semantic_invalid" {
+  if (error instanceof SyntaxError) return "invalid_json";
+  if (error instanceof DecisionAssistantSemanticValidationError) return "semantic_invalid";
+  return "schema_invalid";
 }
 
 function diagnosticIssueCategories(error: unknown) {
@@ -180,6 +187,7 @@ async function interpretWithProfile(request: DecisionAssistantRequestEnvelope, p
   const startedAt = now();
   let repairIssues: string[] = [];
   let lastValidationError: unknown;
+  let lastValidationCode: "invalid_json" | "schema_invalid" | "semantic_invalid" | undefined;
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (options.signal?.aborted) throw options.signal.reason ?? new DOMException("Aborted", "AbortError");
@@ -211,11 +219,23 @@ async function interpretWithProfile(request: DecisionAssistantRequestEnvelope, p
         if (response.status === 401 || response.status === 403) throw new DecisionAssistantServiceError("authentication", "request", "Decision assistant authentication failed", response.status, attempt + 1, now() - startedAt);
         throw new DecisionAssistantServiceError("service", "request", "Decision assistant service request failed", response.status, attempt + 1, now() - startedAt);
       }
-      const payload = await response.json() as DeepSeekPayload;
+      let payload: DeepSeekPayload;
+      try {
+        payload = await response.json() as DeepSeekPayload;
+      } catch (error) {
+        throw new DecisionAssistantServiceError(
+          "invalid_json",
+          "response",
+          error instanceof Error ? error.message : "Decision provider returned invalid JSON",
+          response.status,
+          attempt + 1,
+          now() - startedAt
+        );
+      }
       const content = payload.choices?.[0]?.message?.content?.trim();
       if (!content) {
         options.onDiagnostic?.({ event: "validation_failed", attempt: attempt + 1, durationMs: now() - startedAt, failureKind: "empty_content", validationIssueCategories: ["empty_content"] });
-        throw new DecisionAssistantValidationError("Decision model returned empty content", ["empty content"]);
+        throw new DecisionAssistantServiceError("empty_content", "response", "Decision model returned empty content", response.status, attempt + 1, now() - startedAt);
       }
       try {
         const parsed = parseAssistantDecisionResponse(JSON.parse(content));
@@ -228,14 +248,15 @@ async function interpretWithProfile(request: DecisionAssistantRequestEnvelope, p
           event: "validation_failed",
           attempt: attempt + 1,
           durationMs: now() - startedAt,
-          failureKind: error instanceof SyntaxError ? "invalid_json" : "schema_invalid",
+          failureKind: validationFailureCode(error),
           validationIssueCategories: diagnosticIssueCategories(error),
           validationIssueFields: diagnosticIssueFields(error)
         });
         if (!profile.capabilities.supportsStructuredRepair) {
-          throw new DecisionAssistantServiceError(error instanceof SyntaxError ? "invalid_json" : "schema_invalid", "validation", error.message, undefined, attempt + 1, now() - startedAt);
+          throw new DecisionAssistantServiceError(validationFailureCode(error), "validation", error.message, undefined, attempt + 1, now() - startedAt);
         }
         lastValidationError = error;
+        lastValidationCode = validationFailureCode(error);
         repairIssues = compactRepairIssues(error);
       }
     } catch (error) {
@@ -246,9 +267,10 @@ async function interpretWithProfile(request: DecisionAssistantRequestEnvelope, p
       if (error instanceof DecisionAssistantServiceError) throw error;
       if (error instanceof DecisionAssistantValidationError || error instanceof SyntaxError) {
         if (!profile.capabilities.supportsStructuredRepair) {
-          throw new DecisionAssistantServiceError(error instanceof SyntaxError ? "invalid_json" : "schema_invalid", "validation", error.message, undefined, attempt + 1, now() - startedAt);
+          throw new DecisionAssistantServiceError(validationFailureCode(error), "validation", error.message, undefined, attempt + 1, now() - startedAt);
         }
         lastValidationError = error;
+        lastValidationCode = validationFailureCode(error);
         repairIssues = compactRepairIssues(error);
       } else {
         throw new DecisionAssistantServiceError("network", "request", "Decision assistant service is unavailable", undefined, attempt + 1, now() - startedAt);
@@ -258,7 +280,7 @@ async function interpretWithProfile(request: DecisionAssistantRequestEnvelope, p
     }
   }
   throw new DecisionAssistantServiceError(
-    "repair_failed",
+    lastValidationCode === "semantic_invalid" ? "semantic_invalid" : "repair_failed",
     "validation",
     lastValidationError instanceof Error ? lastValidationError.message : "Decision assistant returned an invalid response",
     undefined,

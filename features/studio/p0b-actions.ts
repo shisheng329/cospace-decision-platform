@@ -9,6 +9,8 @@ import { evaluateCandidateOptionAgainstCurrent, validateCandidateContext } from 
 import { buildDecisionContext } from "@/engines/decision-engine/context";
 import { fingerprintLayout } from "@/engines/decision-engine/fingerprint";
 import { hydratePlacementInstanceNumbers } from "@/engines/placement-code-engine";
+import { classifyRuntimeError, runtimeError, type DecisionAssistantRuntimeStage } from "@/engines/decision-engine/runtime-error";
+import { recordRuntimeFailure, useRuntimeFailureStore, type RuntimeFailureScope } from "./runtime-failure-store";
 
 type P0BEditorState = {
   placedUnits: PlacedSpaceUnit[];
@@ -29,10 +31,41 @@ type P0BEditorState = {
   executeTransaction: (project: Project, transaction: LayoutTransaction, selectedPlacedId?: string, candidate?: CandidateLayout, revisionId?: string) => LayoutOperationStatus;
 };
 
+export type CandidateCommandResult =
+  | { kind: "domain"; status: LayoutOperationStatus }
+  | { kind: "runtime_failure"; failureKey: string };
+
+export function candidateCommandStatus(result: CandidateCommandResult): LayoutOperationStatus | undefined {
+  return result.kind === "domain" ? result.status : undefined;
+}
+
+function domainResult(status: LayoutOperationStatus): CandidateCommandResult {
+  return { kind: "domain", status };
+}
+
 type ReadState = () => P0BEditorState;
 type WriteState = (patch: Partial<P0BEditorState>) => void;
 
 let candidateRefreshSequence = 0;
+
+function candidateRuntimeFailure(
+  scope: RuntimeFailureScope,
+  operationIdentity: string,
+  stage: DecisionAssistantRuntimeStage,
+  code: string,
+  error: unknown,
+  retryContext?: Parameters<typeof recordRuntimeFailure>[3]
+): CandidateCommandResult {
+  const classified = error instanceof Error && error.name === "DecisionAssistantRuntimeError"
+    ? classifyRuntimeError(error, { requestId: operationIdentity, turnId: operationIdentity }, stage)
+    : runtimeError(stage, code, { requestId: operationIdentity, turnId: operationIdentity }, { cause: error });
+  const failure = recordRuntimeFailure(scope, operationIdentity, classified, retryContext);
+  return { kind: "runtime_failure", failureKey: failure.failureKey };
+}
+
+function clearCandidateRuntimeFailure(scope: RuntimeFailureScope, operationIdentity: string) {
+  useRuntimeFailureStore.getState().clear(scope, operationIdentity);
+}
 
 function makePlacedId(prefix: string, unitId: string) {
   return `${prefix}-${unitId}-${Date.now()}-${Math.round(Math.random() * 10000)}`;
@@ -160,16 +193,33 @@ function buildDecisionCandidate(project: Project, proposal: DecisionProposal, re
   return { ok: true as const, candidate };
 }
 
-export function createDecisionCandidateAction(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState): LayoutOperationStatus {
+export type DecisionCandidateActionResult = {
+  command: CandidateCommandResult;
+  status: LayoutOperationStatus;
+};
+
+export function createDecisionCandidateActionDetailed(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState): DecisionCandidateActionResult {
+  let prepared: ReturnType<typeof buildDecisionCandidate>;
   try {
-    const prepared = buildDecisionCandidate(project, proposal, read, write);
-    if (!prepared.ok) return prepared.status;
-    const candidate = prepared.candidate;
-    return saveCandidateState(candidate, write, { candidatePreviewOpen: true });
-  } catch {
-    write({ lastOperationStatus: "invalid_transaction" });
-    return "invalid_transaction";
+    prepared = buildDecisionCandidate(project, proposal, read, write);
+  } catch (error) {
+    const command = candidateRuntimeFailure("candidate_create", proposal.proposalId, "candidate_materialization", "candidate_invalid", error, { proposalId: proposal.proposalId });
+    return { status: read().lastOperationStatus, command };
   }
+  if (!prepared.ok) return { status: prepared.status, command: { kind: "domain", status: prepared.status } };
+  try {
+    new LocalStorageDesignRepository().saveCandidate(prepared.candidate);
+    write({ candidate: prepared.candidate, candidatePreviewOpen: true, lastOperationStatus: "valid" });
+    clearCandidateRuntimeFailure("candidate_create", proposal.proposalId);
+    return { status: "valid", command: { kind: "domain", status: "valid" } };
+  } catch (error) {
+    const command = candidateRuntimeFailure("candidate_create", proposal.proposalId, "candidate_persistence", "candidate_write_failed", error, { proposalId: proposal.proposalId });
+    return { status: read().lastOperationStatus, command };
+  }
+}
+
+export function createDecisionCandidateAction(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState): LayoutOperationStatus {
+  return createDecisionCandidateActionDetailed(project, proposal, read, write).status;
 }
 
 type PreparedCandidateCommit = {
@@ -313,20 +363,26 @@ function writeCommittedCandidate(prepared: PreparedCandidateCommit & { ok: true 
 
 async function commitPreparedCandidateWithFingerprint(project: Project, prepared: PreparedCandidateCommit & { ok: true }, read: ReadState, write: WriteState): Promise<LayoutOperationStatus> {
   const state = read();
+  const identity = { requestId: prepared.sourceCandidateId, turnId: prepared.sourceCandidateId };
+  let bundle: Awaited<ReturnType<typeof buildDecisionContext>>;
   try {
     const baseline = prepared.candidate.decisionProposalSnapshot?.requestBaseline;
-    const bundle = await buildDecisionContext({ project, placedUnits: prepared.nextLayout, workingRevisionId: prepared.revisionId, designId: state.activeLayoutId, analysisState: analysisState(read), selectedPlacementId: baseline?.selectedPlacementId, selectedSpaceUnitId: baseline?.selectedSpaceUnitId });
-    const layoutFingerprint = await fingerprintLayout(bundle.context);
-    const current = read();
-    if (current.candidate?.id !== prepared.sourceCandidateId || current.candidate.updatedAt !== prepared.sourceCandidateUpdatedAt || current.workingRevisionId !== prepared.sourceWorkingRevisionId) return markStale(current.candidate ?? { ...prepared.candidate, updatedAt: prepared.sourceCandidateUpdatedAt }, write);
-    const candidate = { ...prepared.candidate, baseLayoutFingerprint: layoutFingerprint, baseContextFingerprint: bundle.contextFingerprint, updatedAt: new Date().toISOString() };
-    const status = read().executeTransaction(project, prepared.materialized, undefined, candidate, prepared.revisionId);
-    if (status === "valid") writeCommittedCandidate({ ...prepared, candidate }, read, write);
-    return status;
-  } catch {
-    write({ lastOperationStatus: "invalid_transaction" });
-    return "invalid_transaction";
+    bundle = await buildDecisionContext({ project, placedUnits: prepared.nextLayout, workingRevisionId: prepared.revisionId, designId: state.activeLayoutId, analysisState: analysisState(read), selectedPlacementId: baseline?.selectedPlacementId, selectedSpaceUnitId: baseline?.selectedSpaceUnitId });
+  } catch (error) {
+    throw runtimeError("context_build", "candidate_context_rebuild_failed", identity, { cause: error });
   }
+  let layoutFingerprint: string;
+  try {
+    layoutFingerprint = await fingerprintLayout(bundle.context);
+  } catch (error) {
+    throw runtimeError("fingerprint", "candidate_fingerprint_failed", identity, { cause: error });
+  }
+  const current = read();
+  if (current.candidate?.id !== prepared.sourceCandidateId || current.candidate.updatedAt !== prepared.sourceCandidateUpdatedAt || current.workingRevisionId !== prepared.sourceWorkingRevisionId) return markStale(current.candidate ?? { ...prepared.candidate, updatedAt: prepared.sourceCandidateUpdatedAt }, write);
+  const candidate = { ...prepared.candidate, baseLayoutFingerprint: layoutFingerprint, baseContextFingerprint: bundle.contextFingerprint, updatedAt: new Date().toISOString() };
+  const status = read().executeTransaction(project, prepared.materialized, undefined, candidate, prepared.revisionId);
+  if (status === "valid") writeCommittedCandidate({ ...prepared, candidate }, read, write);
+  return status;
 }
 export function acceptCandidateOperationAction(project: Project, operationId: string, read: ReadState, write: WriteState): LayoutOperationStatus {
   const candidate = read().candidate;
@@ -345,66 +401,72 @@ export function acceptCandidateOperationAction(project: Project, operationId: st
   }
 }
 
-export async function acceptCandidateOperationActionAsync(project: Project, operationId: string, read: ReadState, write: WriteState): Promise<LayoutOperationStatus> {
+export async function acceptCandidateOperationActionAsync(project: Project, operationId: string, read: ReadState, write: WriteState): Promise<CandidateCommandResult> {
   const candidate = read().candidate;
-  if (!candidate) return "not_found";
+  if (!candidate) return domainResult("not_found");
   const state = read();
   try {
     const validation = await validateCandidateContext({ project, candidate, placedUnits: state.placedUnits, workingRevisionId: state.workingRevisionId ?? `draft-${project.id}`, designId: state.activeLayoutId, analysisState: analysisState(read) });
     const currentCandidate = read().candidate;
-    if (!validation.ok || currentCandidate?.id !== candidate.id || currentCandidate.updatedAt !== candidate.updatedAt) return markStale(candidate, write);
-  } catch {
-    write({ lastOperationStatus: "invalid_transaction" });
-    return "invalid_transaction";
+    if (!validation.ok || currentCandidate?.id !== candidate.id || currentCandidate.updatedAt !== candidate.updatedAt) return domainResult(markStale(candidate, write));
+  } catch (error) {
+    return candidateRuntimeFailure("candidate_accept", operationId, "context_build", "candidate_context_failed", error, { candidateId: candidate.id, operationId });
   }
   try {
     const prepared = prepareSingleCandidateCommit(project, operationId, read);
-    if (!prepared.ok) return prepared.status;
-    return commitPreparedCandidateWithFingerprint(project, prepared, read, write);
-  } catch {
-    write({ lastOperationStatus: "invalid_transaction" });
-    return "invalid_transaction";
+    if (!prepared.ok) return domainResult(prepared.status);
+    const status = await commitPreparedCandidateWithFingerprint(project, prepared, read, write);
+    if (status === "invalid_transaction") return candidateRuntimeFailure("candidate_accept", operationId, "candidate_persistence", "candidate_commit_failed", new Error("Candidate commit failed"), { candidateId: candidate.id, operationId });
+    clearCandidateRuntimeFailure("candidate_accept", operationId);
+    return domainResult(status);
+  } catch (error) {
+    return candidateRuntimeFailure("candidate_accept", operationId, "candidate_materialization", "candidate_materialization_failed", error, { candidateId: candidate.id, operationId });
   }
 }
 
-export async function acceptAllCandidateOperationsActionAsync(project: Project, read: ReadState, write: WriteState): Promise<LayoutOperationStatus> {
+export async function acceptAllCandidateOperationsActionAsync(project: Project, read: ReadState, write: WriteState): Promise<CandidateCommandResult> {
   const candidate = read().candidate;
-  if (!candidate) return "not_found";
+  if (!candidate) return domainResult("not_found");
   const state = read();
   try {
     const validation = await validateCandidateContext({ project, candidate, placedUnits: state.placedUnits, workingRevisionId: state.workingRevisionId ?? `draft-${project.id}`, designId: state.activeLayoutId, analysisState: analysisState(read) });
     const currentCandidate = read().candidate;
-    if (!validation.ok || currentCandidate?.id !== candidate.id || currentCandidate.updatedAt !== candidate.updatedAt) return markStale(candidate, write);
-  } catch {
-    write({ lastOperationStatus: "invalid_transaction" });
-    return "invalid_transaction";
+    if (!validation.ok || currentCandidate?.id !== candidate.id || currentCandidate.updatedAt !== candidate.updatedAt) return domainResult(markStale(candidate, write));
+  } catch (error) {
+    return candidateRuntimeFailure("candidate_accept", candidate.id, "context_build", "candidate_context_failed", error, { candidateId: candidate.id });
   }
   let prepared: PreparedCandidateCommit;
   try {
     prepared = prepareAllCandidateCommit(project, read);
-  } catch {
-    write({ lastOperationStatus: "invalid_transaction" });
-    return "invalid_transaction";
+  } catch (error) {
+    return candidateRuntimeFailure("candidate_accept", candidate.id, "candidate_materialization", "candidate_materialization_failed", error, { candidateId: candidate.id });
   }
   if (!prepared.ok) {
     if (prepared.candidate) {
       const persisted = saveCandidateState(prepared.candidate, write, {}, prepared.status);
-      if (persisted === "invalid_transaction") return persisted;
+      if (persisted === "invalid_transaction") return candidateRuntimeFailure("candidate_accept", candidate.id, "candidate_persistence", "candidate_write_failed", new Error("Candidate write failed"), { candidateId: candidate.id });
     }
-    return prepared.status;
+    return domainResult(prepared.status);
   }
-  return commitPreparedCandidateWithFingerprint(project, prepared, read, write);
+  try {
+    const status = await commitPreparedCandidateWithFingerprint(project, prepared, read, write);
+    if (status === "invalid_transaction") return candidateRuntimeFailure("candidate_accept", candidate.id, "candidate_persistence", "candidate_commit_failed", new Error("Candidate commit failed"), { candidateId: candidate.id });
+    clearCandidateRuntimeFailure("candidate_accept", candidate.id);
+    return domainResult(status);
+  } catch (error) {
+    return candidateRuntimeFailure("candidate_accept", candidate.id, "candidate_materialization", "candidate_accept_failed", error, { candidateId: candidate.id });
+  }
 }
 
-export async function refreshRemainingCandidateOptionsActionAsync(project: Project, read: ReadState, write: WriteState): Promise<LayoutOperationStatus> {
+export async function refreshRemainingCandidateOptionsActionAsync(project: Project, read: ReadState, write: WriteState): Promise<CandidateCommandResult> {
   const source = read().candidate;
-  if (!source) return "not_found";
+  if (!source) return domainResult("not_found");
   const goalSet = source.decisionProposalSnapshot?.groundedGoalSet;
   if (!goalSet || !source.options?.length) {
     write({ candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined });
-    return "valid";
+    return domainResult("valid");
   }
-  if (source.baseRevisionId !== read().workingRevisionId) return markStale(source, write);
+  if (source.baseRevisionId !== read().workingRevisionId) return domainResult(markStale(source, write));
   const refreshRequestId = `candidate-refresh-${++candidateRefreshSequence}`;
   write({ candidateRefreshStatus: "refreshing", candidateRefreshRequestId: refreshRequestId });
   const sourceBaseRevisionId = source.baseRevisionId;
@@ -419,7 +481,7 @@ export async function refreshRemainingCandidateOptionsActionAsync(project: Proje
       if (!option.operationIds.every((operationId) => candidateOperationStatus(next, operationId) === "pending")) continue;
       if (isCandidateOptionEvaluationFresh(next, option)) {
         utilities.set(option.optionId, option.goalSatisfaction
-          .filter((goal) => goalSet.primaryGoals.some((primary) => primary.goalId === goal.goalId))
+          .filter((goal) => goal.priority === "primary" && goal.support === "drives-planning")
           .reduce((sum, goal) => sum + goal.normalizedDelta, 0));
         continue;
       }
@@ -430,7 +492,7 @@ export async function refreshRemainingCandidateOptionsActionAsync(project: Proje
         || current.candidate.baseContextFingerprint !== sourceBaseFingerprint
         || current.candidateRefreshRequestId !== refreshRequestId) {
         if (current.candidateRefreshRequestId === refreshRequestId) write({ candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined });
-        return "stale_operation";
+        return domainResult("stale_operation");
       }
       const result = await evaluateCandidateOptionAgainstCurrent({
         project,
@@ -452,7 +514,7 @@ export async function refreshRemainingCandidateOptionsActionAsync(project: Proje
       if (result.current.contextFingerprint !== sourceBaseFingerprint) {
         const status = markStale(source, write);
         write({ candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined });
-        return status;
+        return domainResult(status);
       }
       if (!result.policy.recommendationEligible) {
         for (const operationId of option.operationIds) {
@@ -495,7 +557,7 @@ export async function refreshRemainingCandidateOptionsActionAsync(project: Proje
       || current.candidate.baseContextFingerprint !== sourceBaseFingerprint
       || current.candidateRefreshRequestId !== refreshRequestId) {
       if (current.candidateRefreshRequestId === refreshRequestId) write({ candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined });
-      return "stale_operation";
+      return domainResult("stale_operation");
     }
     new LocalStorageDesignRepository().compareAndSwapCandidate({
       candidateId: source.id,
@@ -506,48 +568,61 @@ export async function refreshRemainingCandidateOptionsActionAsync(project: Proje
     });
     const active = isActiveCandidate(next);
     write({ candidate: next, candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined, candidatePreviewOpen: active, ...(active ? {} : { canvasInteractionMode: "select", hoveredCandidateOperationId: undefined, focusedCandidateOptionId: undefined }) });
-    return "valid";
-  } catch {
+    clearCandidateRuntimeFailure("candidate_refresh", source.id);
+    return domainResult("valid");
+  } catch (error) {
     if (read().candidateRefreshRequestId === refreshRequestId) write({ candidateRefreshStatus: "failed", candidateRefreshRequestId: undefined });
-    return "invalid_transaction";
+    return candidateRuntimeFailure("candidate_refresh", source.id, "candidate_persistence", "candidate_refresh_failed", error, { candidateId: source.id });
   }
 }
 
-export async function acceptCandidateOptionActionAsync(project: Project, optionId: string, read: ReadState, write: WriteState): Promise<LayoutOperationStatus> {
+export async function acceptCandidateOptionActionAsync(project: Project, optionId: string, read: ReadState, write: WriteState): Promise<CandidateCommandResult> {
   const candidate = read().candidate;
-  if (!candidate) return "not_found";
+  if (!candidate) return domainResult("not_found");
   const selectedOption = candidateOptions(candidate).find((option) => option.optionId === optionId);
-  if (!selectedOption) return "not_found";
-  if (!isCandidateOptionEvaluationFresh(candidate, selectedOption)) return "stale_operation";
+  if (!selectedOption) return domainResult("not_found");
+  if (!isCandidateOptionEvaluationFresh(candidate, selectedOption)) return domainResult("stale_operation");
   const state = read();
   try {
     const validation = await validateCandidateContext({ project, candidate, placedUnits: state.placedUnits, workingRevisionId: state.workingRevisionId ?? `draft-${project.id}`, designId: state.activeLayoutId, analysisState: analysisState(read) });
     const currentCandidate = read().candidate;
-    if (!validation.ok || currentCandidate?.id !== candidate.id || currentCandidate.updatedAt !== candidate.updatedAt) return markStale(candidate, write);
+    if (!validation.ok || currentCandidate?.id !== candidate.id || currentCandidate.updatedAt !== candidate.updatedAt) return domainResult(markStale(candidate, write));
     const prepared = prepareCandidateOptionCommit(project, optionId, read);
-    if (!prepared.ok) return prepared.status;
+    if (!prepared.ok) return domainResult(prepared.status);
     const status = await commitPreparedCandidateWithFingerprint(project, prepared, read, write);
     if (status === "valid") void refreshRemainingCandidateOptionsActionAsync(project, read, write);
-    return status;
-  } catch {
-    write({ lastOperationStatus: "invalid_transaction" });
-    return "invalid_transaction";
+    if (status === "invalid_transaction") return candidateRuntimeFailure("candidate_accept", optionId, "candidate_persistence", "candidate_commit_failed", new Error("Candidate commit failed"), { candidateId: candidate.id, optionId });
+    clearCandidateRuntimeFailure("candidate_accept", optionId);
+    return domainResult(status);
+  } catch (error) {
+    return candidateRuntimeFailure("candidate_accept", optionId, "candidate_materialization", "candidate_option_failed", error, { candidateId: candidate.id, optionId });
+  }
+}
+
+export function replaceDecisionCandidateActionDetailed(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState): DecisionCandidateActionResult {
+  const current = read().candidate;
+  if (!current || !isActiveCandidate(current)) return createDecisionCandidateActionDetailed(project, proposal, read, write);
+  let prepared: ReturnType<typeof buildDecisionCandidate>;
+  try {
+    prepared = buildDecisionCandidate(project, proposal, read, write);
+  } catch (error) {
+    const command = candidateRuntimeFailure("candidate_replace", current.id, "candidate_materialization", "candidate_replace_invalid", error, { candidateId: current.id, proposalId: proposal.proposalId });
+    return { status: read().lastOperationStatus, command };
+  }
+  if (!prepared.ok) return { status: prepared.status, command: domainResult(prepared.status) };
+  try {
+    new LocalStorageDesignRepository().replaceActiveCandidate({ currentCandidateId: current.id, expectedUpdatedAt: current.updatedAt, nextCandidate: prepared.candidate });
+    write({ candidate: prepared.candidate, candidatePreviewOpen: true, canvasInteractionMode: "candidate_review", hoveredCandidateOperationId: undefined, focusedCandidateOptionId: undefined, lastOperationStatus: "valid" });
+    clearCandidateRuntimeFailure("candidate_replace", current.id);
+    return { status: "valid", command: domainResult("valid") };
+  } catch (error) {
+    const command = candidateRuntimeFailure("candidate_replace", current.id, "candidate_persistence", "candidate_replace_write_failed", error, { candidateId: current.id, proposalId: proposal.proposalId });
+    return { status: read().lastOperationStatus, command };
   }
 }
 
 export function replaceDecisionCandidateAction(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState): LayoutOperationStatus {
-  const current = read().candidate;
-  if (!current || !isActiveCandidate(current)) return createDecisionCandidateAction(project, proposal, read, write);
-  try {
-    const prepared = buildDecisionCandidate(project, proposal, read, write);
-    if (!prepared.ok) return prepared.status;
-    new LocalStorageDesignRepository().replaceActiveCandidate({ currentCandidateId: current.id, expectedUpdatedAt: current.updatedAt, nextCandidate: prepared.candidate });
-    write({ candidate: prepared.candidate, candidatePreviewOpen: true, canvasInteractionMode: "candidate_review", hoveredCandidateOperationId: undefined, focusedCandidateOptionId: undefined, lastOperationStatus: "valid" });
-    return "valid";
-  } catch {
-    write({ lastOperationStatus: "invalid_transaction" });
-    return "invalid_transaction";
-  }
+  return replaceDecisionCandidateActionDetailed(project, proposal, read, write).status;
 }
 export function rejectCandidateOperationAction(project: Project, operationId: string, read: ReadState, write: WriteState): LayoutOperationStatus {
   const candidate = read().candidate;

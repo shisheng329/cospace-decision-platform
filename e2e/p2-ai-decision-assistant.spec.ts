@@ -4,14 +4,16 @@ const studioPath = "/projects/dtwin-student-community/studio";
 test.setTimeout(90_000);
 
 const consoleMessages: string[] = [];
+const runtimeDiagnostics: string[] = [];
 const modelRequests: string[] = [];
 
 async function installNetworkGuard(page: import("@playwright/test").Page) {
   page.on("console", (message) => {
-    if (message.type() === "error" || message.type() === "warning") consoleMessages.push(message.type() + ": " + message.text());
+    if ((message.type() === "error" || message.type() === "warning") && message.text().includes("[decision-runtime]")) runtimeDiagnostics.push(message.text());
+    else if (message.type() === "error" || message.type() === "warning") consoleMessages.push(message.type() + ": " + message.text());
   });
   page.on("pageerror", (error) => consoleMessages.push("pageerror: " + error.message));
-  await page.route("**/api/decision-assistant", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ error: { code: "unavailable", message: "自然语言助手暂时不可用。" } }) }));
+  await page.route("**/api/decision-assistant", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ error: { code: "network", message: "自然语言助手暂时不可用。" } }) }));
   for (const pattern of ["https://api.deepseek.com/**", "**/*openai*", "**/*anthropic*"]) {
     await page.route(pattern, async (route) => {
       modelRequests.push(route.request().url());
@@ -22,6 +24,7 @@ async function installNetworkGuard(page: import("@playwright/test").Page) {
 
 test.beforeEach(async ({ page }) => {
   consoleMessages.length = 0;
+  runtimeDiagnostics.length = 0;
   modelRequests.length = 0;
   await installNetworkGuard(page);
   await page.goto(studioPath);
@@ -34,25 +37,27 @@ async function submitWithBasicParser(page: import("@playwright/test").Page, requ
   await page.getByTestId("decision-requirement").fill(requirement);
   await page.getByTestId("decision-generate").click();
   await expect(page.getByTestId("assistant-use-basic")).toBeVisible();
+  expect(runtimeDiagnostics.splice(0)).toEqual([expect.stringMatching(/stage: transport, code: network/)]);
   await page.getByTestId("assistant-use-basic").click();
 }
 
 test.afterEach(() => {
   expect(consoleMessages).toEqual([]);
+  expect(runtimeDiagnostics).toEqual([]);
   expect(modelRequests).toEqual([]);
 });
 
 test("generates a deterministic local proposal and enters Candidate review directly", async ({ page }) => {
   await submitWithBasicParser(page, "提高中央区域绿化");
   await expect(page.getByTestId("candidate-review")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId("candidate-review").getByText("已生成 1 条调整建议")).toBeVisible();
-  await expect(page.getByTestId("candidate-sticky-actions")).toBeVisible();
+  await expect(page.getByTestId("candidate-review").getByText(/找到 \d+ 个可行方案/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "采用此方案" }).first()).toBeVisible();
   await expect(page.getByTestId("version-history-panel")).toHaveCount(0);
 });
 
 test("unsupported metric optimization asks for clarification instead of moving a unit", async ({ page }) => {
   await submitWithBasicParser(page, "优化日照");
-  await expect(page.getByTestId("assistant-response-clarification")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("proposal-issues")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("candidate-review")).toHaveCount(0);
   await expect(page.locator('[data-candidate-kind="move"]')).toHaveCount(0);
 });
@@ -87,8 +92,9 @@ test("right rail keeps Suggestions primary across collapse, resize, reorder, per
   await expect(page.locator('[data-testid^="right-rail-module-"]').first()).toHaveAttribute("data-testid", "right-rail-module-assistant");
   await expect.poll(async () => (await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.studio.layout.dtwin-student-community") ?? "{}"))).scoreAssistantSplit).toBe(resizedShare);
   await submitWithBasicParser(page, "提高绿化");
-  await expect(page.getByTestId("candidate-sticky-actions")).toBeVisible({ timeout: 30_000 });
-  const actions = await page.getByTestId("candidate-sticky-actions").boundingBox();
+  const optionAction = page.getByRole("button", { name: "采用此方案" }).first();
+  await expect(optionAction).toBeVisible({ timeout: 30_000 });
+  const actions = await optionAction.boundingBox();
   const rail = await page.getByTestId("right-rail").boundingBox();
   expect(actions && rail && actions.y + actions.height <= rail.y + rail.height).toBeTruthy();
 });
@@ -140,7 +146,7 @@ test("routes analysis and unknown input without creating an empty Candidate", as
   await expect(page.getByTestId("candidate-review")).toHaveCount(0);
 
   await submitWithBasicParser(page, "让这里更舒服");
-  await expect(page.getByTestId("assistant-response-clarification")).toContainText("请明确操作、对象和区域", { timeout: 30_000 });
+  await expect(page.getByTestId("assistant-response-clarification")).toContainText("我还不能可靠判断", { timeout: 30_000 });
   await expect(page.getByTestId("decision-assistant-panel")).toHaveAttribute("data-assistant-state", "clarification");
   await expect(page.getByTestId("candidate-review")).toHaveCount(0);
 });
@@ -154,25 +160,28 @@ test("move, rotate and remove A3 use one clear Candidate flow without freezing",
   await expect(page.getByTestId("space-unit-code").filter({ hasText: "A3" })).toBeVisible();
 
   await submitWithBasicParser(page, "旋转A3");
+  await page.getByRole("button", { name: "查看调整" }).first().click();
   await expect(page.getByText("旋转 A3", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('[data-candidate-kind="rotate"][data-candidate-phase="before"]').first()).toBeVisible();
   await expect(page.locator('[data-candidate-kind="rotate"][data-candidate-phase="after"]').first()).toBeVisible();
-  await page.getByRole("button", { name: "接受此项" }).click();
+  await page.getByRole("button", { name: "采用此方案" }).first().click();
   await expect(page.getByTestId("candidate-completion-summary")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("decision-requirement")).toBeEditable();
 
   await submitWithBasicParser(page, "移动A3到中央区域");
+  await page.getByRole("button", { name: "查看调整" }).first().click();
   await expect(page.getByText("移动 A3", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('[data-candidate-kind="move"][data-candidate-phase="before"]').first()).toBeVisible();
   await expect(page.locator('[data-candidate-kind="move"][data-candidate-phase="after"]').first()).toBeVisible();
   await expect(page.getByTestId("candidate-move-connectors")).toBeVisible();
-  await page.getByRole("button", { name: "接受此项" }).click();
+  await page.getByRole("button", { name: "采用此方案" }).first().click();
   await expect(page.getByTestId("candidate-completion-summary")).toBeVisible({ timeout: 30_000 });
 
   await submitWithBasicParser(page, "删除A3");
+  await page.getByRole("button", { name: "查看调整" }).first().click();
   await expect(page.getByText("删除 A3", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('[data-candidate-kind="remove"][data-candidate-phase="before"]').first()).toBeVisible();
-  await page.getByRole("button", { name: "接受此项" }).click();
+  await page.getByRole("button", { name: "采用此方案" }).first().click();
   await expect(page.getByTestId("candidate-completion-summary")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("space-unit-code").filter({ hasText: "A3" })).toHaveCount(0);
   await expect(page.getByTestId("decision-requirement")).toBeEditable();

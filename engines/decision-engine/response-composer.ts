@@ -16,8 +16,9 @@ export interface DecisionResponseComposer {
 export class LocalDeterministicResponseComposer implements DecisionResponseComposer {
   composePlanningResult(input: { groundedGoalSet?: GroundedGoalSet; proposal: DecisionProposal; locale: "zh" | "en" }): AssistantPresentation {
     const recommended = input.proposal.candidateOptions?.find((option) => option.recommended) ?? input.proposal.candidateOptions?.[0];
+    const planningIds = new Set(input.groundedGoalSet?.planningCoverage.filter((coverage) => coverage.priority === "primary" && coverage.support === "drives-planning").map((coverage) => coverage.goalId) ?? []);
     const goalLabels = recommended?.goalSatisfaction.filter((goal) => {
-      return input.groundedGoalSet?.primaryGoals.some((primary) => primary.goalId === goal.goalId) ?? true;
+      return planningIds.size === 0 ? !input.groundedGoalSet : planningIds.has(goal.goalId);
     }).map((goal) => goal.label) ?? input.groundedGoalSet?.primaryGoals.map((goal) => goal.metricId) ?? [];
     const count = input.proposal.candidateOptions?.length ?? 0;
     return {

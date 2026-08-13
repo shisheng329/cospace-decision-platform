@@ -6,6 +6,8 @@ import { canonicalSerialize, fingerprintDecisionContext } from "@/engines/decisi
 import { JsonProjectRepository } from "@/repositories";
 import { buildDecisionContext } from "@/engines/decision-engine/context";
 import { buildDecisionAssistantSemanticContext } from "@/engines/decision-engine/semantic-context";
+import { LocalDecisionLanguageInterpreter } from "@/engines/decision-engine/local-language-interpreter";
+import { assistantRequestFixture } from "./fixtures/decision-assistant";
 import { decisionContextFixture as context } from "./fixtures/decision-context";
 
 describe("decision engine", () => {
@@ -29,6 +31,30 @@ describe("decision engine", () => {
     ];
     const original = await fingerprintDecisionContext(base);
     for (const change of changes) expect(await fingerprintDecisionContext({ ...base, ...change })).not.toBe(original);
+  });
+
+  it("canonicalizes set-like context collections while preserving semantic sequences", async () => {
+    const base = context();
+    const targetRegions = base.targetRegions?.slice().reverse().map((region) => ({ ...region, aliases: [...region.aliases].reverse(), cells: [...region.cells].reverse() }));
+    const metricCatalog = [...base.metricCatalog].reverse().map((metric) => ({ ...metric, aliases: [...metric.aliases].reverse() }));
+    const evaluation = base.evaluation ? { ...base.evaluation, dimensions: [...base.evaluation.dimensions].reverse().map((dimension) => ({ ...dimension, indicators: [...dimension.indicators].reverse() })) } : undefined;
+    const analysisResults = [...base.analysisResults].reverse().map((result) => ({ ...result, cells: result.cells ? [...result.cells].reverse() : undefined }));
+    const reversedSets: DecisionContext = {
+      ...base,
+      targetRegions,
+      metricCatalog,
+      evaluation,
+      analysisResults
+    };
+    const baselineHash = await fingerprintDecisionContext(base);
+    expect(await fingerprintDecisionContext({ ...base, targetRegions })).toBe(baselineHash);
+    expect(await fingerprintDecisionContext({ ...base, metricCatalog })).toBe(baselineHash);
+    expect(await fingerprintDecisionContext({ ...base, evaluation })).toBe(baselineHash);
+    expect(await fingerprintDecisionContext({ ...base, analysisResults })).toBe(baselineHash);
+    expect(await fingerprintDecisionContext(reversedSets)).toBe(await fingerprintDecisionContext(base));
+
+    const reversedOperations = [...base.allowedOperations].reverse();
+    expect(await fingerprintDecisionContext({ ...base, allowedOperations: reversedOperations })).toBe(await fingerprintDecisionContext(base));
   });
 
   it("does not use request metadata in deterministic proposal content", async () => {
@@ -134,5 +160,16 @@ describe("decision engine", () => {
     vi.stubGlobal("crypto", { subtle: undefined });
     await expect(fingerprintDecisionContext(context())).rejects.toThrow("DECISION_FINGERPRINT_UNAVAILABLE");
     vi.unstubAllGlobals();
+  });
+
+  it("uses the shared local answer, clarification and intent contract", async () => {
+    const interpreter = new LocalDecisionLanguageInterpreter();
+    const signal = new AbortController().signal;
+    await expect(interpreter.interpret(assistantRequestFixture({ message: "你能帮我做什么？" }), signal)).resolves.toMatchObject({ type: "answer" });
+    await expect(interpreter.interpret(assistantRequestFixture({ message: "移动 Z99 到中央区域" }), signal)).resolves.toMatchObject({ type: "clarification" });
+    await expect(interpreter.interpret(assistantRequestFixture({ message: "帮我改善绿化" }), signal)).resolves.toMatchObject({
+      type: "intent",
+      intent: { mode: "optimize", goals: [expect.objectContaining({ metricId: "green-ratio" })] }
+    });
   });
 });

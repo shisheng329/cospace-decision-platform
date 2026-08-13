@@ -22,6 +22,21 @@ export type DecisionContextBuildInput = {
   signal?: AbortSignal;
 };
 
+export class DecisionContextDataError extends Error {
+  constructor(readonly code: "non_finite_numeric" | "placement_reference", message: string) {
+    super(message);
+    this.name = "DecisionContextDataError";
+  }
+}
+
+function assertFinitePlacementValues(placements: PlacedSpaceUnit[]) {
+  for (const placement of placements) {
+    for (const [field, value] of [["row", placement.row], ["col", placement.col], ["rotationDeg", placement.rotationDeg]] as const) {
+      if (!Number.isFinite(value)) throw new DecisionContextDataError("non_finite_numeric", `Placement ${placement.id} has invalid ${field}.`);
+    }
+  }
+}
+
 function throwIfAborted(signal?: AbortSignal) {
   if (signal?.aborted) throw new DOMException("Decision context build cancelled", "AbortError");
 }
@@ -50,6 +65,10 @@ function layerAggregate(layer: { unit: string; cells: Array<{ value?: number; ma
 
 export async function buildDecisionContext(input: DecisionContextBuildInput): Promise<DecisionContextBundle> {
   throwIfAborted(input.signal);
+  assertFinitePlacementValues(input.placedUnits);
+  const unitIds = new Set(input.project.spaceUnits.map((unit) => unit.id));
+  const orphan = input.placedUnits.find((placement) => !unitIds.has(placement.spaceUnitId));
+  if (orphan) throw new DecisionContextDataError("placement_reference", `Placement ${orphan.id} references an unavailable SpaceUnit.`);
   const surfaces = resolveGridSurface(input.project);
   const parameters = input.analysisState?.spatialAnalysisParameters ?? defaultSpatialAnalysisParameters();
   const surfaceRevision = await sha256Fingerprint({

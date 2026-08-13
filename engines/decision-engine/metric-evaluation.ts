@@ -21,7 +21,9 @@ function scoreFor(context: DecisionContext, metricId: string) {
 }
 
 function rawFor(context: DecisionContext, metricId: string) {
-  return context.evaluation?.dimensions.flatMap((item) => item.indicators).find((item) => item.indicatorId === metricId)?.rawValue ?? null;
+  const evaluated = context.evaluation?.dimensions.flatMap((item) => item.indicators).find((item) => item.indicatorId === metricId)?.rawValue;
+  if (evaluated !== undefined && evaluated !== null) return evaluated;
+  return context.analysisResults.find((item) => item.layerId === analysisLayerId(metricId))?.aggregate?.value ?? null;
 }
 
 function analysisLayerId(metricId: string) {

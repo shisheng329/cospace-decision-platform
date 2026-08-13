@@ -9,6 +9,7 @@ import { compareCandidateAnalysis } from "@/engines/decision-engine/candidate-va
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { presentCandidateOperation, presentDelta, presentGoalSatisfaction, primaryCandidateDelta } from "./candidate-presentation";
 import { useStudioStore } from "./studio-store";
+import { useRuntimeFailureStore } from "./runtime-failure-store";
 
 function resultMessage(status: string, chinese: boolean) {
   if (status === "valid") return undefined;
@@ -38,6 +39,12 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
   const [comparison, setComparison] = useState<CandidateAnalysisComparison>();
   const [busy, setBusy] = useState<string>();
   const [feedback, setFeedback] = useState<string>();
+  const [failureKey, setFailureKey] = useState<string>();
+  const runtimeFailure = useRuntimeFailureStore((state) => {
+    const selected = failureKey ? state.failures[failureKey] : undefined;
+    const refresh = candidate ? state.failures[`candidate_refresh:${candidate.id}`] : undefined;
+    return selected ?? refresh;
+  });
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const active = isActiveCandidate(candidate);
   const pending = useMemo(() => active ? candidate.operations.filter((item) => candidateOperationStatus(candidate, item.operation.id) === "pending") : [], [active, candidate]);
@@ -64,8 +71,9 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
   async function accept(operationId: string) {
     setBusy(operationId); setFeedback(undefined);
     try {
-      const status = await acceptOne(project, operationId);
-      setFeedback(resultMessage(status, chinese));
+      const result = await acceptOne(project, operationId);
+      if (result.kind === "runtime_failure") { setFailureKey(result.failureKey); setFeedback(undefined); }
+      else setFeedback(resultMessage(result.status, chinese));
     } catch {
       setFeedback(resultMessage("invalid_transaction", chinese));
     } finally {
@@ -76,8 +84,9 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
   async function acceptAvailable() {
     setBusy("all"); setFeedback(undefined);
     try {
-      const status = await acceptAll(project);
-      setFeedback(resultMessage(status, chinese));
+      const result = await acceptAll(project);
+      if (result.kind === "runtime_failure") { setFailureKey(result.failureKey); setFeedback(undefined); }
+      else setFeedback(resultMessage(result.status, chinese));
     } catch {
       setFeedback(resultMessage("invalid_transaction", chinese));
     } finally {
@@ -110,8 +119,9 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
   async function adoptOption(optionId: string) {
     setBusy(optionId); setFeedback(undefined);
     try {
-      const status = await acceptOption(project, optionId);
-      setFeedback(resultMessage(status, chinese));
+      const result = await acceptOption(project, optionId);
+      if (result.kind === "runtime_failure") { setFailureKey(result.failureKey); setFeedback(undefined); }
+      else setFeedback(resultMessage(result.status, chinese));
     } catch {
       setFeedback(resultMessage("invalid_transaction", chinese));
     } finally {
@@ -119,8 +129,11 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
     }
   }
 
-  const proposalBelongsToCandidate = Boolean(proposal && candidate?.decisionProposalSnapshot?.userRequirement === proposal.userRequirement);
-  if (!candidate || (!active && proposal && !proposalBelongsToCandidate)) {
+  const proposalBelongsToCandidate = Boolean(
+    proposal && candidate?.decisionProposalSnapshot?.proposalId === proposal.proposalId
+  );
+  const proposalIsNonCandidateResult = Boolean(proposal && proposal.operations.length === 0);
+  if (!candidate || (!active && proposalIsNonCandidateResult && !proposalBelongsToCandidate)) {
     if (!proposal) return null;
     if (proposal.issues.length || proposal.unresolvedConstraints.length) return <div className="mt-2 rounded-md bg-amber-50 p-2 text-[11px] text-amber-800" data-testid="proposal-issues">{(proposal.issues.length ? proposal.issues.map((issue) => ({ key: issue.issueId, message: issue.message })) : proposal.unresolvedConstraints.map((message, index) => ({ key: `constraint-${index}`, message }))).map((issue) => <p key={issue.key}>{issue.message}</p>)}</div>;
     if (proposal.operations.length === 0) return <div className="mt-2 rounded-md border border-blue-100 bg-blue-50 p-2 text-[11px] text-blue-900" data-testid="proposal-analysis"><p className="font-extrabold">{proposal.summary}</p><p className="mt-1 leading-4 text-blue-800">{proposal.rationale}</p></div>;
@@ -137,6 +150,7 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
     <div className="shrink-0 border-b border-cyan-100 bg-cyan-50 px-2.5 py-2">
       <p className="text-[11px] font-extrabold text-cyan-900">{chinese ? `找到 ${explicitOptions.length} 个可行方案` : `${explicitOptions.length} feasible options`}</p>
       <p className="mt-0.5 text-[10px] text-cyan-800">{chinese ? "每个方案是一套完整调整；采用后，其余兼容建议会基于最新布局重新计算。" : "Each option is a complete adjustment. Compatible suggestions are recalculated after adoption."}</p>
+      {candidate.source === "ai" && (candidate.coverageCompleteness === "legacy-limited" || candidate.decisionProposalSnapshot?.schemaVersion !== "1.3.0") ? <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-[10px] text-amber-800" data-testid="candidate-legacy-coverage">{chinese ? "该历史建议创建于旧版本，完整目标比较不可用。" : "This historical suggestion has limited goal comparison data."}</p> : null}
     </div>
     {optionsNeedRefresh ? <div className="shrink-0 border-b border-amber-200 bg-amber-50 px-2.5 py-2 text-[10px] text-amber-800" data-testid="candidate-refresh-required">
       <p>{refreshStatus === "refreshing" ? (chinese ? "正在根据最新方案更新剩余建议……" : "Updating remaining suggestions for the latest layout…") : (chinese ? "剩余建议的比较结果需要重新计算。" : "The remaining comparisons need to be recalculated.")}</p>
@@ -153,15 +167,15 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
         return <article key={option.optionId} data-candidate-option-card={option.optionId} tabIndex={0} onMouseEnter={() => { setFocusedOption(option.optionId); setHovered(firstOperationId); }} onMouseLeave={() => { setFocusedOption(undefined); setHovered(undefined); }} onFocus={() => { setFocusedOption(option.optionId); setHovered(firstOperationId); }} onBlur={() => { setFocusedOption(undefined); setHovered(undefined); }} className="rounded-md border border-slate-200 bg-slate-50 p-2.5 text-[11px] outline-none focus-visible:ring-2 focus-visible:ring-cyan-500">
           <div className="flex items-start justify-between gap-2"><div><p className="font-extrabold text-slate-800">{option.title}</p><p className="mt-0.5 text-[10px] text-slate-500">{fresh ? option.summary : (chinese ? "正在核对最新布局下的改善效果。" : "Checking its benefit against the latest layout.")}</p></div>{fresh && option.recommended ? <span className="rounded-full bg-cyan-100 px-1.5 py-0.5 text-[9px] font-bold text-cyan-800">{chinese ? "推荐" : "Recommended"}</span> : null}</div>
           <div className="mt-2 space-y-1">
-            {fresh ? option.goalSatisfaction.filter((goal) => goal.scope === "region" || goal.satisfied || goal.tradeoff).slice(0, 2).map((goal) => <p key={goal.goalId} className={`rounded px-2 py-1 font-semibold ${goal.tradeoff ? "bg-amber-50 text-amber-900" : "bg-cyan-50 text-cyan-900"}`}>{presentGoalSatisfaction(goal, locale)}</p>) : null}
+            {fresh ? option.goalSatisfaction.filter((goal) => goal.priority === "primary").map((goal) => <p key={goal.goalId} data-goal-support={goal.support} className={`rounded px-2 py-1 font-semibold ${goal.tradeoff ? "bg-amber-50 text-amber-900" : goal.support === "drives-planning" ? "bg-cyan-50 text-cyan-900" : "bg-slate-100 text-slate-700"}`}>{presentGoalSatisfaction(goal, locale)}{goal.support === "evaluation-only" ? (chinese ? " · 仅评价" : " · Evaluation only") : ""}{goal.tradeoff ? (chinese ? " · 存在权衡" : " · Trade-off") : ""}</p>) : null}
           </div>
           <p className="mt-1.5 text-[10px] text-slate-600">{chinese ? `包含 ${optionOperations.length} 项调整` : `${optionOperations.length} operations`}</p>
           {pendingOption ? <button type="button" disabled={Boolean(busy) || !fresh} onClick={() => void adoptOption(option.optionId)} className="mt-2 w-full rounded bg-cyan-600 px-2 py-1.5 font-bold text-white disabled:bg-slate-300">{busy === option.optionId ? (chinese ? "保存中…" : "Saving…") : !fresh ? (chinese ? "等待重新计算" : "Awaiting recalculation") : (chinese ? "采用此方案" : "Adopt this option")}</button> : <p className="mt-2 rounded bg-slate-100 px-2 py-1 text-center font-bold text-slate-500">{status === "accepted" ? (chinese ? "已采用" : "Adopted") : (chinese ? "已结束" : "Closed")}</p>}
           <button type="button" aria-expanded={detailsOpen} onClick={() => setExpanded((current) => ({ ...current, [option.optionId]: !detailsOpen }))} className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">{detailsOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}{chinese ? "查看调整" : "View operations"}</button>
-          {detailsOpen ? <div className="mt-1.5 space-y-1 border-t border-slate-200 pt-1.5">{optionOperations.map((item) => { const presentation = presentCandidateOperation(project, item.operation, locale); return <div key={item.operation.id}><p className="font-bold text-slate-700">{presentation.title}</p><p className="text-[10px] text-slate-500">{presentation.location}</p></div>; })}</div> : null}
+          {detailsOpen ? <div className="mt-1.5 space-y-1 border-t border-slate-200 pt-1.5">{option.goalSatisfaction.filter((goal) => goal.priority === "secondary").map((goal) => <p key={goal.goalId} className="text-[10px] text-slate-600">{presentGoalSatisfaction(goal, locale)}</p>)}{optionOperations.map((item) => { const presentation = presentCandidateOperation(project, item.operation, locale); return <div key={item.operation.id}><p className="font-bold text-slate-700">{presentation.title}</p><p className="text-[10px] text-slate-500">{presentation.location}</p></div>; })}</div> : null}
         </article>;
       })}
-      {feedback ? <p role="alert" className="rounded bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700">{feedback}</p> : null}
+      {runtimeFailure || feedback ? <p role="alert" data-runtime-stage={runtimeFailure?.error.stage} className="rounded bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700">{runtimeFailure?.error.safeMessage ?? feedback}</p> : null}
     </div>
     <div className="sticky bottom-0 z-10 shrink-0 border-t border-slate-200 bg-white p-2 shadow-[0_-4px_12px_rgba(15,23,42,0.08)]"><button type="button" disabled={Boolean(busy)} onClick={abandonRemaining} className="w-full rounded bg-white px-2 py-1.5 text-[11px] font-bold text-rose-600 ring-1 ring-rose-200">{chinese ? "放弃这些方案" : "Abandon options"}</button></div>
   </div>;
@@ -193,7 +207,7 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
         </article>;
       })}
       {proposal?.issues.map((issue) => <p key={issue.issueId} className="rounded bg-amber-50 px-2 py-1.5 text-[10px] text-amber-800">{issue.message}</p>)}
-      {feedback ? <p role="alert" className="rounded bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700">{feedback}</p> : null}
+      {runtimeFailure || feedback ? <p role="alert" data-runtime-stage={runtimeFailure?.error.stage} className="rounded bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700">{runtimeFailure?.error.safeMessage ?? feedback}</p> : null}
     </div>
     {pending.length > 0 ? <div className="sticky bottom-0 z-10 flex shrink-0 gap-1.5 border-t border-slate-200 bg-white p-2 shadow-[0_-4px_12px_rgba(15,23,42,0.08)]" data-testid="candidate-sticky-actions">
       <button type="button" disabled={Boolean(busy)} onClick={() => void acceptAvailable()} className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-cyan-600 px-2 py-1.5 text-[11px] font-bold text-white disabled:bg-slate-300"><Check size={12} />{busy === "all" ? (chinese ? "保存中…" : "Saving…") : (chinese ? "接受全部" : "Accept all")}</button>

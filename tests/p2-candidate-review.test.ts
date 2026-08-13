@@ -3,6 +3,7 @@ import type { CandidateLayout } from "@/domain/design";
 import type { LayoutOperation } from "@/domain/layout";
 import { candidateOperationStatus, candidateOptionEvaluationState, candidateOptionStatus, createCandidateLayout, isActiveCandidate, normalizeCandidate, resolveCandidateLayoutStatus } from "@/engines/candidate-layout-engine";
 import { compareCandidateAnalysis } from "@/engines/decision-engine/candidate-validation";
+import { DeterministicDecisionPlanner } from "@/engines/decision-engine/local-provider";
 import { JsonProjectRepository, LocalStorageDesignRepository } from "@/repositories";
 import { useStudioStore } from "@/features/studio/studio-store";
 import { DESIGN_STORAGE_KEY } from "@/repositories/local-storage/LocalStorageDesignRepository";
@@ -122,7 +123,7 @@ describe("P2 candidate review contracts", () => {
     if (firstOperation.kind !== "add") throw new Error("expected add operation");
     expect(firstOperation.placement.instanceNumber).toBeUndefined();
     const operationId = firstOperation.id;
-    await expect(useStudioStore.getState().acceptCandidateOperationAsync(project, operationId)).resolves.toBe("valid");
+    await expect(useStudioStore.getState().acceptCandidateOperationAsync(project, operationId)).resolves.toEqual({ kind: "domain", status: "valid" });
     const accepted = useStudioStore.getState().candidate!;
     expect(useStudioStore.getState().placedUnits[0].instanceNumber).toBe(1);
     const acceptedOperation = accepted.operations[0].operation;
@@ -148,7 +149,7 @@ describe("P2 candidate review contracts", () => {
     new LocalStorageDesignRepository().saveCandidate(candidate);
     useStudioStore.setState({ candidate });
 
-    await expect(useStudioStore.getState().acceptCandidateOptionAsync(project, "option-a")).resolves.toBe("valid");
+    await expect(useStudioStore.getState().acceptCandidateOptionAsync(project, "option-a")).resolves.toEqual({ kind: "domain", status: "valid" });
     const committed = useStudioStore.getState().candidate!;
     expect(candidateOptionStatus(committed, "option-a")).toBe("accepted");
     expect(candidateOptionStatus(committed, "option-b")).toBe("pending");
@@ -175,7 +176,7 @@ describe("P2 candidate review contracts", () => {
     new LocalStorageDesignRepository().saveCandidate(candidate);
     useStudioStore.setState({ candidate });
 
-    await expect(useStudioStore.getState().acceptCandidateOptionAsync(project, "option-a")).resolves.toBe("valid");
+    await expect(useStudioStore.getState().acceptCandidateOptionAsync(project, "option-a")).resolves.toEqual({ kind: "domain", status: "valid" });
     const committed = useStudioStore.getState().candidate!;
     expect(candidateOptionStatus(committed, "option-a")).toBe("accepted");
     expect(candidateOptionStatus(committed, "option-b")).toBe("rejected");
@@ -190,7 +191,7 @@ describe("P2 candidate review contracts", () => {
     const original = useStudioStore.getState().candidate!;
     const [first, second] = original.operations;
     if (!first || !second) throw new Error("Expected two demo operations");
-    const goalSet = {
+    const goalSet: import("@/domain/decision").GroundedGoalSet = {
       goalSetId: "explicit-add-goal-set",
       primaryGoals: [],
       secondaryGoals: [],
@@ -201,7 +202,7 @@ describe("P2 candidate review contracts", () => {
       preferredOperations: ["add" as const],
       forbiddenOperations: ["remove" as const],
       assumptions: [],
-      planningCoverage: [],
+      planningCoverage: [], coverageCompleteness: "complete",
       sourceRequirement: "新增两个空间单元",
       metricCatalogRevision: "a".repeat(64)
     };
@@ -222,14 +223,37 @@ describe("P2 candidate review contracts", () => {
     new LocalStorageDesignRepository().saveCandidate(candidate);
     useStudioStore.setState({ candidate });
 
-    await expect(useStudioStore.getState().acceptCandidateOptionAsync(project, "option-a")).resolves.toBe("valid");
+    await expect(useStudioStore.getState().acceptCandidateOptionAsync(project, "option-a")).resolves.toEqual({ kind: "domain", status: "valid" });
     await vi.waitFor(() => expect(useStudioStore.getState().candidateRefreshStatus).toBe("idle"), { timeout: 10_000, interval: 50 });
     const refreshed = useStudioStore.getState().candidate!;
     expect(candidateOptionStatus(refreshed, "option-b")).toBe("pending");
     expect(candidateOptionEvaluationState(refreshed, "option-b")).toBe("fresh");
-    await expect(useStudioStore.getState().acceptCandidateOptionAsync(project, "option-b")).resolves.toBe("valid");
+    await expect(useStudioStore.getState().acceptCandidateOptionAsync(project, "option-b")).resolves.toEqual({ kind: "domain", status: "valid" });
     expect(useStudioStore.getState().placedUnits).toHaveLength(2);
     expect(useStudioStore.getState().historyDepth).toBe(2);
+  });
+
+  it("preserves complete dual-primary goal identity when remaining options refresh", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    useStudioStore.getState().setInitialLayout(project, []);
+    const revisionId = useStudioStore.getState().ensureWorkingRevision(project)!;
+    const context = (await import("@/engines/decision-engine/context")).buildDecisionContext({ project, placedUnits: [], workingRevisionId: revisionId });
+    const bundle = await context;
+    const proposal = await new DeterministicDecisionPlanner().generate({
+      requestId: "dual-goal-refresh", requestedAt: "2026-08-12T00:00:00.000Z", signal: new AbortController().signal,
+      input: { context: bundle.context, normalizedRequirement: "dual-goal" }
+    }, {
+      mode: "optimize",
+      goals: [
+        { metricId: "target-open-cell-ratio", direction: "increase", priority: "primary", regionId: "south" },
+        { metricId: "green-ratio", direction: "increase", priority: "primary", regionId: "south" }
+      ],
+      regionIds: ["south"], referencedDisplayCodes: [], protectedDisplayCodes: [], forbiddenOperations: ["remove"], preferredOperations: ["move"], maxOverallScoreDecrease: 3, spaceUnitReferences: []
+    }, "左下角有点挤，绿化也不够。");
+    const goalIds = proposal.groundedGoalSet?.primaryGoals.map((goal) => goal.goalId);
+    expect(goalIds).toHaveLength(2);
+    expect(proposal.candidateOptions?.every((option) => goalIds?.every((goalId) => option.goalSatisfaction.some((goal) => goal.goalId === goalId)))).toBe(true);
+    expect(proposal.groundedGoalSet?.planningCoverage).toHaveLength(2);
   });
 
   it("keeps Candidate, allocator, history and interaction state unchanged when the coordinated write fails", async () => {
@@ -245,7 +269,7 @@ describe("P2 candidate review contracts", () => {
     if (!operationId) throw new Error("Expected a Candidate operation");
 
     writeFailure.failWrites = true;
-    await expect(useStudioStore.getState().acceptCandidateOperationAsync(project, operationId)).resolves.toBe("invalid_transaction");
+    await expect(useStudioStore.getState().acceptCandidateOperationAsync(project, operationId)).resolves.toMatchObject({ kind: "runtime_failure" });
     const after = useStudioStore.getState();
     expect(after.placedUnits).toEqual(before.placedUnits);
     expect(after.nextInstanceNumberBySpaceUnitId).toEqual(before.nextInstanceNumberBySpaceUnitId);
@@ -302,7 +326,7 @@ describe("P2 candidate review contracts", () => {
     const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
     useStudioStore.getState().setInitialLayout(project, []);
     expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
-    await expect(useStudioStore.getState().acceptAllCandidateOperationsAsync(project)).resolves.toBe("valid");
+    await expect(useStudioStore.getState().acceptAllCandidateOperationsAsync(project)).resolves.toEqual({ kind: "domain", status: "valid" });
     expect(isActiveCandidate(useStudioStore.getState().candidate)).toBe(false);
     const placedId = useStudioStore.getState().placedUnits[0]?.id;
     if (!placedId) throw new Error("Expected an accepted placement");

@@ -136,6 +136,13 @@ export class DecisionAssistantValidationError extends Error {
   }
 }
 
+export class DecisionAssistantSemanticValidationError extends DecisionAssistantValidationError {
+  constructor(message: string, issues: string[]) {
+    super(message, issues);
+    this.name = "DecisionAssistantSemanticValidationError";
+  }
+}
+
 function compactZodIssues(error: z.ZodError) {
   return error.issues.slice(0, 12).map((issue) => {
     const field = issue.path.join(".") || "response";
@@ -215,6 +222,6 @@ export function validateAssistantDecisionSemantics(response: AssistantDecisionRe
       issues.push(`explicit spatial anchor conflicts with model region: ${explicitSpatialAnchor.regionId}`);
     }
   }
-  if (issues.length > 0) throw new DecisionAssistantValidationError("Decision assistant response references unknown catalog data", [...new Set(issues)].slice(0, 12));
+  if (issues.length > 0) throw new DecisionAssistantSemanticValidationError("Decision assistant response references unknown catalog data", [...new Set(issues)].slice(0, 12));
   return response;
 }

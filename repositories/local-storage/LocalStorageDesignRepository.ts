@@ -117,6 +117,8 @@ const operationSchema = z.discriminatedUnion("kind", [
 ]);
 
 const candidateSchema = z.object({
+  schemaVersion: z.literal("1.3.0").optional(),
+  coverageCompleteness: z.enum(["complete", "legacy-limited"]).optional(),
   id: z.string().min(1),
   projectId: z.string().min(1),
   designId: z.string().optional(),
@@ -143,6 +145,8 @@ const candidateSchema = z.object({
       label: z.string().min(1),
       valueBasis: z.enum(["raw", "score", "analysis", "geometry"]),
       scope: z.enum(["global", "region"]),
+      priority: z.enum(["primary", "secondary"]).optional(),
+      support: z.enum(["drives-planning", "evaluation-only", "unsupported", "infeasible"]).optional(),
       unit: z.string(),
       before: z.number().finite().nullable(),
       after: z.number().finite().nullable(),
@@ -361,10 +365,12 @@ function upgradeEnvelope(parsed: ParsedEnvelope, actorId?: string): DesignStorag
   })) as WorkingLayoutRevision[];
   const candidates = parsed.candidates.map((candidate) => {
     const operationStatuses = Object.fromEntries(candidate.operations.map((entry) => [entry.operation.id, candidate.operationStatuses?.[entry.operation.id] ?? entry.state ?? "invalid"]));
+    const snapshot = normalizeProposalSnapshot(candidate.decisionProposalSnapshot);
     return {
       ...candidate,
+      coverageCompleteness: candidate.coverageCompleteness ?? (candidate.source === "ai" ? snapshot?.schemaVersion === "1.3.0" ? "complete" : "legacy-limited" : undefined),
       ...(candidate.operations.length > 0 || candidate.operationStatuses ? { operationStatuses } : {}),
-      decisionProposalSnapshot: normalizeProposalSnapshot(candidate.decisionProposalSnapshot),
+      decisionProposalSnapshot: snapshot,
       operations: candidate.operations.map((entry) => ({ ...entry, operation: { ...entry.operation } }))
     };
   }) as CandidateLayout[];

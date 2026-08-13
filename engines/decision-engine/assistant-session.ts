@@ -109,8 +109,10 @@ export class DecisionAssistantSession {
         const stage = error instanceof DecisionPlanningStageError ? error.stage : "grounding";
         throw runtimeError(stage, `runtime_${stage}`, baseline, { cause: error });
       }
-      const actionable = preparation.feasibility.feasible;
-      const partial = preparation.goalSet.planningCoverage.some((item) => item.support !== "actionable");
+      const primaryCoverage = preparation.goalSet.planningCoverage.filter((item) => item.priority === "primary");
+      const actionablePrimary = primaryCoverage.filter((item) => item.support === "drives-planning");
+      const actionable = preparation.feasibility.feasible && (primaryCoverage.length === 0 || actionablePrimary.length > 0);
+      const partial = actionablePrimary.length > 0 && actionablePrimary.length < primaryCoverage.length;
       return {
         response,
         retainedIntent: actionable ? response.intent : undefined,

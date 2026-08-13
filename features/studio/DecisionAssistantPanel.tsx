@@ -13,6 +13,7 @@ import { useLocale } from "@/components/layout/LocaleProvider";
 import { CandidateReview } from "./CandidateReview";
 import { recoveryActionsForFailure, useDecisionAssistantStore } from "./decision-assistant-store";
 import { useStudioStore } from "./studio-store";
+import { useRuntimeFailureStore } from "./runtime-failure-store";
 
 const responseComposer = new LocalDeterministicResponseComposer();
 
@@ -66,8 +67,8 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   const activeProbeId = useStudioStore((state) => state.activeProbeId);
   const spatialAnalysisParameters = useStudioStore((state) => state.spatialAnalysisParameters);
   const candidate = useStudioStore((state) => state.candidate);
-  const createDecisionCandidate = useStudioStore((state) => state.createDecisionCandidate);
-  const replaceDecisionCandidate = useStudioStore((state) => state.replaceDecisionCandidate);
+  const createDecisionCandidateDetailed = useStudioStore((state) => state.createDecisionCandidateDetailed);
+  const replaceDecisionCandidate = useStudioStore((state) => state.replaceDecisionCandidateDetailed);
   const resumeCandidateReview = useStudioStore((state) => state.resumeCandidateReview);
   const ensureWorkingRevision = useStudioStore((state) => state.ensureWorkingRevision);
   const insights = useDecisionAssistantStore((state) => state.insights);
@@ -84,6 +85,7 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   const failedTurn = useDecisionAssistantStore((state) => state.failedTurn);
   const recoveryState = useDecisionAssistantStore((state) => state.recoveryState);
   const planningContinuation = useDecisionAssistantStore((state) => state.planningContinuation);
+  const continuationFailureKey = useDecisionAssistantStore((state) => state.continuationFailureKey);
   const contextualPrompt = useDecisionAssistantStore((state) => state.contextualPrompt);
   const setProposalInput = useDecisionAssistantStore((state) => state.setProposalInput);
   const restoreProposal = useDecisionAssistantStore((state) => state.restoreProposal);
@@ -96,6 +98,9 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   const [showReplacementChoice, setShowReplacementChoice] = useState(false);
   const [showDataNotice, setShowDataNotice] = useState(false);
   const [candidateError, setCandidateError] = useState<string>();
+  const [candidateFailureKey, setCandidateFailureKey] = useState<string>();
+  const candidateFailure = useRuntimeFailureStore((state) => candidateFailureKey ? state.failures[candidateFailureKey] : undefined);
+  const continuationFailure = useRuntimeFailureStore((state) => continuationFailureKey ? state.failures[continuationFailureKey] : undefined);
   const [dismissedCompletionId, setDismissedCompletionId] = useState<string>();
   const [newMessageAvailable, setNewMessageAvailable] = useState(false);
   const timelineRef = useRef<HTMLDivElement>(null);
@@ -167,7 +172,7 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
           optionId: option.optionId,
           title: option.title,
           recommended: option.recommended,
-          primaryGoalLabels: option.goalSatisfaction.filter((goal) => goal.satisfied).slice(0, 2).map((goal) => goal.label),
+          primaryGoalLabels: option.goalSatisfaction.filter((goal) => goal.priority === "primary" && goal.support === "drives-planning" && goal.satisfied).map((goal) => goal.label),
           overallScoreDelta: option.overallScoreDelta
         }))
       } : undefined,
@@ -185,11 +190,19 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
       setShowReplacementChoice(true);
       return;
     }
-    const status = createDecisionCandidate(project, nextProposal);
-    if (status !== "valid") {
-      setCandidateError(chinese ? "未能形成可执行调整，当前方案没有改变。" : "No executable adjustment could be formed. The layout is unchanged.");
+    const result = createDecisionCandidateDetailed(project, nextProposal);
+    if (result.status !== "valid") {
+      if (result.command.kind === "runtime_failure") {
+        setCandidateFailureKey(result.command.failureKey);
+        setCandidateError(undefined);
+      } else {
+        setCandidateFailureKey(undefined);
+        setCandidateError(chinese ? "未能形成可执行调整，当前方案没有改变。" : "No executable adjustment could be formed. The layout is unchanged.");
+      }
       return;
     }
+    setCandidateFailureKey(undefined);
+    setCandidateError(undefined);
     const created = useStudioStore.getState().candidate;
     if (created) {
       const presentation = responseComposer.composePlanningResult({ groundedGoalSet: nextProposal.groundedGoalSet, proposal: nextProposal, locale });
@@ -226,11 +239,19 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
 
   function replaceWithLatestProposal() {
     if (!proposal) return;
-    const status = replaceDecisionCandidate(project, proposal);
-    if (status !== "valid") {
-      setCandidateError(chinese ? "新方案创建失败，原有方案仍可继续处理。" : "The replacement plan could not be created. The original option remains available.");
+    const result = replaceDecisionCandidate(project, proposal);
+    if (result.status !== "valid") {
+      if (result.command.kind === "runtime_failure") {
+        setCandidateFailureKey(result.command.failureKey);
+        setCandidateError(undefined);
+      } else {
+        setCandidateFailureKey(undefined);
+        setCandidateError(chinese ? "新方案创建失败，原有方案仍可继续处理。" : "The replacement plan could not be created. The original option remains available.");
+      }
       return;
     }
+    setCandidateFailureKey(undefined);
+    setCandidateError(undefined);
     setShowReplacementChoice(false);
     const created = useStudioStore.getState().candidate;
     if (created) {
@@ -289,12 +310,12 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
         if (entry.kind === "candidate" || entry.kind === "resumed-candidate") return entry.candidateId === candidateId && (activeCandidate || candidateId !== dismissedCompletionId) ? <div key={entry.entryId}><p className="mr-6 rounded-lg bg-blue-50 px-2.5 py-2 text-[11px] text-blue-900">{entry.content}</p><CandidateReview project={project} proposal={proposal} onDismissCompletion={() => setDismissedCompletionId(candidateId)} /></div> : null;
         if (entry.kind === "user") return <div key={entry.entryId} className="ml-8 rounded-lg bg-blue-600 px-2.5 py-2 text-[11px] leading-4 text-white" data-testid="assistant-user-message">{entry.content}</div>;
         if (entry.kind === "error") return <div key={entry.entryId} role="alert" className="mr-6 rounded-lg bg-rose-50 px-2.5 py-2 text-[11px] text-rose-700">{entry.content}</div>;
-        if (entry.kind === "assistant" && entry.requestId === latestAssistantRequestId && assistantResponse) return <AssistantResponseCard key={entry.entryId} response={assistantResponse} evidence={assistantEvidenceCatalog} onPlan={() => void continuePlanning()} planning={interactionStatus === "planning"} planningLabel={planningContinuation?.ctaLabel} chinese={chinese} />;
+        if (entry.kind === "assistant" && entry.requestId === latestAssistantRequestId && assistantResponse) return <div key={entry.entryId}><AssistantResponseCard response={assistantResponse} evidence={assistantEvidenceCatalog} onPlan={() => void continuePlanning()} planning={interactionStatus === "planning"} planningLabel={planningContinuation?.ctaLabel} chinese={chinese} />{proposal && proposal.operations.length === 0 ? <CandidateReview project={project} proposal={proposal} /> : null}</div>;
         return <div key={entry.entryId} className="mr-6 rounded-lg bg-slate-100 px-2.5 py-2 text-[11px] leading-4 text-slate-700" data-testid="assistant-message">{entry.content}</div>;
       })}
       {timeline.length === 0 && assistantResponse ? <AssistantResponseCard response={assistantResponse} evidence={assistantEvidenceCatalog} onPlan={() => void continuePlanning()} planning={interactionStatus === "planning"} planningLabel={planningContinuation?.ctaLabel} chinese={chinese} /> : null}
       {timeline.length === 0 && !assistantResponse && proposal ? <CandidateReview project={project} proposal={proposal} onDismissCompletion={() => setDismissedCompletionId(candidateId)} /> : null}
-      {visibleProposalError || candidateError ? <div role="alert" className="rounded-md bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700">{candidateError ?? visibleProposalError}</div> : null}
+      {visibleProposalError || candidateError || candidateFailure || continuationFailure ? <div role="alert" data-runtime-stage={candidateFailure?.error.stage ?? continuationFailure?.error.stage} className="rounded-md bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700"><span>{candidateFailure?.error.safeMessage ?? continuationFailure?.error.safeMessage ?? candidateError ?? visibleProposalError}</span>{candidateFailure && proposal ? <button type="button" onClick={() => createCandidateFromProposal(proposal)} className="ml-2 font-bold underline">{chinese ? "重试" : "Retry"}</button> : null}{continuationFailure && continuationFailure.error.recoverability === "retry" ? <button type="button" onClick={() => void continuePlanning()} className="ml-2 font-bold underline">{chinese ? "重试" : "Retry"}</button> : null}</div> : null}
       {failedTurn && recoveryActions.length > 0 ? <div className="flex gap-1.5" data-testid="assistant-recovery-actions" data-recovery-state={recoveryState}>
         {recoveryActions.includes("retry") || recoveryActions.includes("regenerate_current") ? <button type="button" disabled={busy || recoveryRunning} data-testid={recoveryActions.includes("regenerate_current") ? "assistant-regenerate-current" : "assistant-retry"} onClick={() => void recoverFailedTurn("remote")} className="flex-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700 disabled:bg-slate-100 disabled:text-slate-400">{recoveryRunning ? (chinese ? "正在恢复…" : "Recovering…") : recoveryActions.includes("regenerate_current") ? (chinese ? "基于最新方案重新生成" : "Regenerate from current layout") : (chinese ? "重试" : "Retry")}</button> : null}
         {recoveryActions.includes("local_fallback") ? <button type="button" disabled={busy || recoveryRunning} data-testid="assistant-use-basic" onClick={() => void recoverFailedTurn("local")} className="flex-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700 disabled:bg-slate-100 disabled:text-slate-400">{recoveryRunning ? (chinese ? "正在恢复…" : "Recovering…") : (chinese ? "使用基础解析" : "Use basic parser")}</button> : null}

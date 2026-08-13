@@ -197,8 +197,10 @@ export type DecisionAssistantApiFailure = {
       | "network"
       | "service"
       | "invalid_json"
+      | "empty_content"
       | "schema_invalid"
       | "repair_failed"
+      | "semantic_invalid"
       | "invalid_response";
     message: string;
     rateLimitSource?: "local" | "provider";

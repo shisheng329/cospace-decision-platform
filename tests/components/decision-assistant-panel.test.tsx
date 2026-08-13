@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/components/layout/LocaleProvider";
 import { DECISION_INTENT_PROMPT_VERSION } from "@/domain/decision-assistant";
+import { runtimeError } from "@/engines/decision-engine/runtime-error";
 import type { DecisionProposal } from "@/domain/decision";
 import type { Project } from "@/domain/types";
 import { DecisionAssistantPanel } from "@/features/studio/DecisionAssistantPanel";
@@ -15,6 +16,10 @@ import { JsonProjectRepository } from "@/repositories";
 
 const originalAcceptCandidateOperationAsync = useStudioStore.getState().acceptCandidateOperationAsync;
 const originalRefreshCandidateOptionsAsync = useStudioStore.getState().refreshCandidateOptionsAsync;
+
+function failedTurn(turnId: string, requestId: string, message: string, error: ReturnType<typeof runtimeError>, recoveryState: "failed" | "retrying" | "local_fallback_running" | "stale") {
+  return { turnId, requestId, message, failureKey: `assistant_turn:${turnId}`, runtimeError: error.snapshot(), recoveryState };
+}
 
 describe("DecisionAssistantPanel", () => {
   let project: Project;
@@ -82,6 +87,23 @@ describe("DecisionAssistantPanel", () => {
     expect(screen.queryByTestId("proposal-analysis")).not.toBeInTheDocument();
   });
 
+  it("does not let an older completed Candidate hide a newer Proposal with the same requirement", () => {
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const completed = useStudioStore.getState().candidate;
+    if (!completed) throw new Error("Expected a Candidate");
+    const older = { ...proposal([{ issueId: "old", kind: "clarification", message: "旧建议" }]), proposalId: "proposal-old", userRequirement: "同一需求" };
+    const newer = { ...proposal([{ issueId: "new", kind: "infeasible", message: "新规划没有满足全部目标的安全方案" }]), proposalId: "proposal-new", userRequirement: "同一需求" };
+    useStudioStore.setState({
+      candidate: { ...completed, status: "rejected", source: "ai", decisionProposalSnapshot: older }
+    });
+
+    render(<LocaleProvider><CandidateReview project={project} proposal={newer} /></LocaleProvider>);
+
+    expect(screen.getByTestId("proposal-issues")).toHaveTextContent("新规划没有满足全部目标的安全方案");
+    expect(screen.queryByTestId("candidate-completion-summary")).not.toBeInTheDocument();
+  });
+
   it("projects one transaction-linked contextual prompt beside the composer", () => {
     useDecisionAssistantStore.setState({
       insights: [{ insightId: "analysis-insight", severity: "info", title: "布局已更新", description: "已刷新", evidence: [], suggestedIntent: "检查新增单元影响", suggestedIntentMode: "analysis", relatedPlacementIds: [] }],
@@ -120,7 +142,7 @@ describe("DecisionAssistantPanel", () => {
         intent: { mode: "optimize", goals: [], regionIds: ["central"], referencedDisplayCodes: [], protectedDisplayCodes: [], forbiddenOperations: ["remove"], preferredOperations: ["move"], spaceUnitReferences: [] },
         sourceRequirement: "中间有点挤",
         goalSet: {
-          goalSetId: "grounded-test", primaryGoals: [], secondaryGoals: [], hardConstraints: [], softConstraints: [], protectedDisplayCodes: [], allowedOperations: ["move"], preferredOperations: ["move"], forbiddenOperations: ["remove"], assumptions: [], planningCoverage: [{ metricId: "target-open-cell-ratio", priority: "primary", support: "actionable" }], sourceRequirement: "中间有点挤", metricCatalogRevision: "a".repeat(64)
+          goalSetId: "grounded-test", primaryGoals: [], secondaryGoals: [], hardConstraints: [], softConstraints: [], protectedDisplayCodes: [], allowedOperations: ["move"], preferredOperations: ["move"], forbiddenOperations: ["remove"], assumptions: [], planningCoverage: [{ goalId: "goal-open", sourceMeaning: "中间有点挤", metricId: "target-open-cell-ratio", label: "开敞度", priority: "primary", scope: "global", support: "drives-planning" }], coverageCompleteness: "complete", sourceRequirement: "中间有点挤", metricCatalogRevision: "a".repeat(64)
         },
         feasibility: { feasible: true, allowedStrategies: ["move"], issues: [], alternatives: [] },
         ctaLabel: "生成调整方案"
@@ -191,7 +213,7 @@ describe("DecisionAssistantPanel", () => {
     useDecisionAssistantStore.setState({
       modelUnavailable: true,
       proposalError: "自然语言助手暂时不可用。",
-      failedTurn: { turnId: "turn-1", requestId: "request-1", message: "改善绿化", failureKind: "network", recoveryState: "failed" },
+      failedTurn: failedTurn("turn-1", "request-1", "改善绿化", runtimeError("transport", "network", { requestId: "request-1", turnId: "turn-1" }), "failed"),
       recoveryState: "failed"
     });
     render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
@@ -243,7 +265,7 @@ describe("DecisionAssistantPanel", () => {
 
   it("offers current-layout regeneration but no local fallback for stale context", () => {
     useDecisionAssistantStore.setState({
-      failedTurn: { turnId: "turn-stale", requestId: "request-stale", message: "改善绿化", failureKind: "stale_context", recoveryState: "stale" },
+      failedTurn: failedTurn("turn-stale", "request-stale", "改善绿化", runtimeError("stale", "stale_context", { requestId: "request-stale", turnId: "turn-stale" }), "stale"),
       recoveryState: "stale",
       proposalError: "方案已更新，请重新生成建议。"
     });
@@ -253,12 +275,12 @@ describe("DecisionAssistantPanel", () => {
   });
 
   it("uses one recovery policy and disables both actions while the same Turn is recovering", () => {
-    expect(recoveryActionsForFailure({ turnId: "turn-network", requestId: "request-network", message: "改善绿化", failureKind: "network", recoveryState: "failed" })).toEqual(["retry", "local_fallback"]);
-    expect(recoveryActionsForFailure({ turnId: "turn-stale", requestId: "request-stale", message: "改善绿化", failureKind: "stale_context", recoveryState: "stale" })).toEqual(["regenerate_current"]);
-    expect(recoveryActionsForFailure({ turnId: "turn-invalid", requestId: "request-invalid", message: "改善绿化", failureKind: "invalid_request", recoveryState: "failed" })).toEqual([]);
+    expect(recoveryActionsForFailure(failedTurn("turn-network", "request-network", "改善绿化", runtimeError("transport", "network", { requestId: "request-network", turnId: "turn-network" }), "failed"))).toEqual(["retry", "local_fallback"]);
+    expect(recoveryActionsForFailure(failedTurn("turn-stale", "request-stale", "改善绿化", runtimeError("stale", "stale_context", { requestId: "request-stale", turnId: "turn-stale" }), "stale"))).toEqual(["regenerate_current"]);
+    expect(recoveryActionsForFailure(failedTurn("turn-invalid", "request-invalid", "改善绿化", runtimeError("request_validation", "invalid_request", { requestId: "request-invalid", turnId: "turn-invalid" }, { recoverability: "none" }), "failed"))).toEqual([]);
 
     useDecisionAssistantStore.setState({
-      failedTurn: { turnId: "turn-running", requestId: "request-running", message: "改善绿化", failureKind: "network", recoveryState: "retrying" },
+      failedTurn: failedTurn("turn-running", "request-running", "改善绿化", runtimeError("transport", "network", { requestId: "request-running", turnId: "turn-running" }), "retrying"),
       recoveryState: "retrying",
       proposalStatus: "calculating",
       interactionStatus: "interpreting"
@@ -344,7 +366,7 @@ describe("DecisionAssistantPanel", () => {
           recommended: true,
           evaluationRevisionId: "older-revision",
           evaluationContextFingerprint: "a".repeat(64),
-          goalSatisfaction: [{ goalId: "green", metricId: "green-ratio", label: "绿化率", valueBasis: "raw", scope: "global", unit: "%", before: 20, after: 30, delta: 10, normalizedDelta: 0.1, satisfied: true, tradeoff: false }],
+          goalSatisfaction: [{ goalId: "green", metricId: "green-ratio", label: "绿化率", valueBasis: "raw", scope: "global", priority: "primary", support: "drives-planning", unit: "%", before: 20, after: 30, delta: 10, normalizedDelta: 0.1, satisfied: true, tradeoff: false }],
           overallScoreDelta: 1,
           summary: "绿化率提高 10 个百分点"
         }]

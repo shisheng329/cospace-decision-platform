@@ -51,7 +51,7 @@ function groundedGoal(input: {
   priority: GroundedDecisionGoal["priority"];
   regionId?: string;
   fallbackDirection: GroundedDecisionGoal["direction"];
-  index: number;
+  goalId: string;
 }): GroundedDecisionGoal {
   const basis = valueBasis(input.entry, input.source);
   const direction = input.fallbackDirection === "preserve" || input.fallbackDirection === "assess"
@@ -60,7 +60,7 @@ function groundedGoal(input: {
   const domainSpan = input.entry.domain ? Math.abs(input.entry.domain[1] - input.entry.domain[0]) : undefined;
   const preservationTolerance = basis.valueBasis === "score" ? 3 : domainSpan === undefined ? 0 : domainSpan * 0.03;
   return {
-    goalId: `goal-${input.index + 1}-${input.entry.metricId}`,
+    goalId: input.goalId,
     metricId: input.entry.metricId,
     valueBasis: basis.valueBasis,
     objectiveKind: input.entry.objectiveKind,
@@ -93,9 +93,13 @@ export async function groundDecisionIntent(input: {
   for (const semanticGoal of intent.goals) {
     const entry = metricCatalogEntry(context.metricCatalog, semanticGoal.metricId);
     if (!entry) throw new DecisionGoalGroundingError([`未知指标：${semanticGoal.metricId}`]);
+    const semanticKey = canonicalSerialize({ metricId: entry.metricId, direction: semanticGoal.direction, priority: semanticGoal.priority, regionId: semanticGoal.regionId ?? null });
+    const goalId = `goal-${(await sha256Fingerprint(semanticKey)).slice(0, 20)}`;
+    const coverageBase = { goalId, sourceMeaning: sourceRequirement, metricId: entry.metricId, label: entry.businessName.zh, priority: semanticGoal.priority, scope: semanticGoal.regionId ? "region" as const : "global" as const, regionId: semanticGoal.regionId };
     if (entry.planningSupport === "analyze-only") {
       const reason = `${entry.businessName.zh}当前仅支持分析说明。`;
-      planningCoverage.push({ metricId: entry.metricId, priority: semanticGoal.priority, support: "analyze-only", reason });
+      planningCoverage.push({ ...coverageBase, support: "evaluation-only", reason });
+      goals.push(groundedGoal({ entry, source: sourceRequirement, priority: semanticGoal.priority, regionId: semanticGoal.regionId, fallbackDirection: "assess", goalId }));
       assumptions.push(reason);
       continue;
     }
@@ -103,11 +107,12 @@ export async function groundDecisionIntent(input: {
       const children = actionableChildren(entry, context.metricCatalog);
       if (children.length === 0) {
         const reason = `${entry.businessName.zh}无法可靠分解为当前可规划指标。`;
-        planningCoverage.push({ metricId: entry.metricId, priority: semanticGoal.priority, support: "analyze-only", reason });
+        planningCoverage.push({ ...coverageBase, support: "evaluation-only", reason });
+        goals.push(groundedGoal({ entry, source: sourceRequirement, priority: semanticGoal.priority, regionId: semanticGoal.regionId, fallbackDirection: "assess", goalId }));
         assumptions.push(reason);
         continue;
       }
-      planningCoverage.push({ metricId: entry.metricId, priority: semanticGoal.priority, support: "actionable" });
+      planningCoverage.push({ ...coverageBase, support: "drives-planning" });
       const primaryChild = children[0];
       goals.push(groundedGoal({
         entry: primaryChild,
@@ -115,7 +120,7 @@ export async function groundDecisionIntent(input: {
         priority: semanticGoal.priority,
         regionId: semanticGoal.regionId,
         fallbackDirection: semanticGoal.direction,
-        index: goals.length
+        goalId
       }));
       for (const child of children.slice(1, 3)) {
         goals.push(groundedGoal({
@@ -124,20 +129,20 @@ export async function groundDecisionIntent(input: {
           priority: "secondary",
           regionId: semanticGoal.regionId,
           fallbackDirection: "preserve",
-          index: goals.length
+          goalId: `goal-${(await sha256Fingerprint(canonicalSerialize({ parent: goalId, metricId: child.metricId }))).slice(0, 20)}`
         }));
       }
       assumptions.push(`${entry.businessName.zh}按当前最弱且可规划的子指标分解。`);
       continue;
     }
-    planningCoverage.push({ metricId: entry.metricId, priority: semanticGoal.priority, support: "actionable" });
+    planningCoverage.push({ ...coverageBase, support: "drives-planning" });
     goals.push(groundedGoal({
       entry,
       source: sourceRequirement,
       priority: semanticGoal.priority,
       regionId: semanticGoal.regionId,
       fallbackDirection: semanticGoal.direction,
-      index: goals.length
+      goalId
     }));
   }
 
@@ -161,6 +166,7 @@ export async function groundDecisionIntent(input: {
     forbiddenOperations: forbidden,
     assumptions,
     planningCoverage,
+    coverageCompleteness: "complete" as const,
     sourceRequirement,
     metricCatalogRevision: context.metricCatalogRevision
   };
@@ -168,6 +174,7 @@ export async function groundDecisionIntent(input: {
     ...draft,
     primaryGoals: draft.primaryGoals.map(({ sourceMeaning: _sourceMeaning, ...goal }) => goal),
     secondaryGoals: draft.secondaryGoals.map(({ sourceMeaning: _sourceMeaning, ...goal }) => goal),
+    planningCoverage: draft.planningCoverage.map(({ sourceMeaning: _sourceMeaning, ...coverage }) => coverage),
     sourceRequirement: undefined
   };
   const goalSetId = `grounded-${(await sha256Fingerprint(canonicalSerialize(identityDraft))).slice(0, 20)}`;
@@ -182,7 +189,10 @@ export type DecisionFeasibility = {
 };
 
 export function analyzeDecisionFeasibility(context: DecisionContext, goalSet: GroundedGoalSet): DecisionFeasibility {
-  const planningGoals = goalSet.primaryGoals.length > 0 ? goalSet.primaryGoals : goalSet.secondaryGoals;
+  const planningIds = new Set(goalSet.planningCoverage.filter((coverage) => coverage.support === "drives-planning").map((coverage) => coverage.goalId));
+  const planningPrimary = goalSet.primaryGoals.filter((goal) => planningIds.has(goal.goalId));
+  const planningSecondary = goalSet.secondaryGoals.filter((goal) => planningIds.has(goal.goalId));
+  const planningGoals = planningPrimary.length > 0 ? planningPrimary : planningSecondary;
   const perGoal = planningGoals.map((goal) => {
     const entry = metricCatalogEntry(context.metricCatalog, goal.metricId);
     return goalSet.allowedOperations.filter((operation) => entry?.operationSensitivity[operation] && entry.operationSensitivity[operation] !== "none");
@@ -190,8 +200,8 @@ export function analyzeDecisionFeasibility(context: DecisionContext, goalSet: Gr
   const allowedStrategies = goalSet.allowedOperations.filter((operation) => perGoal.length === 0 || perGoal.every((operations) => operations.includes(operation)));
   const issues: string[] = [];
   const alternatives: string[] = [];
-  const actionableCoverage = goalSet.planningCoverage.filter((item) => item.support === "actionable");
-  const uncoveredPrimary = goalSet.planningCoverage.filter((item) => item.priority === "primary" && item.support !== "actionable");
+  const actionableCoverage = goalSet.planningCoverage.filter((item) => item.support === "drives-planning");
+  const uncoveredPrimary = goalSet.planningCoverage.filter((item) => item.priority === "primary" && item.support !== "drives-planning");
   const explicitOperationWithoutMetricGoal = goalSet.planningCoverage.length === 0 && goalSet.allowedOperations.length === 1;
   if (actionableCoverage.length === 0 && !explicitOperationWithoutMetricGoal) {
     allowedStrategies.splice(0, allowedStrategies.length);

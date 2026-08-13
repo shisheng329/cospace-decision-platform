@@ -13,6 +13,29 @@ import { applyMinimalClarificationPolicy } from "@/engines/decision-engine/seman
 import { decisionContextFixture } from "./fixtures/decision-context";
 
 describe("decision assistant contract", () => {
+  it("preserves every explicit openness and greenery goal instead of accepting a model substitution", () => {
+    const request = assistantRequestFixture({ message: "左下角有点挤，绿化也不够。" });
+    const response = parseAssistantDecisionResponse({
+      type: "intent", message: "改善空间效率和绿化。", executableRequested: false,
+      evidenceRefs: [], claims: [], assumptions: [],
+      intent: {
+        mode: "optimize",
+        goals: [
+          { metricId: "space-utilization", direction: "increase", priority: "primary", regionId: "southwest" },
+          { metricId: "green-ratio", direction: "increase", priority: "primary", regionId: "southwest" }
+        ],
+        regionIds: ["southwest"], referencedDisplayCodes: [], protectedDisplayCodes: [],
+        forbiddenOperations: ["remove"], preferredOperations: ["move", "add"], spaceUnitReferences: []
+      }
+    });
+
+    const policy = applyMinimalClarificationPolicy(response, request);
+
+    expect(policy.type).toBe("intent");
+    if (policy.type !== "intent") throw new Error("Expected intent");
+    expect(policy.intent.goals.map((goal) => goal.metricId)).toEqual(["target-open-cell-ratio", "green-ratio"]);
+  });
+
   it("answers capability questions on the local fast path without model access or planning", async () => {
     const interpreter = { interpret: async () => { throw new Error("model must not be called"); } };
     const session = new DecisionAssistantSession(interpreter);

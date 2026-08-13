@@ -29,8 +29,8 @@
 
 ## P2.4-4: verification and manual gate
 
-- [x] Run Node 22.23.1 typecheck, lint, unit, component, Fallow, E2E, independent build, strict OpenSpec validation, and diff/status checks.
-- [x] Create the three planned local implementation commits without archiving, pushing, opening a PR, or starting P3/P4.
+- [ ] Run Node 22.23.1 typecheck, lint, unit, component, Fallow, E2E, independent build, strict OpenSpec validation, and diff/status checks.
+- [ ] Create complete local implementation commits without archiving, pushing, opening a PR, or starting P3/P4.
 - [x] If a local ignored key exists, run the bounded real-model acceptance matrix; otherwise ask the user to configure `.env.local` without sharing the key.
 - [ ] Complete P2.4 manual acceptance only after the user explicitly says `P2.4人工验收通过，可以归档OpenSpec`.
 
@@ -73,3 +73,21 @@
 - [x] Move the existing 2D product compass into a Viewport-owned bottom-right safe overlay and hide it from unsupported free-camera modes.
 - [x] Add unit, component, route, and E2E regressions for fallback continuity, duplicate prevention, late request results, rate-limit provenance, and compact viewport geometry.
 - [x] Complete the real-provider 12-turn stability matrix and preserve the evidence outside Git.
+
+## P2.4-9: runtime classification and multi-goal integrity
+
+- [x] Make `DecisionAssistantRuntimeError` the sole stage/code/recovery authority and retain `failureKind` only as a derived compatibility projection.
+- [x] Separate transport, decode, provider schema, semantic, context, fingerprint, grounding, feasibility, planning, Candidate materialization, Candidate persistence, stale, and unknown failures with safe diagnostics.
+- [x] Preserve every explicit goal through stable identity, planning coverage, Candidate satisfaction, compact UI presentation, persistence, and remaining-option refresh.
+- [x] Normalize legacy snapshots without inventing historical goals and cover populated, non-finite, and orphan-reference data boundaries.
+- [ ] Complete Node 22 quality, E2E, build, populated/legacy browser, multi-goal, recovery, no-safe-candidate, and real-provider acceptance without archiving this Change.
+
+## P2.4-10: stability closure
+
+- [x] Replace the recovery-only proposal shortcut with a shared local language interpreter that returns answer, clarification, or intent; only intent enters the deterministic planning chain.
+- [x] Separate request validation, response decoding, response-contract, provider-schema, semantic-validation, and transport failures while retaining rate-limit and retry metadata.
+- [x] Store runtime failures in a bounded registry keyed by scope and operation identity so Assistant, continuation, Candidate creation/replacement/acceptance, and refresh failures cannot overwrite one another.
+- [x] Canonicalize only set-like fingerprint inputs by complete business records while preserving goal, operation, conversation, and other semantic sequences.
+- [x] Require Node 22.23.1 and mutually exclusive access to the shared `.next` directory through the repository npm launcher, with canonical repository keys and owner-only lock release.
+- [ ] Re-run all Node 22 automated gates, guarded dev/build concurrency checks, browser recovery and multi-goal acceptance, and any available real-provider checks before marking the automated closure complete.
+- [ ] Keep P2.4 manual acceptance incomplete until the user explicitly approves it.

@@ -4,7 +4,7 @@ const studioPath = "/projects/dtwin-student-community/studio";
 test.setTimeout(90_000);
 
 async function installAssistantUnavailable(page: import("@playwright/test").Page) {
-  await page.route("**/api/decision-assistant", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ error: { code: "unavailable", message: "自然语言助手暂时不可用。" } }) }));
+  await page.route("**/api/decision-assistant", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ error: { code: "network", message: "自然语言助手暂时不可用。" } }) }));
 }
 
 test.beforeEach(async ({ page }) => {
@@ -89,11 +89,8 @@ test("P1.1 rejects one Candidate operation in Suggestions without changing the f
   await page.getByTestId("decision-generate").click();
   await page.getByTestId("assistant-use-basic").click();
   await expect(page.getByTestId("candidate-review")).toBeVisible({ timeout: 30_000 });
-  const candidateOperation = page.locator("[data-candidate-operation]").first();
-  await expect(candidateOperation).toBeVisible();
-  await page.getByRole("button", { name: "拒绝此项", exact: true }).first().hover();
-  await expect(candidateOperation).toHaveClass(/ring-cyan-500/);
-  await page.getByRole("button", { name: "拒绝此项", exact: true }).first().click();
+  await expect(page.locator("[data-candidate-option-card]").first()).toBeVisible();
+  await page.getByRole("button", { name: "放弃这些方案", exact: true }).click();
   await expect(page.getByTestId("candidate-completion-summary")).toBeVisible();
   await expect(page.getByTestId("candidate-sticky-actions")).toHaveCount(0);
   await expect(page.locator("button[data-locked]")).toHaveCount(formalCellCount);

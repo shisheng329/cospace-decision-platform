@@ -281,3 +281,76 @@ The server SHALL distinguish local demonstration throttling from an upstream pro
 - **WHEN** the local best-effort limiter rejects a request
 - **THEN** the failure identifies `local` as its source
 - **AND** it is not reported as evidence that the configured model provider is unstable.
+
+### Requirement: Runtime failures have one stage-aware authority
+
+The Assistant SHALL represent runtime failures through one stage, code, and recovery contract. Compatibility failure kinds SHALL be derived from that contract and SHALL NOT be assigned independently by UI state.
+
+#### Scenario: A successful HTTP response is not JSON
+
+- **WHEN** the same-origin route returns HTTP 200 with a non-JSON body
+- **THEN** the failure stage is `response_decode`
+- **AND** retry and explicit local fallback are offered without claiming that the layout is invalid.
+
+#### Scenario: Candidate persistence fails
+
+- **WHEN** a valid Candidate domain object cannot be written to storage
+- **THEN** the failure stage is `candidate_persistence`
+- **AND** it is not classified as Candidate materialization or provider unavailability.
+
+### Requirement: Explicit goals retain complete planning coverage
+
+Every explicit user goal SHALL retain one stable goal identity through grounding, coverage, Candidate evaluation, persistence, and remaining-option refresh. Coverage existence SHALL NOT imply participation in planning ranking.
+
+#### Scenario: Only one of two primary goals drives planning
+
+- **WHEN** one primary goal is actionable and the other is evaluation-only
+- **THEN** only the actionable goal drives search and ranking
+- **AND** both goals remain visible in planning coverage and Candidate comparison.
+
+#### Scenario: Historical Candidate lacks complete goal data
+
+- **WHEN** a pre-1.3 Candidate is loaded without complete goal coverage
+- **THEN** it is marked as legacy-limited
+- **AND** current metrics or model output are not used to invent historical goals.
+
+### Requirement: Local recovery shares the language interpretation contract
+
+The explicit local recovery SHALL return an answer, clarification, or validated intent through the same interpreter boundary as the configured remote provider. Only a validated intent SHALL enter grounding and planning, and a later ordinary user turn SHALL use the configured remote provider again.
+
+#### Scenario: A provider failure is recovered locally
+
+- **WHEN** the user selects local recovery for a recoverable remote interpretation failure
+- **THEN** the original turn is retained and the recovery receives a new request identity
+- **AND** the local interpreter performs no remote route request
+- **AND** it returns either an evidence-grounded answer, a clarification, or a schema-1.3 Candidate produced by the shared deterministic planner.
+
+### Requirement: Runtime failures are isolated by operation
+
+The platform SHALL store the authoritative runtime-error snapshot by operation scope and identity. Concurrent Assistant and Candidate failures SHALL remain independently selectable, and success or retry SHALL clear only the matching operation record.
+
+#### Scenario: Candidate refresh and Assistant turn fail concurrently
+
+- **WHEN** a remaining-option refresh fails while an Assistant turn also fails
+- **THEN** both failure records remain available with their own stage, code, recovery, and retry context
+- **AND** neither UI surface derives or overwrites the other failure.
+
+### Requirement: Next runtime uses one guarded build directory
+
+Supported repository npm scripts SHALL require Node 22.23.1 and mutually exclusive ownership of the shared `.next` directory. Lock identity SHALL use the canonical real repository path and SHALL be released only by its owner.
+
+#### Scenario: Build starts while development is active
+
+- **WHEN** a guarded development process owns the repository lock and a guarded build is requested
+- **THEN** build fails quickly before writing `.next`
+- **AND** the existing development route remains usable.
+
+### Requirement: Fingerprints canonicalize sets without reordering sequences
+
+Fingerprint generation SHALL sort only true set-like collections by complete stable records. Goal priority, operation sequence, conversation history, and dependent multi-step operations SHALL retain their domain order.
+
+#### Scenario: Equivalent set insertion order differs
+
+- **WHEN** two contexts contain the same regions, aliases, dimensions, indicators, and analysis cells in different insertion order
+- **THEN** their fingerprints are identical
+- **AND** reordering a semantic goal or operation sequence remains observable.

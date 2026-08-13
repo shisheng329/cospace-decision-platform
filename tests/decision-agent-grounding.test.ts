@@ -44,6 +44,31 @@ const publicSpaceMetric = metric({
 });
 
 describe("generalized decision grounding", () => {
+  it("preserves every explicit primary goal with stable semantic identity and planning coverage", async () => {
+    const context = decisionContextFixture();
+    const dualIntent = intent(
+      { metricId: "target-open-cell-ratio", direction: "increase", priority: "primary", regionId: "south" },
+      { goals: [
+        { metricId: "target-open-cell-ratio", direction: "increase", priority: "primary", regionId: "south" },
+        { metricId: "green-ratio", direction: "increase", priority: "primary", regionId: "south" }
+      ] }
+    );
+    const first = await groundDecisionIntent({ context, intent: dualIntent, sourceRequirement: "左下角有点挤，绿化也不够。" });
+    const reordered = await groundDecisionIntent({ context, intent: { ...dualIntent, goals: [...dualIntent.goals].reverse() }, sourceRequirement: "左下角有点挤，绿化也不够。" });
+    expect(first.primaryGoals.map((goal) => goal.metricId)).toEqual(["target-open-cell-ratio", "green-ratio"]);
+    expect(first.planningCoverage).toHaveLength(2);
+    expect(first.planningCoverage.every((coverage) => coverage.support === "drives-planning")).toBe(true);
+    expect(new Map(reordered.primaryGoals.map((goal) => [goal.metricId, goal.goalId]))).toEqual(new Map(first.primaryGoals.map((goal) => [goal.metricId, goal.goalId])));
+  });
+
+  it("keeps evaluation-only goals in the goal set but excludes them from planning participation", async () => {
+    const analysisOnly = metric({ metricId: "heritage-quality", businessName: { zh: "文化品质", en: "Heritage quality" }, planningSupport: "analyze-only", operationSensitivity: {} });
+    const context = decisionContextFixture({ metricCatalog: [...decisionMetricCatalogFixture, analysisOnly] });
+    const grounded = await groundDecisionIntent({ context, intent: intent({ metricId: "heritage-quality", direction: "increase", priority: "primary" }), sourceRequirement: "提高文化品质" });
+    expect(grounded.primaryGoals[0]).toMatchObject({ metricId: "heritage-quality", direction: "assess" });
+    expect(grounded.planningCoverage[0]).toMatchObject({ goalId: grounded.primaryGoals[0]?.goalId, support: "evaluation-only" });
+    expect(analyzeDecisionFeasibility(context, grounded).feasible).toBe(false);
+  });
   it("keeps every explicit catalog metric as a semantic anchor", () => {
     const catalog = [...decisionMetricCatalogFixture, publicSpaceMetric];
     expect(findExplicitMetricAnchors("提高公共空间比例，不是绿化率", catalog).map((item) => item.metricId)).toEqual(["public-open-space-ratio"]);
@@ -184,10 +209,14 @@ describe("generalized decision grounding", () => {
   });
 
   it("uses aggregate primary utility and explicit tolerances instead of any single positive delta", () => {
-    const goalSet: Pick<GroundedGoalSet, "primaryGoals" | "maxOverallScoreDecrease"> = {
+    const goalSet: Pick<GroundedGoalSet, "primaryGoals" | "planningCoverage" | "maxOverallScoreDecrease"> = {
       primaryGoals: [
         { goalId: "green", metricId: "green-ratio", valueBasis: "raw", objectiveKind: "maximize", scope: "global", direction: "increase", tolerance: 0, priority: "primary", sourceMeaning: "green" },
         { goalId: "public", metricId: "public-open-space-ratio", valueBasis: "raw", objectiveKind: "maximize", scope: "global", direction: "increase", tolerance: 1, priority: "primary", sourceMeaning: "public" }
+      ],
+      planningCoverage: [
+        { goalId: "green", sourceMeaning: "green", metricId: "green-ratio", label: "green", priority: "primary", scope: "global", support: "drives-planning" },
+        { goalId: "public", sourceMeaning: "public", metricId: "public-open-space-ratio", label: "public", priority: "primary", scope: "global", support: "drives-planning" }
       ],
       maxOverallScoreDecrease: 3
     };
@@ -195,6 +224,8 @@ describe("generalized decision grounding", () => {
       goalId,
       metricId: goalId,
       label: goalId,
+      priority: "primary",
+      support: "drives-planning",
       valueBasis: "raw",
       scope: "global",
       unit: "%",

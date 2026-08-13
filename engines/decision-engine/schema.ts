@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { DecisionContext, DecisionProposal, DecisionProposalSnapshot } from "@/domain/decision";
+import type { DecisionContext, DecisionProposal, DecisionProposalSnapshot, GroundedGoalSet } from "@/domain/decision";
 
 const finiteNumber = z.number().finite();
 const localizedTextSchema = z.object({ zh: z.string(), en: z.string() });
@@ -93,11 +93,17 @@ const groundedGoalSetSchema = z.object({
   forbiddenOperations: z.array(z.enum(["add", "move", "rotate", "remove"])),
   assumptions: z.array(z.string()),
   planningCoverage: z.array(z.object({
+    goalId: z.string().min(1),
+    sourceMeaning: z.string().min(1),
     metricId: z.string().min(1),
+    label: z.string().min(1),
     priority: z.enum(["primary", "secondary"]),
-    support: z.enum(["actionable", "analyze-only", "unsupported"]),
+    scope: z.enum(["global", "region"]),
+    regionId: z.string().min(1).optional(),
+    support: z.enum(["drives-planning", "evaluation-only", "unsupported", "infeasible"]),
     reason: z.string().min(1).optional()
   }).strict()).default([]),
+  coverageCompleteness: z.enum(["complete", "legacy-limited"]),
   sourceRequirement: z.string().min(1),
   metricCatalogRevision: z.string().regex(/^[0-9a-f]{64}$/)
 }).strict();
@@ -107,6 +113,8 @@ const goalSatisfactionSchema = z.object({
   label: z.string().min(1),
   valueBasis: z.enum(["raw", "score", "analysis", "geometry"]),
   scope: z.enum(["global", "region"]),
+  priority: z.enum(["primary", "secondary"]),
+  support: z.enum(["drives-planning", "evaluation-only", "unsupported", "infeasible"]),
   unit: z.string(),
   before: finiteNumber.nullable(),
   after: finiteNumber.nullable(),
@@ -258,6 +266,7 @@ export const DecisionContextSchema = z.object({
 });
 
 export const DecisionProposalSnapshotSchema = z.object({
+  proposalId: z.string().min(1).optional(),
   userRequirement: z.string().min(1),
   summary: z.string(),
   rationale: z.string(),
@@ -289,16 +298,56 @@ export const DecisionProposalSnapshotSchema = z.object({
   groundedGoalSet: groundedGoalSetSchema.optional(),
   candidateOptions: z.array(candidateOptionSchema).optional(),
   intentTargetAggregate: targetAggregateSchema.optional(),
-  schemaVersion: z.enum(["1.0.0", "1.1.0", "1.2.0"]).optional(),
+  schemaVersion: z.enum(["1.0.0", "1.1.0", "1.2.0", "1.3.0"]).optional(),
   requestBaseline: requestBaselineSchema
 });
 
 const LegacyDecisionProposalSnapshotSchema = DecisionProposalSnapshotSchema.extend({
-  requestBaseline: legacyRequestBaselineSchema
+  requestBaseline: legacyRequestBaselineSchema,
+  groundedGoalSet: z.unknown().optional(),
+  candidateOptions: z.unknown().optional(),
+  schemaVersion: z.enum(["1.0.0", "1.1.0", "1.2.0"]).optional()
 });
 
+const legacyGroundedGoalSetSchema = z.object({
+  goalSetId: z.string().min(1),
+  primaryGoals: z.array(groundedGoalSchema),
+  secondaryGoals: z.array(groundedGoalSchema),
+  hardConstraints: z.array(z.string()),
+  softConstraints: z.array(z.string()),
+  maxOverallScoreDecrease: finiteNumber.nonnegative().max(100).optional(),
+  protectedDisplayCodes: z.array(z.string().min(1)),
+  allowedOperations: z.array(z.enum(["add", "move", "rotate", "remove"])),
+  preferredOperations: z.array(z.enum(["add", "move", "rotate", "remove"])),
+  forbiddenOperations: z.array(z.enum(["add", "move", "rotate", "remove"])),
+  assumptions: z.array(z.string()),
+  planningCoverage: z.array(z.object({ metricId: z.string().min(1), priority: z.enum(["primary", "secondary"]), support: z.enum(["actionable", "analyze-only", "unsupported"]), reason: z.string().optional() })).default([]),
+  sourceRequirement: z.string().min(1),
+  metricCatalogRevision: z.string().regex(/^[0-9a-f]{64}$/)
+});
+
+function normalizeLegacyGoalSet(value: unknown): GroundedGoalSet | undefined {
+  const parsed = legacyGroundedGoalSetSchema.safeParse(value);
+  if (!parsed.success) return undefined;
+  const allGoals = [...parsed.data.primaryGoals, ...parsed.data.secondaryGoals];
+  const legacyId = (goalId: string) => goalId.startsWith("legacy-goal-") ? goalId : `legacy-goal-${goalId}`;
+  const primaryGoals = parsed.data.primaryGoals.map((goal) => ({ ...goal, goalId: legacyId(goal.goalId) }));
+  const secondaryGoals = parsed.data.secondaryGoals.map((goal) => ({ ...goal, goalId: legacyId(goal.goalId) }));
+  const planningCoverage = parsed.data.planningCoverage.flatMap((coverage) => {
+    const goal = allGoals.find((candidate) => candidate.metricId === coverage.metricId && candidate.priority === coverage.priority);
+    if (!goal) return [];
+    return [{
+      goalId: legacyId(goal.goalId), sourceMeaning: goal.sourceMeaning, metricId: goal.metricId, label: goal.metricId,
+      priority: goal.priority, scope: goal.scope, regionId: goal.regionId,
+      support: coverage.support === "actionable" ? "drives-planning" as const : coverage.support === "analyze-only" ? "evaluation-only" as const : "unsupported" as const,
+      reason: coverage.reason
+    }];
+  });
+  return { ...parsed.data, primaryGoals, secondaryGoals, planningCoverage, coverageCompleteness: "legacy-limited" };
+}
+
 export const DecisionProposalSchema = DecisionProposalSnapshotSchema.extend({
-  schemaVersion: z.enum(["1.1.0", "1.2.0"]),
+  schemaVersion: z.literal("1.3.0"),
   proposalId: z.string().min(1),
   projectId: z.string().min(1),
   designId: z.string().optional(),
@@ -336,6 +385,9 @@ export function normalizeDecisionProposalSnapshot(value: unknown): DecisionPropo
   const result = DecisionProposalSnapshotSchema.safeParse(value);
   if (result.success) return { ...result.data, schemaVersion: result.data.schemaVersion ?? "1.1.0" };
   const legacy = LegacyDecisionProposalSnapshotSchema.safeParse(value);
-  if (legacy.success) return { ...legacy.data, issues: [], schemaVersion: "1.1.0" };
+  if (legacy.success) {
+    const { groundedGoalSet: legacyGoals, candidateOptions: _legacyOptions, ...safeLegacy } = legacy.data;
+    return { ...safeLegacy, groundedGoalSet: normalizeLegacyGoalSet(legacyGoals), issues: [], schemaVersion: legacy.data.schemaVersion ?? "1.1.0" };
+  }
   throw new DecisionSchemaValidationError(validationMessage(result));
 }

@@ -106,6 +106,10 @@ export function createCandidateLayout(input: {
   const now = new Date().toISOString();
   const operationStatuses = Object.fromEntries(input.operations.map((operation) => [operation.id, "pending" as const]));
   return {
+    schemaVersion: "1.3.0",
+    coverageCompleteness: input.source === "ai" || input.decisionProposalSnapshot
+      ? input.decisionProposalSnapshot?.schemaVersion === "1.3.0" ? "complete" : "legacy-limited"
+      : undefined,
     id: `candidate-${input.projectId}-${Date.now()}`,
     projectId: input.projectId,
     designId: input.designId,

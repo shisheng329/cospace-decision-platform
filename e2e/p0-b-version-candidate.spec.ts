@@ -5,7 +5,7 @@ test.setTimeout(90_000);
 const studioPath = "/projects/dtwin-student-community/studio";
 
 async function installAssistantUnavailable(page: import("@playwright/test").Page) {
-  await page.route("**/api/decision-assistant", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ error: { code: "unavailable", message: "自然语言助手暂时不可用。" } }) }));
+  await page.route("**/api/decision-assistant", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ error: { code: "network", message: "自然语言助手暂时不可用。" } }) }));
 }
 
 test.beforeEach(async ({ page }) => {
@@ -22,13 +22,13 @@ test("Candidate review accepts an operation in Suggestions and persists the form
   await page.getByTestId("decision-generate").click();
   await page.getByTestId("assistant-use-basic").click();
   await expect(page.getByTestId("candidate-review")).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator("[data-candidate-operation]").first()).toBeVisible();
+  await expect(page.locator("[data-candidate-option-card]").first()).toBeVisible();
   await expect(page.locator("button[data-placement-root]")).toHaveCount(0);
 
-  await page.getByRole("button", { name: "接受此项" }).first().click();
+  await page.getByRole("button", { name: "采用此方案" }).first().click();
   await expect(page.locator("button[data-placement-root]")).toHaveCount(1);
   await expect(page.getByTestId("candidate-completion-summary")).toBeVisible();
-  await expect(page.getByTestId("candidate-sticky-actions")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "采用此方案" })).toHaveCount(0);
 
   const persistedAfterAccept = await page.evaluate(() => JSON.parse(window.localStorage.getItem("cospace.designs.v1") ?? "{}"));
   expect(persistedAfterAccept.workingRevisions).toEqual(expect.arrayContaining([expect.objectContaining({ placedUnits: expect.arrayContaining([expect.objectContaining({ instanceNumber: 1 })]) })]));

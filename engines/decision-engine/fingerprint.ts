@@ -77,6 +77,7 @@ export async function sha256Fingerprint(value: unknown): Promise<string> {
 }
 
 function normalizeContextForFingerprint(context: DecisionContext): DecisionContext {
+  const sortCells = <T extends { row: number; col: number }>(cells: T[]) => [...cells].sort((a, b) => a.row - b.row || a.col - b.col);
   return {
     ...context,
     placements: [...context.placements]
@@ -88,7 +89,34 @@ function normalizeContextForFingerprint(context: DecisionContext): DecisionConte
     allowedOperations: [...context.allowedOperations].sort(),
     constraints: { ...context.constraints, lockedPlacementIds: [...context.constraints.lockedPlacementIds].sort() },
     grid: { ...context.grid, surfaces: [...context.grid.surfaces].sort((a, b) => a.row - b.row || a.col - b.col) },
-    analysisResults: [...context.analysisResults].sort((a, b) => a.layerId.localeCompare(b.layerId))
+    targetRegions: context.targetRegions
+      ? [...context.targetRegions]
+        .map((region) => ({ ...region, aliases: [...region.aliases].sort(), cells: sortCells(region.cells) }))
+        .sort((a, b) => a.id.localeCompare(b.id))
+      : undefined,
+    metricCatalog: [...context.metricCatalog]
+      .map((metric) => ({ ...metric, aliases: [...metric.aliases].sort() }))
+      .sort((a, b) => a.metricId.localeCompare(b.metricId)),
+    evaluation: context.evaluation ? {
+      ...context.evaluation,
+      dimensions: [...context.evaluation.dimensions]
+        .map((dimension) => ({ ...dimension, indicators: [...dimension.indicators].sort((a, b) => a.indicatorId.localeCompare(b.indicatorId)) }))
+        .sort((a, b) => a.dimensionId.localeCompare(b.dimensionId))
+    } : undefined,
+    analysisResults: [...context.analysisResults]
+      .map((result) => ({
+        ...result,
+        cells: result.cells ? sortCells(result.cells) : undefined,
+        intentTargetAggregate: result.intentTargetAggregate ? {
+          ...result.intentTargetAggregate,
+          cells: sortCells(result.intentTargetAggregate.cells)
+        } : undefined
+      }))
+      .sort((a, b) => a.layerId.localeCompare(b.layerId)),
+    intentTargetAggregate: context.intentTargetAggregate ? {
+      ...context.intentTargetAggregate,
+      cells: sortCells(context.intentTargetAggregate.cells)
+    } : undefined
   };
 }
 

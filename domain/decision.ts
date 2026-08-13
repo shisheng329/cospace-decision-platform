@@ -97,9 +97,14 @@ export type GroundedDecisionGoal = {
 };
 
 export type DecisionPlanningCoverage = {
+  goalId: string;
+  sourceMeaning: string;
   metricId: string;
+  label: string;
   priority: "primary" | "secondary";
-  support: "actionable" | "analyze-only" | "unsupported";
+  scope: "global" | "region";
+  regionId?: string;
+  support: "drives-planning" | "evaluation-only" | "unsupported" | "infeasible";
   reason?: string;
 };
 
@@ -116,6 +121,7 @@ export type GroundedGoalSet = {
   forbiddenOperations: Array<"add" | "move" | "rotate" | "remove">;
   assumptions: string[];
   planningCoverage: DecisionPlanningCoverage[];
+  coverageCompleteness: "complete" | "legacy-limited";
   sourceRequirement: string;
   metricCatalogRevision: string;
 };
@@ -126,6 +132,8 @@ export type GoalSatisfaction = {
   label: string;
   valueBasis: DecisionMetricValueBasis;
   scope: "global" | "region";
+  priority: "primary" | "secondary";
+  support: DecisionPlanningCoverage["support"];
   unit: string;
   before: number | null;
   after: number | null;
@@ -133,6 +141,7 @@ export type GoalSatisfaction = {
   normalizedDelta: number;
   satisfied: boolean;
   tradeoff: boolean;
+  reason?: string;
 };
 
 export type CandidateOption = {
@@ -281,6 +290,7 @@ export type ProposedOperation = {
 };
 
 export type DecisionProposalSnapshot = {
+  proposalId?: string;
   userRequirement: string;
   summary: string;
   rationale: string;
@@ -293,7 +303,7 @@ export type DecisionProposalSnapshot = {
   groundedGoalSet?: GroundedGoalSet;
   candidateOptions?: CandidateOption[];
   intentTargetAggregate?: IntentTargetAggregate;
-  schemaVersion?: "1.0.0" | "1.1.0" | "1.2.0";
+  schemaVersion?: "1.0.0" | "1.1.0" | "1.2.0" | "1.3.0";
   requestBaseline: {
     contextFingerprint: string;
     layoutFingerprint: string;

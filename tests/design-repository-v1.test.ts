@@ -135,7 +135,7 @@ describe("LocalStorageDesignRepository v1", () => {
     expect(reloaded.getLatestWorkingRevision("dtwin-student-community")?.id).toBe(designRevision.id);
     expect(reloaded.getLatestWorkingRevision("dtwin-student-community", "design-v1")?.id).toBe(designRevision.id);
     expect(reloaded.getLatestWorkingRevision("dtwin-student-community", "design-v1")?.placedUnits).toHaveLength(2);
-    expect(reloaded.getActiveCandidate("dtwin-student-community")).toEqual(candidate);
+    expect(reloaded.getActiveCandidate("dtwin-student-community")).toEqual({ ...candidate, coverageCompleteness: undefined, decisionProposalSnapshot: undefined });
   });
 
   it("upgrades missing analysisState with a fixed snapshot and deep-copies restore state", () => {
@@ -192,5 +192,18 @@ describe("LocalStorageDesignRepository v1", () => {
     expect(restored.analysisState).toEqual(LEGACY_ANALYSIS_STATE_V1_1);
     restored.analysisState!.spatialAnalysisParameters.wind.directionDeg = 90;
     expect(repository.getVersion("version-legacy-analysis-1")?.analysisState?.spatialAnalysisParameters.wind.directionDeg).toBe(315);
+  });
+
+  it("marks pre-1.3 Candidate goal coverage as legacy-limited without inventing goals", () => {
+    const storage = createStorage();
+    const operation = { id: "legacy-op", kind: "add" as const, placement: { id: "legacy-placement", spaceUnitId: "arch-study-knowledge", row: 1, col: 1, rotationDeg: 0 } };
+    storage.setItem(DESIGN_STORAGE_KEY, JSON.stringify({
+      schemaVersion: "1.2.0", designs: [], versions: [], workingRevisions: [],
+      candidates: [{ id: "legacy-candidate", projectId: "dtwin-student-community", title: "Legacy", source: "ai", baseRevisionId: "legacy-revision", operationStatuses: { "legacy-op": "pending" }, operations: [{ operation }], status: "pending", createdAt: "2026-07-01T00:00:00.000Z", updatedAt: "2026-07-01T00:00:00.000Z" }],
+      migration: { attempted: true, migratedCount: 0, skippedCount: 0, issues: [] }
+    }));
+    const candidate = new LocalStorageDesignRepository(storage).getActiveCandidate("dtwin-student-community");
+    expect(candidate).toMatchObject({ id: "legacy-candidate", coverageCompleteness: "legacy-limited" });
+    expect(candidate?.decisionProposalSnapshot).toBeUndefined();
   });
 });

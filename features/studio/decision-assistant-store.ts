@@ -18,19 +18,19 @@ import type { PlacedSpaceUnit, Project } from "@/domain/types";
 import { buildDecisionContext } from "@/engines/decision-engine/context";
 import { buildIntentTargetAggregate } from "@/engines/decision-engine/intent-target";
 import { generateDecisionInsights } from "@/engines/decision-engine/insights";
-import { LocalDecisionProvider, normalizeRequirement } from "@/engines/decision-engine/local-provider";
 import { getDecisionCryptoReadiness } from "@/engines/decision-engine/fingerprint";
 import { applyLayoutTransaction, createLayoutTransaction } from "@/engines/layout-operation-engine";
 import { buildDecisionAssistantSemanticContext } from "@/engines/decision-engine/semantic-context";
 import { RemoteDecisionLanguageInterpreter } from "@/engines/decision-engine/language-interpreter";
+import { LocalDecisionLanguageInterpreter } from "@/engines/decision-engine/local-language-interpreter";
+import { LocalDecisionProvider, normalizeRequirement } from "@/engines/decision-engine/local-provider";
 import {
   classifyRuntimeError,
   DecisionAssistantRuntimeError,
-  projectFailureKind,
   runtimeError,
-  type AssistantFailureKind,
   type DecisionAssistantRuntimeErrorSnapshot
 } from "@/engines/decision-engine/runtime-error";
+import { recordRuntimeFailure, useRuntimeFailureStore } from "./runtime-failure-store";
 import {
   DecisionAssistantSession,
   DecisionAssistantStaleError,
@@ -91,9 +91,8 @@ export type FailedAssistantTurn = {
   turnId: string;
   requestId: string;
   message: string;
-  failureKind: AssistantFailureKind;
-  /** Present for all new failures. Missing only while reading a pre-stage-aware session snapshot. */
-  runtimeError?: DecisionAssistantRuntimeErrorSnapshot;
+  failureKey: string;
+  runtimeError: DecisionAssistantRuntimeErrorSnapshot;
   recoveryState: Extract<TurnRecoveryState, "failed" | "retrying" | "local_fallback_running" | "stale">;
   baseline?: AssistantRecoveryBaseline;
 };
@@ -105,26 +104,9 @@ type AssistantRecoveryRequest = {
 
 export type AssistantRecoveryAction = "retry" | "local_fallback" | "regenerate_current";
 
-const LOCAL_FALLBACK_FAILURES = new Set<AssistantFailureKind>([
-  "unavailable",
-  "missing_configuration",
-  "authentication",
-  "rate_limited",
-  "timeout",
-  "network",
-  "service",
-  "invalid_json",
-  "schema_invalid",
-  "repair_failed",
-  "invalid_response"
-]);
-
 export function recoveryActionsForFailure(snapshot?: FailedAssistantTurn): AssistantRecoveryAction[] {
   if (!snapshot) return [];
-  const recoverability = snapshot.runtimeError?.recoverability
-    ?? (snapshot.failureKind === "stale_context" ? "regenerate_current"
-      : snapshot.failureKind === "invalid_request" ? "none"
-        : LOCAL_FALLBACK_FAILURES.has(snapshot.failureKind) ? "retry_with_local_fallback" : "retry");
+  const recoverability = snapshot.runtimeError.recoverability;
   if (recoverability === "regenerate_current") return ["regenerate_current"];
   if (recoverability === "none") return [];
   if (recoverability === "retry_with_local_fallback") return ["retry", "local_fallback"];
@@ -155,6 +137,7 @@ type AssistantState = {
   retainedIntentRequirement?: string;
   planningContinuation?: PlanningContinuation;
   planningContinuationBaseline?: DecisionAssistantRequestIdentity;
+  continuationFailureKey?: string;
   failedTurn?: FailedAssistantTurn;
   recoveryState: TurnRecoveryState;
   destructiveIntentState?: DestructiveIntentState;
@@ -181,11 +164,12 @@ let proposalSequence = 0;
 let assistantTurnSequence = 0;
 let insightController: AbortController | undefined;
 let proposalController: AbortController | undefined;
-const provider = new LocalDecisionProvider();
 const assistantSession = new DecisionAssistantSession(new RemoteDecisionLanguageInterpreter());
+const localAssistantSession = new DecisionAssistantSession(new LocalDecisionLanguageInterpreter());
+const legacyLocalProvider = new LocalDecisionProvider();
 let activeAssistantIdentity: DecisionAssistantRequestIdentity | undefined;
 let activeAssistantRequestId: string | undefined;
-let activeAssistantTurn: Omit<FailedAssistantTurn, "failureKind" | "recoveryState"> | undefined;
+let activeAssistantTurn: Omit<FailedAssistantTurn, "failureKey" | "runtimeError" | "recoveryState"> | undefined;
 const terminalAssistantRequestIds = new Set<string>();
 
 function nextRequestId(prefix: string, sequence: number) {
@@ -312,6 +296,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
   retainedIntentRequirement: undefined,
   planningContinuation: undefined,
   planningContinuationBaseline: undefined,
+  continuationFailureKey: undefined,
   failedTurn: undefined,
   recoveryState: "idle",
   destructiveIntentState: undefined,
@@ -326,6 +311,8 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
     activeAssistantRequestId = undefined;
     activeAssistantTurn = undefined;
     terminalAssistantRequestIds.clear();
+    const currentFailure = get().failedTurn?.failureKey;
+    if (currentFailure) useRuntimeFailureStore.getState().protect(currentFailure, false);
     set({
       assistantResponse: undefined,
       assistantEvidenceCatalog: [],
@@ -336,6 +323,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       retainedIntentRequirement: undefined,
       planningContinuation: undefined,
       planningContinuationBaseline: undefined,
+      continuationFailureKey: undefined,
       failedTurn: undefined,
       recoveryState: "idle",
       destructiveIntentState: undefined,
@@ -377,6 +365,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       retainedIntentRequirement: undefined,
       planningContinuation: undefined,
       planningContinuationBaseline: undefined,
+      continuationFailureKey: undefined,
       destructiveIntentState: undefined
     });
   },
@@ -392,9 +381,9 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
     activeAssistantRequestId = undefined;
     activeAssistantTurn = undefined;
     const staleSnapshot = activeTurn
-      ? (() => { const error = runtimeError("stale", "stale_context", activeTurn, { recoverability: "regenerate_current" }); return { ...activeTurn, failureKind: projectFailureKind(error), runtimeError: error.snapshot(), recoveryState: "stale" as const }; })()
+      ? (() => { const error = runtimeError("stale", "stale_context", activeTurn, { recoverability: "regenerate_current" }); const failure = recordRuntimeFailure("assistant_turn", activeTurn.turnId, error); return { ...activeTurn, failureKey: failure.failureKey, runtimeError: error.snapshot(), recoveryState: "stale" as const }; })()
       : failedTurn
-        ? (() => { const error = runtimeError("stale", "stale_context", failedTurn, { recoverability: "regenerate_current" }); return { ...failedTurn, failureKind: projectFailureKind(error), runtimeError: error.snapshot(), recoveryState: "stale" as const }; })()
+        ? (() => { const error = runtimeError("stale", "stale_context", failedTurn, { recoverability: "regenerate_current" }); const failure = recordRuntimeFailure("assistant_turn", failedTurn.turnId, error); return { ...failedTurn, failureKey: failure.failureKey, runtimeError: error.snapshot(), recoveryState: "stale" as const }; })()
         : undefined;
     const recoveryBecameStale = Boolean(staleSnapshot);
     const timelineWithoutPreviousFailure = failedTurn
@@ -493,7 +482,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
           return { valid: true, globalDeltas, targetDeltas };
         }
       };
-      const proposal = await provider.generate(request);
+      const proposal = await legacyLocalProvider.generate(request);
       if (input.isCurrent && !input.isCurrent()) return undefined;
       if (controller.signal.aborted) return undefined;
       set({ proposal, proposalStatus: "ready", proposalError: undefined });
@@ -629,16 +618,14 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       const plannerRequest = createPlannerRequest(input, bundle, requestId, requestedAt, controller);
       let result: DecisionAssistantSessionResult;
       if (recovery?.mode === "local") {
-        const localProposal = await provider.generate({
-          ...plannerRequest,
-          input: { context: bundle.context, normalizedRequirement: normalizeRequirement(message) }
+        result = await localAssistantSession.interpretAndMaybePlan({
+          assistantRequest,
+          plannerRequest,
+          userTurnId: `${turnId}-user`,
+          previousDestructiveIntentState: get().destructiveIntentState,
+          activeCandidate: input.activeCandidate,
+          getCurrentIdentity
         });
-        const response: AssistantDecisionResponse = localProposal.operations.length > 0
-          ? { type: "answer", message: localProposal.summary, evidenceRefs: [], claims: [] }
-          : localProposal.issues.length > 0
-            ? { type: "clarification", message: localProposal.issues[0]?.message ?? localProposal.rationale, missingFields: [], assumptions: [] }
-            : { type: "answer", message: localProposal.rationale, evidenceRefs: [], claims: [] };
-        result = { response, proposal: localProposal.operations.length > 0 ? localProposal : undefined };
       } else {
         result = await assistantSession.interpretAndMaybePlan({
           assistantRequest,
@@ -656,6 +643,10 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         { turnId: `${turnId}-assistant`, role: "assistant", content: assistantMessage(result.response) }
       );
       if (!markAssistantRequestTerminal(requestId)) return undefined;
+      if (previousFailure) {
+        useRuntimeFailureStore.getState().protect(previousFailure.failureKey, false);
+        useRuntimeFailureStore.getState().clear("assistant_turn", previousFailure.turnId);
+      }
       set({
         assistantResponse: result.response,
         assistantEvidenceCatalog: semanticContext.evidenceCatalog,
@@ -698,7 +689,8 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         ? runtimeError("stale", "stale_context", { requestId, turnId }, { recoverability: "regenerate_current" })
         : classifyRuntimeError(error, { requestId, turnId }, "unknown");
       const stale = classified.stage === "stale";
-      const failureKind = projectFailureKind(classified);
+      const failure = recordRuntimeFailure("assistant_turn", turnId, classified);
+      useRuntimeFailureStore.getState().protect(failure.failureKey, true);
       if (!markAssistantRequestTerminal(requestId)) return undefined;
       reportDecisionRuntimeFailure("proposal", classified, { revisionId: activeAssistantTurn?.baseline?.workingRevisionId });
       set({
@@ -711,7 +703,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
           turnId,
           requestId,
           message,
-          failureKind,
+          failureKey: failure.failureKey,
           runtimeError: classified.snapshot(),
           recoveryState: stale ? "stale" : "failed",
           baseline: activeAssistantTurn?.baseline
@@ -737,7 +729,6 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         turnId,
         requestId,
         recoveryOfRequestId: recovery?.snapshot.requestId,
-        failureKind,
         stage: classified.stage,
         code: classified.code,
         recoverability: classified.recoverability,
@@ -773,8 +764,11 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
     proposalController = new AbortController();
     const controller = proposalController;
     const baseline = continuationBaseline ?? state.retainedIntentBaseline!;
+    const continuationIdentity = continuation?.continuationId ?? baseline.requestId;
+    useRuntimeFailureStore.getState().clear("continuation", continuationIdentity);
     activeAssistantIdentity = baseline;
-    set({ interactionStatus: "planning", proposalStatus: "calculating", proposalError: undefined, proposal: undefined });
+    set({ interactionStatus: "planning", proposalStatus: "calculating", proposalError: undefined, proposal: undefined, continuationFailureKey: undefined });
+    let stage: "context_build" | "planning" = "context_build";
     try {
       const bundle = await buildDecisionContext({
         project: input.project,
@@ -799,6 +793,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         ? undefined
         : activeAssistantIdentity;
       const plannerRequest = createPlannerRequest(input, bundle, baseline.requestId, new Date().toISOString(), controller);
+      stage = "planning";
       const proposal = continuation
         ? await assistantSession.planContinuation({ continuation, plannerRequest, baseline, getCurrentIdentity })
         : await assistantSession.planRetainedIntent({
@@ -817,18 +812,24 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         retainedIntentBaseline: undefined,
         retainedIntentRequirement: undefined,
         planningContinuation: undefined,
-        planningContinuationBaseline: undefined
+        planningContinuationBaseline: undefined,
+        continuationFailureKey: undefined
       });
       return proposal;
     } catch (error) {
       if (isAbortError(error)) return undefined;
       const stale = error instanceof DecisionAssistantStaleError;
-      if (!stale) reportDecisionRuntimeFailure("proposal", error);
+      const classified = stale
+        ? runtimeError("stale", "stale_context", { requestId: baseline.requestId, turnId: continuationIdentity }, { recoverability: "regenerate_current", cause: error })
+        : classifyRuntimeError(error, { requestId: baseline.requestId, turnId: continuationIdentity }, stage);
+      const failure = recordRuntimeFailure("continuation", continuationIdentity, classified);
+      reportDecisionRuntimeFailure("proposal", classified);
       set({
         proposal: undefined,
         proposalStatus: "error",
         interactionStatus: "error",
-        proposalError: stale ? "方案已更新，请基于最新方案重新生成。" : productFailureMessage("proposal"),
+        proposalError: undefined,
+        continuationFailureKey: failure.failureKey,
         retainedIntent: undefined,
         retainedIntentBaseline: undefined,
         retainedIntentRequirement: undefined,

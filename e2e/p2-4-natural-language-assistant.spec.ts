@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 
 const studioPath = "/projects/dtwin-student-community/studio";
 const unexpectedBrowserMessages: string[] = [];
+const runtimeDiagnostics: string[] = [];
 const directModelRequests: string[] = [];
 
 type MockMode = "intent" | "clarification" | "answer" | "remove";
@@ -67,9 +68,11 @@ async function placeFirstUnit(page: Page, cell = "6-6") {
 
 test.beforeEach(async ({ page }) => {
   unexpectedBrowserMessages.length = 0;
+  runtimeDiagnostics.length = 0;
   directModelRequests.length = 0;
   page.on("console", (message) => {
-    if (message.type() === "warning" || message.type() === "error") unexpectedBrowserMessages.push(`${message.type()}: ${message.text()}`);
+    if ((message.type() === "warning" || message.type() === "error") && message.text().includes("[decision-runtime]")) runtimeDiagnostics.push(message.text());
+    else if (message.type() === "warning" || message.type() === "error") unexpectedBrowserMessages.push(`${message.type()}: ${message.text()}`);
   });
   page.on("pageerror", (error) => unexpectedBrowserMessages.push(`pageerror: ${error.message}`));
   await page.route("https://api.deepseek.com/**", async (route) => {
@@ -84,6 +87,7 @@ test.beforeEach(async ({ page }) => {
 
 test.afterEach(() => {
   expect(unexpectedBrowserMessages).toEqual([]);
+  expect(runtimeDiagnostics).toEqual([]);
   expect(directModelRequests).toEqual([]);
 });
 
@@ -142,6 +146,7 @@ test("recovers one failed turn with local parsing and returns the next turn to t
   await page.getByTestId("decision-requirement").fill("帮我改善中央区域绿化");
   await page.getByTestId("decision-generate").click();
   await expect(page.getByTestId("assistant-use-basic")).toBeVisible({ timeout: 30_000 });
+  expect(runtimeDiagnostics.splice(0)).toEqual([expect.stringMatching(/stage: transport, code: network/)]);
   await expect(page.getByTestId("assistant-user-message")).toHaveCount(1);
   await page.getByTestId("assistant-use-basic").click();
   await expect(page.getByTestId("assistant-use-basic")).toHaveCount(0, { timeout: 30_000 });
@@ -175,6 +180,7 @@ test("retries the same User Turn with a new request identity and resolves its fa
   await page.getByTestId("decision-requirement").fill("绿化情况怎么样？");
   await page.getByTestId("decision-generate").click();
   await expect(page.getByTestId("assistant-retry")).toBeVisible({ timeout: 30_000 });
+  expect(runtimeDiagnostics.splice(0)).toEqual([expect.stringMatching(/stage: provider_schema, code: repair_failed/)]);
   await expect(page.getByTestId("assistant-user-message")).toHaveCount(1);
 
   await page.getByTestId("assistant-retry").click();
@@ -204,6 +210,7 @@ test("regenerates a stale failed Turn from the latest layout baseline", async ({
   await page.getByTestId("decision-requirement").fill("分析当前绿化情况");
   await page.getByTestId("decision-generate").click();
   await expect(page.getByTestId("assistant-use-basic")).toBeVisible({ timeout: 30_000 });
+  expect(runtimeDiagnostics.splice(0)).toEqual([expect.stringMatching(/stage: transport, code: network/)]);
   await placeFirstUnit(page);
   await expect(page.getByTestId("assistant-regenerate-current")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("assistant-use-basic")).toHaveCount(0);
@@ -299,6 +306,7 @@ test("guards a retained planning CTA when the layout changes before it is used",
   await placeFirstUnit(page);
   await page.getByTestId("assistant-plan-intent").click();
   await expect(page.getByText("方案已更新，请基于最新方案重新生成。", { exact: true })).toBeVisible({ timeout: 30_000 });
+  expect(runtimeDiagnostics.splice(0)).toEqual([expect.stringMatching(/stage: stale, code: stale_context/)]);
   await expect(page.getByTestId("candidate-review")).toHaveCount(0);
   expect(apiCalls).toBe(1);
 });

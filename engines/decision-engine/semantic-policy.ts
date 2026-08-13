@@ -28,6 +28,32 @@ function inferredGoal(request: DecisionAssistantRequestEnvelope): DecisionIntent
   return undefined;
 }
 
+function explicitGoals(request: DecisionAssistantRequestEnvelope, intent: DecisionIntent) {
+  const normalized = request.message.toLocaleLowerCase().replace(/\s+/g, "");
+  const regionId = intent.regionIds[0];
+  const goals: DecisionIntentGoal[] = [];
+  if (/挤|拥挤|开敞|crowded|open/i.test(normalized)) {
+    goals.push({ metricId: "target-open-cell-ratio", direction: "increase", priority: "primary", regionId });
+  }
+  if (/绿化|绿色|植物|green/i.test(normalized)) {
+    goals.push({ metricId: "green-ratio", direction: "increase", priority: "primary", regionId });
+  }
+  return goals;
+}
+
+function preserveExplicitGoals(response: AssistantDecisionResponse, request: DecisionAssistantRequestEnvelope): AssistantDecisionResponse {
+  if (response.type !== "intent") return response;
+  const explicit = explicitGoals(request, response.intent);
+  if (explicit.length === 0) return response;
+  const explicitIds = new Set(explicit.map((goal) => goal.metricId));
+  const retained = response.intent.goals.filter((goal) => {
+    if (explicitIds.has(goal.metricId)) return false;
+    if (goal.metricId === "space-utilization" && explicitIds.has("target-open-cell-ratio")) return false;
+    return true;
+  });
+  return { ...response, intent: { ...response.intent, goals: [...explicit, ...retained] } };
+}
+
 function inferSafeRegion(request: DecisionAssistantRequestEnvelope) {
   if (/中间|中央|中心|middle|central|center/i.test(request.message) && hasRegion(request, "central")) {
     return { regionId: "central", description: request.semanticContext.locale === "zh" ? "“中间”按当前场地的中央区域理解。" : "“Middle” means the current site's central region." };
@@ -56,7 +82,7 @@ export function applyMinimalClarificationPolicy(response: AssistantDecisionRespo
       };
     }
   }
-  if (response.type !== "clarification") return response;
+  if (response.type !== "clarification") return preserveExplicitGoals(response, request);
   const inferredRegion = inferSafeRegion(request);
   const goal = inferredGoal(request);
   if (!inferredRegion || (!response.intentDraft && !goal)) return response;
@@ -72,7 +98,7 @@ export function applyMinimalClarificationPolicy(response: AssistantDecisionRespo
     spaceUnitReferences: []
   };
   const goals = draft.goals.length > 0 ? draft.goals.map((item, index) => index === 0 && !item.regionId ? { ...item, regionId: inferredRegion.regionId } : item) : goal ? [{ ...goal, regionId: inferredRegion.regionId }] : [];
-  return {
+  return preserveExplicitGoals({
     type: "intent",
     message: request.semanticContext.locale === "zh"
       ? `我将采用一个安全的当前语境解释：${inferredRegion.description}`
@@ -82,5 +108,5 @@ export function applyMinimalClarificationPolicy(response: AssistantDecisionRespo
     claims: [],
     assumptions: [...response.assumptions, { description: inferredRegion.description, requiresConfirmation: false }],
     intent: { ...draft, goals, regionIds: draft.regionIds.length > 0 ? draft.regionIds : [inferredRegion.regionId] }
-  };
+  }, request);
 }

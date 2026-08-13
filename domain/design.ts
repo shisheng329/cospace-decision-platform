@@ -92,6 +92,8 @@ export type CandidateLayoutOperation = {
 export type CandidateLayoutStatus = "pending" | "partially_accepted" | "accepted" | "rejected" | "completed" | "stale";
 
 export type CandidateLayout = {
+  schemaVersion?: "1.3.0";
+  coverageCompleteness?: "complete" | "legacy-limited";
   id: string;
   projectId: string;
   designId?: string;

@@ -422,7 +422,26 @@ export class DeterministicDecisionPlanner {
       issues,
       operations,
       intentTargetAggregate: intentTarget.aggregate,
-      schemaVersion: "1.1.0",
+      schemaVersion: "1.3.0",
+      groundedGoalSet: {
+        goalSetId: `legacy-goal-set-${proposalId}`,
+        primaryGoals: [],
+        secondaryGoals: [],
+        hardConstraints: [],
+        softConstraints: unresolvedConstraints,
+        protectedDisplayCodes: [],
+        allowedOperations: context.allowedOperations.filter((kind): kind is "add" | "move" | "rotate" | "remove" => kind === "add" || kind === "move" || kind === "rotate" || kind === "remove"),
+        preferredOperations: [],
+        forbiddenOperations: [],
+        assumptions: operations.flatMap((item) => item.assumptions),
+        planningCoverage: [],
+        coverageCompleteness: "legacy-limited",
+        sourceRequirement: requirement,
+        metricCatalogRevision: context.metricCatalogRevision
+      },
+      planningCoverage: [],
+      coverageCompleteness: "legacy-limited",
+      candidateOptions: [],
       requestBaseline: {
         contextFingerprint: proposalBody.baseContextFingerprint,
         layoutFingerprint,
@@ -435,6 +454,7 @@ export class DeterministicDecisionPlanner {
     return parseDecisionProposal(proposal);
   }
 }
+
 
 export class LocalDecisionProvider implements DecisionProvider {
   private readonly planner: DeterministicDecisionPlanner;

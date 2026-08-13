@@ -14,6 +14,8 @@ The P2 Assistant safely produces deterministic Candidates, but its local keyword
 - Add route, engine, component, and E2E coverage without making real DeepSeek calls in automated tests.
 - Add a general `MetricCatalog`, explicit metric anchors, goal grounding, feasibility analysis, operation sensitivity, bounded planning strategies, and mutually exclusive `CandidateOption` results so requested metrics drive the real calculation and presentation.
 - Replace the split response/input UI with one bounded Conversation Timeline and sticky composer while preserving Candidate and layout repositories as the only formal state authorities.
+- Classify every Assistant runtime failure by one authoritative stage/code/recovery contract, and preserve every explicit user goal through grounding, planning coverage, Candidate comparison, refresh, and compact presentation.
+- Close the audited stability gaps with a shared local answer/clarification/intent interpreter, operation-scoped runtime-failure registry, precise request/response stages, deterministic set-only fingerprint canonicalization, and a Node 22 shared-`.next` launcher guard.
 
 ## User-visible result
 

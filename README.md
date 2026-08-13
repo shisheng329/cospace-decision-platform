@@ -193,5 +193,11 @@ prototype-0.1-baseline
 - 不要随意改变 `Project` 作为核心抽象的设定。
 - 继续开发前建议先阅读 `PROJECT_CONTEXT.md`、`TODO.md` 和 `开发记录.md`。
 
+## Node 与 Next 构建目录保护
+
+- 仓库支持的 Node 版本固定为 `22.23.1`；`package.json` 的声明仅供工具识别，实际检查由 npm scripts 共用的 launcher 强制执行。
+- `npm run dev`、`npm run dev:cospace`、`npm run dev:cospace:webpack`、`npm run build` 和 `npm run start` 会争用同一个 Git 外 `.next` ownership lock，禁止 dev/build 并发写入同一构建目录。
+- 请通过仓库 npm scripts 启动 Next。直接执行 `next dev` 会绕过版本和 `.next` ownership 检查，属于不支持的开发路径。
+
 
 

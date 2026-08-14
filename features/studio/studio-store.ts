@@ -14,7 +14,7 @@ import type {
   VisibilityProbeStatus,
   ViewMode
 } from "@/domain/types";
-import { candidateOperationStatus, isActiveCandidate, normalizeCandidate, revalidateCandidate } from "@/engines/candidate-layout-engine";
+import { candidateOperationStatus, isActiveCandidate, nextCandidateUpdatedAt, normalizeCandidate, revalidateCandidate } from "@/engines/candidate-layout-engine";
 import { buildEvaluationContext } from "@/engines/evaluation-context";
 import { getRotatedFootprintCells } from "@/engines/geometry-engine";
 import { offsetPlacement, rotatePlacementAroundCenter } from "@/engines/grid-edit-engine";
@@ -34,9 +34,11 @@ import { analyzeVisibilityProbe, createDefaultVisibilityProbe, validateVisibilit
 import { resolveGridSurface } from "@/engines/grid-surface-engine";
 import { LocalStorageAnalysisRepository, LocalStorageDesignRepository } from "@/repositories";
 import type { CoordinatedWorkingCommitResult } from "@/repositories/local-storage/LocalStorageDesignRepository";
+import { buildDecisionContext } from "@/engines/decision-engine/context";
 import { contextualPromptForTransaction, useDecisionAssistantStore } from "./decision-assistant-store";
 import type { AnalysisAuxiliaryVisibility, PrimaryAnalysisLayer } from "@/repositories";
 import { isEvaluationLayerAvailable } from "./Layers/layer-availability";
+import { immutableProposalSnapshot, registerCandidatePlanningGateClearer, type CandidateDomainStatus, type CandidatePlanningGate, type CandidatePlanningGateLease } from "./candidate-planning-gate";
 import {
   acceptAllCandidateOperationsAction,
   acceptCandidateOperationAction,
@@ -96,6 +98,7 @@ type StudioState = {
   focusedCandidateOptionId?: string;
   candidateRefreshStatus: "idle" | "refreshing" | "failed";
   candidateRefreshRequestId?: string;
+  candidatePlanningGate?: CandidatePlanningGate;
   clipboardPlacedUnit?: PlacedSpaceUnit;
   canUndo: boolean;
   canRedo: boolean;
@@ -143,17 +146,24 @@ type StudioState = {
   createDecisionCandidateDetailed: (project: Project, proposal: DecisionProposal) => import("./p0b-actions").DecisionCandidateActionResult;
   replaceDecisionCandidate: (project: Project, proposal: DecisionProposal) => LayoutOperationStatus;
   replaceDecisionCandidateDetailed: (project: Project, proposal: DecisionProposal) => import("./p0b-actions").DecisionCandidateActionResult;
-  acceptCandidateOperation: (project: Project, operationId: string) => LayoutOperationStatus;
+  acceptCandidateOperation: (project: Project, operationId: string) => CandidateDomainStatus;
   acceptCandidateOperationAsync: (project: Project, operationId: string) => Promise<import("./p0b-actions").CandidateCommandResult>;
   acceptCandidateOptionAsync: (project: Project, optionId: string) => Promise<import("./p0b-actions").CandidateCommandResult>;
   refreshCandidateOptionsAsync: (project: Project) => Promise<import("./p0b-actions").CandidateCommandResult>;
   acceptAllCandidateOperationsAsync: (project: Project) => Promise<import("./p0b-actions").CandidateCommandResult>;
-  acceptAllCandidateOperations: (project: Project) => LayoutOperationStatus;
-  rejectCandidateOperation: (project: Project, operationId: string) => LayoutOperationStatus;
-  rejectCandidate: () => LayoutOperationStatus;
+  acceptAllCandidateOperations: (project: Project) => CandidateDomainStatus;
+  rejectCandidateOperation: (project: Project, operationId: string) => CandidateDomainStatus;
+  rejectCandidate: () => CandidateDomainStatus;
   resumeCandidateReview: () => void;
   exitCandidatePreview: () => void;
   restoreDesignVersion: (project: Project, version: DesignVersion) => LayoutOperationStatus;
+  beginCandidatePlanningGate: (assistantOperationId: string) => CandidatePlanningGateLease | undefined;
+  resolveCandidatePlanningTurn: (lease: CandidatePlanningGateLease, outcome: "ordinary" | "turn_failed" | "planning_blocked" | "cancelled") => void;
+  stageCandidateReplacement: (lease: CandidatePlanningGateLease, proposal: DecisionProposal) => boolean;
+  cancelPendingCandidateReplacement: (gateId: string) => void;
+  clearCandidatePlanningGate: () => void;
+  confirmCandidateReplacement: (project: Project, gateId: string) => Promise<import("./p0b-actions").DecisionCandidateActionResult | undefined>;
+  isCandidateMutationBlocked: () => boolean;
 };
 
 function resolveProbeDraftStatus(project: Project, placedUnits: PlacedSpaceUnit[], probe: VisibilityProbe): { status: VisibilityProbeStatus; error?: string } {
@@ -171,6 +181,7 @@ const operationHistory = new OperationHistory();
 const legacySnapshotHistory = new LegacySnapshotHistory();
 let evaluationTimer: ReturnType<typeof setTimeout> | undefined;
 let latestEvaluationRunId = 0;
+let candidatePlanningGateSequence = 0;
 
 function cancelEvaluationForEmptyLayout(project: Project) {
   latestEvaluationRunId += 1;
@@ -304,7 +315,7 @@ function layoutsEqual(left: PlacedSpaceUnit[], right: PlacedSpaceUnit[]) {
 
 function markCandidateStaleForExternalChange(candidate: CandidateLayout | undefined) {
   if (!candidate || !["pending", "partially_accepted"].includes(candidate.status)) return candidate;
-  return { ...normalizeCandidate(candidate), status: "stale" as const, updatedAt: new Date().toISOString() };
+  return { ...normalizeCandidate(candidate), status: "stale" as const, updatedAt: nextCandidateUpdatedAt(candidate.updatedAt) };
 }
 
 function candidateForIndependentLayoutChange(candidate: CandidateLayout | undefined): CandidateLayout | null | undefined {
@@ -484,6 +495,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   contextMenu: { visible: false },
   candidatePreviewOpen: false,
   candidateRefreshStatus: "idle",
+  candidatePlanningGate: undefined,
   canUndo: false,
   canRedo: false,
   historyDepth: 0,
@@ -541,12 +553,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       candidatePreviewOpen: Boolean(hydratedCandidate),
       candidateRefreshStatus: "idle",
       candidateRefreshRequestId: undefined,
+      candidatePlanningGate: undefined,
       lastOperationStatus: "valid",
       ...historyState()
     });
     scheduleEvaluation(project, placedUnits);
   },
-  setVersionContext: (activeLayoutId, workingRevisionId, placedUnits, nextInstanceNumberBySpaceUnitId) => set({ activeLayoutId, workingRevisionId, ...(placedUnits ? { placedUnits } : {}), ...(nextInstanceNumberBySpaceUnitId ? { nextInstanceNumberBySpaceUnitId } : {}) }),
+  setVersionContext: (activeLayoutId, workingRevisionId, placedUnits, nextInstanceNumberBySpaceUnitId) => set({ activeLayoutId, workingRevisionId, candidatePlanningGate: undefined, candidateRefreshRequestId: undefined, candidateRefreshStatus: "idle", ...(placedUnits ? { placedUnits } : {}), ...(nextInstanceNumberBySpaceUnitId ? { nextInstanceNumberBySpaceUnitId } : {}) }),
   ensureWorkingRevision: (project): string | undefined => {
     if (get().workingRevisionId) return get().workingRevisionId;
     try {
@@ -771,7 +784,159 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   rejectCandidate: () => rejectCandidateAction(get, set),
   resumeCandidateReview: () => { if (isActiveCandidate(get().candidate)) set({ candidatePreviewOpen: true, canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, hoveredCandidateOperationId: undefined, focusedCandidateOptionId: undefined }); },
   exitCandidatePreview: () => set({ candidatePreviewOpen: false, canvasInteractionMode: "select", hoveredCandidateOperationId: undefined, focusedCandidateOptionId: undefined }),
-  restoreDesignVersion: (project, version) => restoreDesignVersionAction(project, version, get, set)
+  restoreDesignVersion: (project, version) => {
+    set({ candidatePlanningGate: undefined, candidateRefreshRequestId: undefined, candidateRefreshStatus: "idle" });
+    return restoreDesignVersionAction(project, version, get, set);
+  },
+  beginCandidatePlanningGate: (assistantOperationId) => {
+    const state = get();
+    const candidate = state.candidate;
+    const candidateContextFingerprint = candidate?.baseContextFingerprint ?? candidate?.decisionProposalSnapshot?.requestBaseline.contextFingerprint ?? "";
+    if (!isActiveCandidate(candidate) || !state.workingRevisionId) return undefined;
+    if (state.candidatePlanningGate?.candidateId === candidate.id) {
+      set({
+        candidatePlanningGate: {
+          ...state.candidatePlanningGate,
+          ...(state.candidatePlanningGate.phase === "pending_replacement" || state.candidatePlanningGate.phase === "replacement_stale" ? {} : { phase: "turn_pending" as const }),
+          activeAssistantOperationId: assistantOperationId
+        },
+        candidateRefreshStatus: "idle",
+        candidateRefreshRequestId: undefined
+      });
+      return { gateId: state.candidatePlanningGate.gateId, assistantOperationId };
+    }
+    const replacementGeneration = ++candidatePlanningGateSequence;
+    const gateId = `candidate-planning-gate-${replacementGeneration}`;
+    set({
+      candidatePlanningGate: {
+        phase: "turn_pending",
+        gateId,
+        replacementGeneration,
+        candidateId: candidate.id,
+        expectedCandidateUpdatedAt: candidate.updatedAt,
+        expectedCandidateBaseRevisionId: candidate.baseRevisionId,
+        expectedCandidateContextFingerprint: candidateContextFingerprint,
+        workingRevisionId: state.workingRevisionId,
+        contextFingerprint: candidateContextFingerprint,
+        activeAssistantOperationId: assistantOperationId
+      },
+      candidateRefreshStatus: "idle",
+      candidateRefreshRequestId: undefined
+    });
+    return { gateId, assistantOperationId };
+  },
+  resolveCandidatePlanningTurn: (lease, outcome) => {
+    const gate = get().candidatePlanningGate;
+    if (!gate || gate.gateId !== lease.gateId || gate.activeAssistantOperationId !== lease.assistantOperationId) return;
+    if (gate.phase === "pending_replacement" || gate.phase === "replacement_stale") {
+      set({ candidatePlanningGate: { ...gate, activeAssistantOperationId: undefined } });
+      return;
+    }
+    if (outcome === "ordinary" || outcome === "cancelled") set({ candidatePlanningGate: undefined });
+    else set({ candidatePlanningGate: { ...gate, phase: outcome, activeAssistantOperationId: undefined } });
+  },
+  stageCandidateReplacement: (lease, proposal) => {
+    const state = get();
+    const candidate = state.candidate;
+    const gate = state.candidatePlanningGate;
+    if (!gate
+      || gate.gateId !== lease.gateId
+      || gate.activeAssistantOperationId !== lease.assistantOperationId
+      || !candidate
+      || candidate.id !== gate.candidateId
+      || candidate.updatedAt !== gate.expectedCandidateUpdatedAt
+      || state.workingRevisionId !== proposal.baseRevisionId
+      || proposal.requestBaseline.contextFingerprint !== proposal.baseContextFingerprint) return false;
+    try {
+      const replacementGeneration = ++candidatePlanningGateSequence;
+      set({ candidatePlanningGate: {
+        ...gate,
+        phase: "pending_replacement",
+        gateId: `candidate-planning-gate-${replacementGeneration}`,
+        replacementGeneration,
+        workingRevisionId: proposal.baseRevisionId,
+        contextFingerprint: proposal.baseContextFingerprint,
+        activeAssistantOperationId: undefined,
+        proposalSnapshot: immutableProposalSnapshot(proposal)
+      } });
+      return true;
+    } catch {
+      set({ candidatePlanningGate: { ...gate, phase: "planning_blocked", activeAssistantOperationId: undefined } });
+      return false;
+    }
+  },
+  cancelPendingCandidateReplacement: (gateId) => {
+    const gate = get().candidatePlanningGate;
+    if (!gate || gate.gateId !== gateId || (gate.phase !== "pending_replacement" && gate.phase !== "replacement_stale")) return;
+    set({ candidatePlanningGate: undefined });
+  },
+  clearCandidatePlanningGate: () => set({ candidatePlanningGate: undefined, candidateRefreshRequestId: undefined, candidateRefreshStatus: "idle" }),
+  confirmCandidateReplacement: async (project, gateId) => {
+    const gate = get().candidatePlanningGate;
+    if (!gate || gate.gateId !== gateId || gate.phase !== "pending_replacement" || gate.activeAssistantOperationId) return undefined;
+    const result = replaceDecisionCandidateActionDetailed(project, gate.proposalSnapshot, get, set, gate);
+    if (result.status === "valid") {
+      set({ candidatePlanningGate: undefined });
+      return result;
+    }
+    if (result.status === "stale_operation") {
+      const state = get();
+      const repository = new LocalStorageDesignRepository();
+      repository.invalidateCache();
+      const revision = repository.getLatestWorkingRevision(project.id, state.activeLayoutId);
+      const authoritativeCandidate = repository.getActiveCandidate(project.id, state.activeLayoutId);
+      if (!revision || !authoritativeCandidate) {
+        set({ candidate: authoritativeCandidate, candidatePreviewOpen: Boolean(authoritativeCandidate), candidatePlanningGate: undefined, candidateRefreshRequestId: undefined, candidateRefreshStatus: "idle" });
+        return result;
+      }
+      let contextFingerprint = authoritativeCandidate.baseContextFingerprint ?? gate.contextFingerprint;
+      try {
+        const bundle = await buildDecisionContext({
+          project,
+          placedUnits: revision.placedUnits,
+          workingRevisionId: revision.id,
+          designId: state.activeLayoutId,
+          analysisState: revision.analysisState ?? { visibilityProbes: state.visibilityProbes, activeProbeId: state.activeProbeId, spatialAnalysisParameters: state.spatialAnalysisParameters }
+        });
+        contextFingerprint = bundle.contextFingerprint;
+      } catch (error) {
+        if (process.env.NODE_ENV !== "production") {
+          console.warn("[candidate-replacement] could not rebuild stale context", error instanceof Error ? error.name : "UnknownError");
+        }
+      }
+      const currentGate = get().candidatePlanningGate;
+      if (!currentGate || currentGate.gateId !== gateId || currentGate.phase !== "pending_replacement") return result;
+      set({
+        placedUnits: revision.placedUnits,
+        workingRevisionId: revision.id,
+        candidate: authoritativeCandidate,
+        candidatePreviewOpen: true,
+        candidateRefreshRequestId: undefined,
+        candidateRefreshStatus: "idle",
+        candidatePlanningGate: {
+          ...currentGate,
+          phase: "replacement_stale",
+          expectedCandidateUpdatedAt: authoritativeCandidate.updatedAt,
+          expectedCandidateBaseRevisionId: authoritativeCandidate.baseRevisionId,
+          expectedCandidateContextFingerprint: authoritativeCandidate.baseContextFingerprint ?? contextFingerprint,
+          workingRevisionId: revision.id,
+          contextFingerprint,
+          activeAssistantOperationId: undefined
+        }
+      });
+    }
+    return result;
+  },
+  isCandidateMutationBlocked: () => {
+    const state = get();
+    return Boolean(state.candidatePlanningGate && state.candidate?.id === state.candidatePlanningGate.candidateId);
+  }
+}));
+
+registerCandidatePlanningGateClearer(() => useStudioStore.setState({
+  candidatePlanningGate: undefined,
+  candidateRefreshRequestId: undefined,
+  candidateRefreshStatus: "idle"
 }));
 
 export function getUnitByPlacement(project: Project, placed: PlacedSpaceUnit): SpaceUnit | undefined {

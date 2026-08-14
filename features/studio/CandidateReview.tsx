@@ -13,7 +13,8 @@ import { useRuntimeFailureStore } from "./runtime-failure-store";
 
 function resultMessage(status: string, chinese: boolean) {
   if (status === "valid") return undefined;
-  if (status === "stale") return chinese ? "当前布局已变化，请重新生成建议。" : "The layout changed. Generate a new suggestion.";
+  if (status === "candidate_operation_locked") return chinese ? "当前正在确认新的调整目标，请先完成或取消替换。" : "A new adjustment goal is being confirmed. Complete or cancel the replacement first.";
+  if (status === "stale" || status === "stale_operation") return chinese ? "当前布局已变化，请重新生成建议。" : "The layout changed. Generate a new suggestion.";
   return chinese ? "本次调整未能保存，当前方案和建议均未改变。" : "The adjustment could not be saved. The layout and suggestion are unchanged.";
 }
 
@@ -36,6 +37,7 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
   const setFocusedOption = useStudioStore((state) => state.setFocusedCandidateOptionId);
   const refreshStatus = useStudioStore((state) => state.candidateRefreshStatus);
   const refreshOptions = useStudioStore((state) => state.refreshCandidateOptionsAsync);
+  const candidatePlanningGate = useStudioStore((state) => state.candidatePlanningGate);
   const [comparison, setComparison] = useState<CandidateAnalysisComparison>();
   const [busy, setBusy] = useState<string>();
   const [feedback, setFeedback] = useState<string>();
@@ -47,6 +49,7 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
   });
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const active = isActiveCandidate(candidate);
+  const planningLocked = Boolean(candidatePlanningGate && candidate?.id === candidatePlanningGate.candidateId);
   const pending = useMemo(() => active ? candidate.operations.filter((item) => candidateOperationStatus(candidate, item.operation.id) === "pending") : [], [active, candidate]);
   const acceptedCount = candidate?.operations.filter((item) => candidateOperationStatus(candidate, item.operation.id) === "accepted").length ?? 0;
   const rejectedCount = candidate?.operations.filter((item) => candidateOperationStatus(candidate, item.operation.id) === "rejected").length ?? 0;
@@ -55,9 +58,9 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
   const optionsNeedRefresh = Boolean(candidate && explicitOptions.some((option) => candidateOptionEvaluationState(candidate, option.optionId) === "refresh_required"));
 
   useEffect(() => {
-    if (!active || !optionsNeedRefresh || refreshStatus !== "idle") return;
+    if (!active || planningLocked || !optionsNeedRefresh || refreshStatus !== "idle") return;
     void refreshOptions(project);
-  }, [active, optionsNeedRefresh, project, refreshOptions, refreshStatus]);
+  }, [active, optionsNeedRefresh, planningLocked, project, refreshOptions, refreshStatus]);
 
   useEffect(() => {
     let mounted = true;
@@ -150,6 +153,7 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
     <div className="shrink-0 border-b border-cyan-100 bg-cyan-50 px-2.5 py-2">
       <p className="text-[11px] font-extrabold text-cyan-900">{chinese ? `找到 ${explicitOptions.length} 个可行方案` : `${explicitOptions.length} feasible options`}</p>
       <p className="mt-0.5 text-[10px] text-cyan-800">{chinese ? "每个方案是一套完整调整；采用后，其余兼容建议会基于最新布局重新计算。" : "Each option is a complete adjustment. Compatible suggestions are recalculated after adoption."}</p>
+      {planningLocked ? <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-[10px] font-bold text-amber-800" data-testid="candidate-planning-lock">{chinese ? "当前建议已暂时锁定；新的请求处理完成前只能查看。" : "This suggestion is temporarily locked and read-only while the new request is handled."}</p> : null}
       {candidate.source === "ai" && (candidate.coverageCompleteness === "legacy-limited" || candidate.decisionProposalSnapshot?.schemaVersion !== "1.3.0") ? <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-[10px] text-amber-800" data-testid="candidate-legacy-coverage">{chinese ? "该历史建议创建于旧版本，完整目标比较不可用。" : "This historical suggestion has limited goal comparison data."}</p> : null}
     </div>
     {optionsNeedRefresh ? <div className="shrink-0 border-b border-amber-200 bg-amber-50 px-2.5 py-2 text-[10px] text-amber-800" data-testid="candidate-refresh-required">
@@ -170,14 +174,14 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
             {fresh ? option.goalSatisfaction.filter((goal) => goal.priority === "primary").map((goal) => <p key={goal.goalId} data-goal-support={goal.support} className={`rounded px-2 py-1 font-semibold ${goal.tradeoff ? "bg-amber-50 text-amber-900" : goal.support === "drives-planning" ? "bg-cyan-50 text-cyan-900" : "bg-slate-100 text-slate-700"}`}>{presentGoalSatisfaction(goal, locale)}{goal.support === "evaluation-only" ? (chinese ? " · 仅评价" : " · Evaluation only") : ""}{goal.tradeoff ? (chinese ? " · 存在权衡" : " · Trade-off") : ""}</p>) : null}
           </div>
           <p className="mt-1.5 text-[10px] text-slate-600">{chinese ? `包含 ${optionOperations.length} 项调整` : `${optionOperations.length} operations`}</p>
-          {pendingOption ? <button type="button" disabled={Boolean(busy) || !fresh} onClick={() => void adoptOption(option.optionId)} className="mt-2 w-full rounded bg-cyan-600 px-2 py-1.5 font-bold text-white disabled:bg-slate-300">{busy === option.optionId ? (chinese ? "保存中…" : "Saving…") : !fresh ? (chinese ? "等待重新计算" : "Awaiting recalculation") : (chinese ? "采用此方案" : "Adopt this option")}</button> : <p className="mt-2 rounded bg-slate-100 px-2 py-1 text-center font-bold text-slate-500">{status === "accepted" ? (chinese ? "已采用" : "Adopted") : (chinese ? "已结束" : "Closed")}</p>}
+          {pendingOption ? <button type="button" disabled={planningLocked || Boolean(busy) || !fresh} onClick={() => void adoptOption(option.optionId)} className="mt-2 w-full rounded bg-cyan-600 px-2 py-1.5 font-bold text-white disabled:bg-slate-300">{busy === option.optionId ? (chinese ? "保存中…" : "Saving…") : !fresh ? (chinese ? "等待重新计算" : "Awaiting recalculation") : (chinese ? "采用此方案" : "Adopt this option")}</button> : <p className="mt-2 rounded bg-slate-100 px-2 py-1 text-center font-bold text-slate-500">{status === "accepted" ? (chinese ? "已采用" : "Adopted") : (chinese ? "已结束" : "Closed")}</p>}
           <button type="button" aria-expanded={detailsOpen} onClick={() => setExpanded((current) => ({ ...current, [option.optionId]: !detailsOpen }))} className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">{detailsOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}{chinese ? "查看调整" : "View operations"}</button>
           {detailsOpen ? <div className="mt-1.5 space-y-1 border-t border-slate-200 pt-1.5">{option.goalSatisfaction.filter((goal) => goal.priority === "secondary").map((goal) => <p key={goal.goalId} className="text-[10px] text-slate-600">{presentGoalSatisfaction(goal, locale)}</p>)}{optionOperations.map((item) => { const presentation = presentCandidateOperation(project, item.operation, locale); return <div key={item.operation.id}><p className="font-bold text-slate-700">{presentation.title}</p><p className="text-[10px] text-slate-500">{presentation.location}</p></div>; })}</div> : null}
         </article>;
       })}
       {runtimeFailure || feedback ? <p role="alert" data-runtime-stage={runtimeFailure?.error.stage} className="rounded bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700">{runtimeFailure?.error.safeMessage ?? feedback}</p> : null}
     </div>
-    <div className="sticky bottom-0 z-10 shrink-0 border-t border-slate-200 bg-white p-2 shadow-[0_-4px_12px_rgba(15,23,42,0.08)]"><button type="button" disabled={Boolean(busy)} onClick={abandonRemaining} className="w-full rounded bg-white px-2 py-1.5 text-[11px] font-bold text-rose-600 ring-1 ring-rose-200">{chinese ? "放弃这些方案" : "Abandon options"}</button></div>
+    <div className="sticky bottom-0 z-10 shrink-0 border-t border-slate-200 bg-white p-2 shadow-[0_-4px_12px_rgba(15,23,42,0.08)]"><button type="button" disabled={planningLocked || Boolean(busy)} onClick={abandonRemaining} className="w-full rounded bg-white px-2 py-1.5 text-[11px] font-bold text-rose-600 ring-1 ring-rose-200 disabled:text-slate-300">{chinese ? "放弃这些方案" : "Abandon options"}</button></div>
   </div>;
 
   const primaryDelta = primaryCandidateDelta(comparison);
@@ -186,6 +190,7 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
   return <div className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-cyan-200 bg-white" data-testid="candidate-review" data-candidate-status={candidate.status}>
     <div className="shrink-0 border-b border-cyan-100 bg-cyan-50 px-2.5 py-2">
       <p className="text-[11px] font-extrabold text-cyan-900">{chinese ? `已生成 ${pending.length} 条调整建议` : `${pending.length} adjustment suggestions`}</p>
+      {planningLocked ? <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-[10px] font-bold text-amber-800" data-testid="candidate-planning-lock">{chinese ? "当前建议已暂时锁定；新的请求处理完成前只能查看。" : "This suggestion is temporarily locked and read-only while the new request is handled."}</p> : null}
       {comparison ? <p className="mt-0.5 text-[10px] text-cyan-800">{chinese ? `当前 ${placedUnits.length} 个单元，调整后 ${projectedCount} 个单元。` : `${placedUnits.length} units now, ${projectedCount} after adjustment.`}</p> : null}
     </div>
     <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2" data-testid="candidate-operation-list">
@@ -199,8 +204,8 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
           {source?.reason ? <p className="mt-1.5 leading-4 text-slate-700">{source.reason}</p> : null}
           {primaryDelta ? <p className="mt-1 rounded bg-cyan-50 px-2 py-1 font-semibold text-cyan-900">{targetLabel ? `${targetLabel} · ` : ""}{presentDelta(primaryDelta, locale)}</p> : null}
           <div className="mt-2 flex gap-1.5">
-            <button type="button" disabled={Boolean(busy)} onClick={() => void accept(item.operation.id)} className="flex-1 rounded bg-cyan-600 px-2 py-1.5 font-bold text-white disabled:bg-slate-300">{busy === item.operation.id ? (chinese ? "保存中…" : "Saving…") : (chinese ? "接受此项" : "Accept")}</button>
-            <button type="button" disabled={Boolean(busy)} onClick={() => reject(item.operation.id)} className="flex-1 rounded bg-white px-2 py-1.5 font-bold text-rose-600 ring-1 ring-rose-200 disabled:text-slate-300">{chinese ? "拒绝此项" : "Reject"}</button>
+            <button type="button" disabled={planningLocked || Boolean(busy)} onClick={() => void accept(item.operation.id)} className="flex-1 rounded bg-cyan-600 px-2 py-1.5 font-bold text-white disabled:bg-slate-300">{busy === item.operation.id ? (chinese ? "保存中…" : "Saving…") : (chinese ? "接受此项" : "Accept")}</button>
+            <button type="button" disabled={planningLocked || Boolean(busy)} onClick={() => reject(item.operation.id)} className="flex-1 rounded bg-white px-2 py-1.5 font-bold text-rose-600 ring-1 ring-rose-200 disabled:text-slate-300">{chinese ? "拒绝此项" : "Reject"}</button>
           </div>
           <button type="button" aria-expanded={detailsOpen} onClick={() => setExpanded((current) => ({ ...current, [item.operation.id]: !detailsOpen }))} className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">{detailsOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}{chinese ? "查看详情" : "Details"}</button>
           {detailsOpen ? <div className="mt-1.5 space-y-1 border-t border-slate-200 pt-1.5 text-[10px] text-slate-600">{source?.expectedImpact ? <p>{source.expectedImpact}</p> : null}{source?.risk ? <p>{chinese ? "注意：" : "Risk: "}{source.risk}</p> : null}{comparison?.deltas.filter((delta) => delta.delta !== null).map((delta) => <p key={delta.layerId}>{chinese ? "全局 · " : "Global · "}{presentDelta(delta, locale)}</p>)}</div> : null}
@@ -210,8 +215,8 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
       {runtimeFailure || feedback ? <p role="alert" data-runtime-stage={runtimeFailure?.error.stage} className="rounded bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700">{runtimeFailure?.error.safeMessage ?? feedback}</p> : null}
     </div>
     {pending.length > 0 ? <div className="sticky bottom-0 z-10 flex shrink-0 gap-1.5 border-t border-slate-200 bg-white p-2 shadow-[0_-4px_12px_rgba(15,23,42,0.08)]" data-testid="candidate-sticky-actions">
-      <button type="button" disabled={Boolean(busy)} onClick={() => void acceptAvailable()} className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-cyan-600 px-2 py-1.5 text-[11px] font-bold text-white disabled:bg-slate-300"><Check size={12} />{busy === "all" ? (chinese ? "保存中…" : "Saving…") : (chinese ? "接受全部" : "Accept all")}</button>
-      <button type="button" disabled={Boolean(busy)} onClick={abandonRemaining} className="flex-1 rounded bg-white px-2 py-1.5 text-[11px] font-bold text-rose-600 ring-1 ring-rose-200">{chinese ? "放弃剩余" : "Abandon"}</button>
+      <button type="button" disabled={planningLocked || Boolean(busy)} onClick={() => void acceptAvailable()} className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-cyan-600 px-2 py-1.5 text-[11px] font-bold text-white disabled:bg-slate-300"><Check size={12} />{busy === "all" ? (chinese ? "保存中…" : "Saving…") : (chinese ? "接受全部" : "Accept all")}</button>
+      <button type="button" disabled={planningLocked || Boolean(busy)} onClick={abandonRemaining} className="flex-1 rounded bg-white px-2 py-1.5 text-[11px] font-bold text-rose-600 ring-1 ring-rose-200 disabled:text-slate-300">{chinese ? "放弃剩余" : "Abandon"}</button>
     </div> : null}
   </div>;
 }

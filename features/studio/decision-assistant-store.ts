@@ -31,6 +31,7 @@ import {
   type DecisionAssistantRuntimeErrorSnapshot
 } from "@/engines/decision-engine/runtime-error";
 import { recordRuntimeFailure, useRuntimeFailureStore } from "./runtime-failure-store";
+import { clearCandidatePlanningGateSession } from "./candidate-planning-gate";
 import {
   DecisionAssistantSession,
   DecisionAssistantStaleError,
@@ -149,7 +150,7 @@ type AssistantState = {
   appendCandidateReference: (candidateId: string, resumed?: boolean, content?: string) => void;
   clearProposal: () => void;
   restoreProposal: (proposal: DecisionProposal) => void;
-  cancelProposal: () => void;
+  cancelAssistantRequest: () => void;
   invalidateForLayoutChange: () => void;
   requestProposal: (input: ProposalRequestInput) => Promise<DecisionProposal | undefined>;
   requestAssistant: (input: ProposalRequestInput, recovery?: AssistantRecoveryRequest) => Promise<DecisionAssistantSessionResult | undefined>;
@@ -305,6 +306,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
   setProposalInput: (value) => set({ proposalInput: value }),
   setContextualPrompt: (triggerTransactionId, text) => set({ contextualPrompt: { triggerTransactionId, text } }),
   clearConversation: () => {
+    clearCandidatePlanningGateSession();
     proposalController?.abort();
     proposalController = undefined;
     activeAssistantIdentity = undefined;
@@ -348,7 +350,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
   },
   clearProposal: () => set({ proposal: undefined, proposalStatus: "idle", proposalError: undefined }),
   restoreProposal: (proposal) => set({ proposal, proposalStatus: "ready", proposalError: undefined }),
-  cancelProposal: () => {
+  cancelAssistantRequest: () => {
     proposalController?.abort();
     proposalController = undefined;
     activeAssistantIdentity = undefined;
@@ -370,6 +372,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
     });
   },
   invalidateForLayoutChange: () => {
+    clearCandidatePlanningGateSession();
     const assistantRequestWasActive = get().interactionStatus === "interpreting" || get().interactionStatus === "planning";
     const failedTurn = get().failedTurn;
     const activeTurn = activeAssistantTurn;

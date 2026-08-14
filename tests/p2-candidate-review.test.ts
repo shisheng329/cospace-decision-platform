@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CandidateLayout } from "@/domain/design";
+import type { DecisionProposal } from "@/domain/decision";
 import type { LayoutOperation } from "@/domain/layout";
-import { candidateOperationStatus, candidateOptionEvaluationState, candidateOptionStatus, createCandidateLayout, isActiveCandidate, normalizeCandidate, resolveCandidateLayoutStatus } from "@/engines/candidate-layout-engine";
+import { candidateOperationStatus, candidateOptionEvaluationState, candidateOptionStatus, createCandidateLayout, isActiveCandidate, nextCandidateUpdatedAt, normalizeCandidate, resolveCandidateLayoutStatus } from "@/engines/candidate-layout-engine";
 import { compareCandidateAnalysis } from "@/engines/decision-engine/candidate-validation";
 import { DeterministicDecisionPlanner } from "@/engines/decision-engine/local-provider";
 import { JsonProjectRepository, LocalStorageDesignRepository } from "@/repositories";
 import { useStudioStore } from "@/features/studio/studio-store";
+import { claimCandidatePlanningStudioSession, releaseCandidatePlanningStudioSession } from "@/features/studio/candidate-planning-gate";
+import { useRuntimeFailureStore } from "@/features/studio/runtime-failure-store";
 import { DESIGN_STORAGE_KEY } from "@/repositories/local-storage/LocalStorageDesignRepository";
 
 function storage(options: { failWrites?: boolean } = {}) {
@@ -31,9 +34,35 @@ function addOperation(id = "operation-a"): LayoutOperation {
   };
 }
 
+function replacementProposal(candidate: CandidateLayout, revisionId: string, proposalId: string, summary = "Latest immutable plan"): DecisionProposal {
+  const contextFingerprint = candidate.baseContextFingerprint ?? "b".repeat(64);
+  const layoutFingerprint = candidate.baseLayoutFingerprint ?? "a".repeat(64);
+  return {
+    proposalId,
+    projectId: candidate.projectId,
+    designId: candidate.designId,
+    baseRevisionId: revisionId,
+    baseLayoutFingerprint: layoutFingerprint,
+    baseContextFingerprint: contextFingerprint,
+    userRequirement: "按最新目标重新生成",
+    summary,
+    rationale: "Use the latest goal.",
+    expectedImpacts: [],
+    warnings: [],
+    assumptions: [],
+    unresolvedConstraints: [],
+    issues: [],
+    operations: candidate.operations.map((item) => ({ operation: item.operation, reason: "Latest goal", expectedImpact: "Safe replacement", risk: "None", evidence: [], assumptions: [] })),
+    schemaVersion: "1.3.0",
+    requestBaseline: { contextFingerprint, layoutFingerprint, analysisSummary: [] }
+  };
+}
+
 describe("P2 candidate review contracts", () => {
   beforeEach(() => {
     vi.stubGlobal("window", { localStorage: storage() });
+    useRuntimeFailureStore.getState().clearAll();
+    useStudioStore.setState({ candidatePlanningGate: undefined, candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined });
   });
   afterEach(() => vi.unstubAllGlobals());
 
@@ -300,7 +329,249 @@ describe("P2 candidate review contracts", () => {
     expect(replaced.previous.status).toBe("completed");
     expect(replaced.previous.operationStatuses?.[currentOperation.id]).toBe("rejected");
     expect(replaced.previous.operationStatusReasons?.[currentOperation.id]).toBe("replaced_by_new_plan");
+    expect(Date.parse(replaced.current.updatedAt)).toBeGreaterThanOrEqual(Date.parse(current.updatedAt));
     expect(repository.getActiveCandidate("project-1", "design-1")?.id).toBe(next.id);
+  });
+
+  it("blocks every Candidate mutation while an Assistant planning gate is active", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const candidate = useStudioStore.getState().candidate!;
+    const operationId = candidate.operations[0]?.operation.id;
+    if (!operationId) throw new Error("Expected a Candidate operation");
+    const before = structuredClone(useStudioStore.getState().placedUnits);
+
+    const gateId = useStudioStore.getState().beginCandidatePlanningGate("assistant-operation-lock");
+    expect(gateId).toBeTruthy();
+    expect(useStudioStore.getState().candidateRefreshRequestId).toBeUndefined();
+    expect(useStudioStore.getState().acceptCandidateOperation(project, operationId)).toBe("candidate_operation_locked");
+    await expect(useStudioStore.getState().acceptCandidateOperationAsync(project, operationId)).resolves.toEqual({ kind: "domain", status: "candidate_operation_locked" });
+    await expect(useStudioStore.getState().acceptAllCandidateOperationsAsync(project)).resolves.toEqual({ kind: "domain", status: "candidate_operation_locked" });
+    await expect(useStudioStore.getState().refreshCandidateOptionsAsync(project)).resolves.toEqual({ kind: "domain", status: "candidate_operation_locked" });
+    expect(useStudioStore.getState().rejectCandidateOperation(project, operationId)).toBe("candidate_operation_locked");
+    expect(useStudioStore.getState().rejectCandidate()).toBe("candidate_operation_locked");
+    expect(useStudioStore.getState().placedUnits).toEqual(before);
+    expect(useStudioStore.getState().candidate?.id).toBe(candidate.id);
+  });
+
+  it("uses an immutable Proposal snapshot and replaces only after full gate CAS validation", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    useStudioStore.getState().setInitialLayout(project, []);
+    const revisionId = useStudioStore.getState().ensureWorkingRevision(project)!;
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const demo = useStudioStore.getState().candidate!;
+    const current = { ...demo, baseLayoutFingerprint: "a".repeat(64), baseContextFingerprint: "b".repeat(64) };
+    new LocalStorageDesignRepository().saveCandidate(current);
+    useStudioStore.setState({ candidate: current });
+    const snapshot = current.decisionProposalSnapshot;
+    const replacement = {
+      proposalId: "replacement-proposal", projectId: project.id, baseRevisionId: revisionId,
+      baseLayoutFingerprint: current.baseLayoutFingerprint,
+      baseContextFingerprint: current.baseContextFingerprint,
+      userRequirement: "按最新目标重新生成", summary: "Latest immutable plan", rationale: "Use the latest goal.",
+      expectedImpacts: [], warnings: [], assumptions: [], unresolvedConstraints: [], issues: [],
+      operations: current.operations.map((item) => ({ operation: item.operation, reason: "Latest goal", expectedImpact: "Safe replacement", risk: "None", evidence: [], assumptions: [] })),
+      schemaVersion: "1.3.0" as const,
+      requestBaseline: { contextFingerprint: current.baseContextFingerprint, layoutFingerprint: current.baseLayoutFingerprint, analysisSummary: snapshot?.requestBaseline.analysisSummary ?? [] }
+    };
+    const lease = useStudioStore.getState().beginCandidatePlanningGate("assistant-operation-replace")!;
+    expect(useStudioStore.getState().stageCandidateReplacement(lease, replacement)).toBe(true);
+    const pending = useStudioStore.getState().candidatePlanningGate;
+    expect(pending?.phase).toBe("pending_replacement");
+    expect(Object.isFrozen(pending?.phase === "pending_replacement" ? pending.proposalSnapshot : undefined)).toBe(true);
+    replacement.summary = "Mutated outside the gate";
+    expect(pending?.phase === "pending_replacement" ? pending.proposalSnapshot.summary : undefined).toBe("Latest immutable plan");
+    const historyBefore = useStudioStore.getState().historyDepth;
+    const counterBefore = structuredClone(useStudioStore.getState().nextInstanceNumberBySpaceUnitId);
+    expect((await useStudioStore.getState().confirmCandidateReplacement(project, useStudioStore.getState().candidatePlanningGate!.gateId))?.status).toBe("valid");
+    expect(useStudioStore.getState().candidate?.id).not.toBe(current.id);
+    expect(useStudioStore.getState().candidatePlanningGate).toBeUndefined();
+    expect(useStudioStore.getState().historyDepth).toBe(historyBefore);
+    expect(useStudioStore.getState().nextInstanceNumberBySpaceUnitId).toEqual(counterBefore);
+    expect(useStudioStore.getState().placedUnits).toHaveLength(0);
+  });
+
+  it("keeps a stale replacement gate and leaves the original Candidate unchanged", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const candidate = useStudioStore.getState().candidate!;
+    const lease = useStudioStore.getState().beginCandidatePlanningGate("assistant-operation-stale")!;
+    const proposal = {
+      proposalId: "stale-proposal", projectId: project.id, baseRevisionId: candidate.baseRevisionId,
+      baseLayoutFingerprint: "a".repeat(64), baseContextFingerprint: "b".repeat(64), userRequirement: "优化",
+      summary: "Stale", rationale: "Stale", expectedImpacts: [], warnings: [], assumptions: [], unresolvedConstraints: [], issues: [], operations: [],
+      schemaVersion: "1.3.0" as const, requestBaseline: { contextFingerprint: "b".repeat(64), layoutFingerprint: "a".repeat(64), analysisSummary: [] }
+    };
+    expect(useStudioStore.getState().stageCandidateReplacement(lease, proposal)).toBe(true);
+    useStudioStore.setState({ candidate: { ...candidate, updatedAt: nextCandidateUpdatedAt(candidate.updatedAt) } });
+    expect((await useStudioStore.getState().confirmCandidateReplacement(project, useStudioStore.getState().candidatePlanningGate!.gateId))?.status).toBe("stale_operation");
+    expect(useStudioStore.getState().candidate?.id).toBe(candidate.id);
+    expect(useStudioStore.getState().candidatePlanningGate?.phase).toBe("replacement_stale");
+  });
+
+  it("clears the session gate through conversation and design lifecycle actions", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    expect(useStudioStore.getState().beginCandidatePlanningGate("assistant-operation-clear")).toBeTruthy();
+    const assistantStore = (await import("@/features/studio/decision-assistant-store")).useDecisionAssistantStore;
+    assistantStore.getState().clearConversation();
+    expect(useStudioStore.getState().candidatePlanningGate).toBeUndefined();
+
+    expect(useStudioStore.getState().beginCandidatePlanningGate("assistant-operation-switch")).toBeTruthy();
+    useStudioStore.getState().setVersionContext("another-design", "another-revision");
+    expect(useStudioStore.getState().candidatePlanningGate).toBeUndefined();
+  });
+
+  it("keeps a pending replacement through ordinary turns and gives every newer Proposal a new generation", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    useStudioStore.getState().setInitialLayout(project, []);
+    const revisionId = useStudioStore.getState().ensureWorkingRevision(project)!;
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const current = useStudioStore.getState().candidate!;
+    const candidate = { ...current, baseLayoutFingerprint: "a".repeat(64), baseContextFingerprint: "b".repeat(64) };
+    new LocalStorageDesignRepository().saveCandidate(candidate);
+    useStudioStore.setState({ candidate });
+
+    const firstLease = useStudioStore.getState().beginCandidatePlanningGate("assistant-proposal-a")!;
+    expect(useStudioStore.getState().stageCandidateReplacement(firstLease, replacementProposal(candidate, revisionId, "proposal-a", "Proposal A"))).toBe(true);
+    const firstGate = useStudioStore.getState().candidatePlanningGate!;
+    expect(firstGate.phase).toBe("pending_replacement");
+
+    const ordinaryLease = useStudioStore.getState().beginCandidatePlanningGate("assistant-explanation")!;
+    useStudioStore.getState().resolveCandidatePlanningTurn(ordinaryLease, "ordinary");
+    expect(useStudioStore.getState().candidatePlanningGate?.gateId).toBe(firstGate.gateId);
+    expect(useStudioStore.getState().candidatePlanningGate?.phase).toBe("pending_replacement");
+
+    const cancelledLease = useStudioStore.getState().beginCandidatePlanningGate("assistant-cancelled")!;
+    useStudioStore.getState().resolveCandidatePlanningTurn(cancelledLease, "cancelled");
+    expect(useStudioStore.getState().candidatePlanningGate?.gateId).toBe(firstGate.gateId);
+
+    const secondLease = useStudioStore.getState().beginCandidatePlanningGate("assistant-proposal-b")!;
+    expect(useStudioStore.getState().stageCandidateReplacement(secondLease, replacementProposal(candidate, revisionId, "proposal-b", "Proposal B"))).toBe(true);
+    const secondGate = useStudioStore.getState().candidatePlanningGate!;
+    expect(secondGate.gateId).not.toBe(firstGate.gateId);
+    expect(secondGate.replacementGeneration).toBeGreaterThan(firstGate.replacementGeneration);
+    expect(secondGate.phase === "pending_replacement" ? secondGate.proposalSnapshot.summary : undefined).toBe("Proposal B");
+
+    useStudioStore.getState().cancelPendingCandidateReplacement(firstGate.gateId);
+    expect(useStudioStore.getState().candidatePlanningGate?.gateId).toBe(secondGate.gateId);
+    await expect(useStudioStore.getState().confirmCandidateReplacement(project, firstGate.gateId)).resolves.toBeUndefined();
+  });
+
+  it("turns a repository replacement conflict into a stale gate with authoritative Candidate state and no RuntimeError", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    useStudioStore.getState().setInitialLayout(project, []);
+    const revisionId = useStudioStore.getState().ensureWorkingRevision(project)!;
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const original = useStudioStore.getState().candidate!;
+    const current = { ...original, baseLayoutFingerprint: "a".repeat(64), baseContextFingerprint: "b".repeat(64) };
+    const repository = new LocalStorageDesignRepository();
+    repository.saveCandidate(current);
+    useStudioStore.setState({ candidate: current });
+    const lease = useStudioStore.getState().beginCandidatePlanningGate("assistant-conflict")!;
+    expect(useStudioStore.getState().stageCandidateReplacement(lease, replacementProposal(current, revisionId, "proposal-conflict"))).toBe(true);
+    const gateId = useStudioStore.getState().candidatePlanningGate!.gateId;
+    const authoritative = { ...current, updatedAt: nextCandidateUpdatedAt(current.updatedAt) };
+    repository.saveCandidate(authoritative);
+    const failuresBefore = Object.keys(useRuntimeFailureStore.getState().failures);
+    const layoutBefore = structuredClone(useStudioStore.getState().placedUnits);
+    const historyBefore = useStudioStore.getState().historyDepth;
+
+    await expect(useStudioStore.getState().confirmCandidateReplacement(project, gateId)).resolves.toMatchObject({ status: "stale_operation", command: { kind: "domain", status: "stale_operation" } });
+    expect(useStudioStore.getState().candidatePlanningGate?.phase).toBe("replacement_stale");
+    expect(useStudioStore.getState().candidate?.updatedAt).toBe(authoritative.updatedAt);
+    expect(useStudioStore.getState().placedUnits).toEqual(layoutBefore);
+    expect(useStudioStore.getState().historyDepth).toBe(historyBefore);
+    expect(Object.keys(useRuntimeFailureStore.getState().failures)).toEqual(failuresBefore);
+    await expect(useStudioStore.getState().confirmCandidateReplacement(project, gateId)).resolves.toBeUndefined();
+  });
+
+  it("uses an owner token so a StrictMode cleanup cannot clear a remounted Studio session", async () => {
+    vi.useFakeTimers();
+    try {
+      const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+      useStudioStore.getState().setInitialLayout(project, []);
+      expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+      expect(useStudioStore.getState().beginCandidatePlanningGate("assistant-owner")).toBeTruthy();
+      const firstOwner = claimCandidatePlanningStudioSession(`${project.id}:draft`);
+      releaseCandidatePlanningStudioSession(firstOwner);
+      const remountedOwner = claimCandidatePlanningStudioSession(`${project.id}:draft`);
+      await vi.runAllTimersAsync();
+      expect(useStudioStore.getState().candidatePlanningGate).toBeDefined();
+      releaseCandidatePlanningStudioSession(remountedOwner);
+      await vi.runAllTimersAsync();
+      expect(useStudioStore.getState().candidatePlanningGate).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops late refresh resolution and rejection after staging without writing Candidate state or RuntimeError", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const original = useStudioStore.getState().candidate!;
+    const operations = original.operations.slice(0, 2);
+    if (operations.length < 2) throw new Error("Expected two demo operations");
+    const candidate: CandidateLayout = {
+      ...original,
+      baseLayoutFingerprint: "a".repeat(64),
+      baseContextFingerprint: "b".repeat(64),
+      operations,
+      decisionProposalSnapshot: {
+        userRequirement: "refresh",
+        summary: "Refresh",
+        rationale: "Refresh",
+        expectedImpacts: [], warnings: [], assumptions: [], unresolvedConstraints: [], issues: [], operations: [],
+        groundedGoalSet: {
+          goalSetId: "refresh-goals", primaryGoals: [], secondaryGoals: [], hardConstraints: [], softConstraints: [], protectedDisplayCodes: [],
+          allowedOperations: ["add"], preferredOperations: ["add"], forbiddenOperations: ["remove"], assumptions: [], planningCoverage: [], coverageCompleteness: "complete",
+          sourceRequirement: "refresh", metricCatalogRevision: "c".repeat(64)
+        },
+        requestBaseline: { contextFingerprint: "b".repeat(64), layoutFingerprint: "a".repeat(64), analysisSummary: [] }
+      },
+      options: operations.map((item, index) => ({
+        optionId: `refresh-option-${index}`,
+        title: `Option ${index}`,
+        operationIds: [item.operation.id],
+        rank: index + 1,
+        recommended: index === 0,
+        evaluationRevisionId: original.baseRevisionId,
+        evaluationContextFingerprint: "d".repeat(64),
+        goalSatisfaction: [],
+        overallScoreDelta: 0,
+        summary: `Option ${index}`
+      }))
+    };
+    const originalCrypto = globalThis.crypto;
+    for (const outcome of ["resolve", "reject"] as const) {
+      new LocalStorageDesignRepository().saveCandidate(candidate);
+      useStudioStore.setState({ candidate, candidatePlanningGate: undefined, candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined });
+      let resolveDigest: (value: ArrayBuffer) => void = () => undefined;
+      let rejectDigest: (reason?: unknown) => void = () => undefined;
+      const digest = new Promise<ArrayBuffer>((resolve, reject) => {
+        resolveDigest = resolve;
+        rejectDigest = reject;
+      });
+      vi.stubGlobal("crypto", {
+        getRandomValues: originalCrypto.getRandomValues.bind(originalCrypto),
+        randomUUID: originalCrypto.randomUUID.bind(originalCrypto),
+        subtle: { digest: () => digest }
+      });
+
+      const failuresBefore = Object.keys(useRuntimeFailureStore.getState().failures);
+      const refresh = useStudioStore.getState().refreshCandidateOptionsAsync(project);
+      expect(useStudioStore.getState().candidateRefreshStatus).toBe("refreshing");
+      expect(useStudioStore.getState().beginCandidatePlanningGate(`assistant-invalidates-refresh-${outcome}`)).toBeTruthy();
+      if (outcome === "resolve") resolveDigest(new Uint8Array(32).buffer);
+      else rejectDigest(new Error("late refresh failure"));
+      await expect(refresh).resolves.toEqual({ kind: "domain", status: "stale_operation" });
+      expect(useStudioStore.getState().candidate?.updatedAt).toBe(candidate.updatedAt);
+      expect(Object.keys(useRuntimeFailureStore.getState().failures)).toEqual(failuresBefore);
+    }
   });
 
   it("rejects an obsolete remaining-option refresh with a candidate compare-and-swap guard", () => {

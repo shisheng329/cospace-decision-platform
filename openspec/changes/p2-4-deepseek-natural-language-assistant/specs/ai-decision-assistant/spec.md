@@ -209,6 +209,61 @@ The platform SHALL use a deterministic local fast path for stable capability, co
 
 Planning actions SHALL bind layout and rule context. Active Candidates SHALL permit ordinary questions, while Candidate replacement by refinement SHALL persist the valid replacement and terminal old state coherently or keep the old Candidate unchanged.
 
+#### Scenario: A new turn temporarily locks an active Candidate
+
+- **WHEN** a user submits a new Assistant turn while an active Candidate exists
+- **THEN** Candidate mutation commands and remaining-option refresh are blocked until the turn is classified
+- **AND** viewing, expanding, and asking ordinary explanation questions remain available.
+
+#### Scenario: An ordinary result releases the temporary lock
+
+- **WHEN** the new turn returns an answer or clarification without an executable Proposal
+- **THEN** the active Candidate becomes mutable again
+- **AND** no replacement Proposal or Candidate Ghost is created.
+
+#### Scenario: An ordinary turn runs while replacement is pending
+
+- **WHEN** a pending replacement exists and the user asks an explanation question or cancels that ordinary turn
+- **THEN** the existing immutable replacement snapshot and generation remain unchanged
+- **AND** the old Candidate remains read-only until replacement is confirmed or explicitly cancelled.
+
+#### Scenario: A new executable Proposal requires explicit replacement
+
+- **WHEN** an executable Proposal is produced while an active Candidate exists
+- **THEN** Studio retains an immutable normalized Proposal snapshot and keeps the old Candidate read-only
+- **AND** the new Proposal does not activate a Candidate or Ghost before explicit confirmation.
+
+#### Scenario: A newer executable Proposal supersedes an older snapshot
+
+- **WHEN** Proposal B is produced after pending Proposal A
+- **THEN** Proposal B receives a new gate identity and replacement generation
+- **AND** every resolve, reject, finally, refresh, and confirmation callback captured by Proposal A is a no-op.
+
+#### Scenario: Replacement commits atomically without changing the formal layout
+
+- **WHEN** the user confirms replacement and Candidate, WorkingRevision, and context CAS identities still match
+- **THEN** one repository write terminates the old pending operations with `replaced_by_new_plan` and creates the new active Candidate
+- **AND** no layout transaction, version, undo entry, allocator change, or instance number is produced.
+
+#### Scenario: Replacement identity became stale
+
+- **WHEN** Candidate identity, CAS token, WorkingRevision, or context fingerprint changed before confirmation
+- **THEN** neither Candidate is partially persisted and no runtime failure is created
+- **AND** Studio reloads the authoritative Candidate, WorkingRevision, and context fingerprint
+- **AND** the old Proposal remains visible but cannot be confirmed again; only regeneration or cancellation is available.
+
+#### Scenario: Candidate mutation is attempted through a stale UI callback
+
+- **WHEN** a Candidate mutation or refresh reaches the Store while a planning gate is active
+- **THEN** it returns the domain result `candidate_operation_locked`
+- **AND** no runtime failure, Candidate write, or formal layout transaction is produced.
+
+#### Scenario: Studio view is temporarily remounted
+
+- **WHEN** React StrictMode or a temporary route-layout remount releases an obsolete Studio owner token
+- **THEN** the active gate remains because the cleanup token no longer owns the current route/project/design scope
+- **AND** only a genuine scope change or current-owner release clears the session gate.
+
 #### Scenario: A retained planning action becomes stale
 
 - **WHEN** the layout or relevant scoring, simulation, or metric-catalog revision changes before the action is used

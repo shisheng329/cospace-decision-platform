@@ -5,7 +5,7 @@ const unexpectedBrowserMessages: string[] = [];
 const runtimeDiagnostics: string[] = [];
 const directModelRequests: string[] = [];
 
-type MockMode = "intent" | "clarification" | "answer" | "remove";
+type MockMode = "intent" | "executable" | "clarification" | "answer" | "remove";
 
 function responseFor(request: Record<string, unknown>, mode: MockMode = "intent") {
   const semantic = request.semanticContext as {
@@ -32,7 +32,7 @@ function responseFor(request: Record<string, unknown>, mode: MockMode = "intent"
   return {
     type: "intent",
     message: displayCode ? `我将结合当前对象 ${displayCode} 和中央区域理解这个目标。` : "我将“中间”理解为当前场地的中央区域。",
-    executableRequested: false,
+    executableRequested: mode === "executable",
     evidenceRefs: evidenceId ? [evidenceId] : [],
     claims: evidenceId ? [{ evidenceId, claimType: "supports" }] : [],
     assumptions: [{ description: "“中间”指当前场地中央区域", requiresConfirmation: false }],
@@ -325,10 +325,46 @@ test("keeps an active Candidate available during local explanation and restores 
   await page.getByTestId("decision-generate").click();
   await expect(page.getByTestId("assistant-response-answer")).toContainText("本地计算", { timeout: 30_000 });
   await expect(page.getByTestId("candidate-review")).toBeVisible();
+  await expect(page.getByRole("button", { name: /采用此方案|接受此项|接受全部/ }).first()).toBeEnabled();
   expect(apiCalls).toBe(1);
 
   await page.goto("about:blank");
   await page.goto(studioPath, { waitUntil: "domcontentloaded" });
   await expect(page.getByText("你有一组尚未处理的调整方案。", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("candidate-review")).toBeVisible();
+});
+
+test("locks an active Candidate until a newer executable Proposal is explicitly continued or confirmed", async ({ page }) => {
+  test.setTimeout(90_000);
+  let apiCalls = 0;
+  await page.route("**/api/decision-assistant", async (route) => {
+    apiCalls += 1;
+    await mockAssistant(route, apiCalls === 1 ? "intent" : "executable", apiCalls > 1 ? 500 : 0);
+  });
+  await placeFirstUnit(page);
+  await page.getByTestId("decision-requirement").fill("中间有点挤");
+  await page.getByTestId("decision-generate").click();
+  await page.getByTestId("assistant-plan-intent").click();
+  await expect(page.getByTestId("candidate-review")).toBeVisible({ timeout: 30_000 });
+  const formalCodesBefore = await page.getByTestId("space-unit-code").allTextContents();
+
+  await page.getByTestId("decision-requirement").fill("请按新的中央开敞目标重新生成调整方案");
+  await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("candidate-planning-lock")).toBeVisible();
+  await expect(page.getByRole("button", { name: /采用此方案|接受此项|接受全部/ }).first()).toBeDisabled();
+  await expect(page.getByTestId("candidate-replacement-choice")).toHaveAttribute("data-gate-phase", "pending_replacement", { timeout: 30_000 });
+  expect(await page.getByTestId("space-unit-code").allTextContents()).toEqual(formalCodesBefore);
+
+  await page.getByRole("button", { name: "继续当前建议" }).click();
+  await expect(page.getByTestId("candidate-replacement-choice")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /采用此方案|接受此项|接受全部/ }).first()).toBeEnabled();
+
+  await page.getByTestId("decision-requirement").fill("再次按最新目标生成调整方案");
+  await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("candidate-replacement-choice")).toHaveAttribute("data-gate-phase", "pending_replacement", { timeout: 30_000 });
+  await page.getByRole("button", { name: "按最新目标替换建议" }).click();
+  await expect(page.getByTestId("candidate-replacement-choice")).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByTestId("candidate-review")).toBeVisible();
+  expect(await page.getByTestId("space-unit-code").allTextContents()).toEqual(formalCodesBefore);
+  expect(apiCalls).toBe(3);
 });

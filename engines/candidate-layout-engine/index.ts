@@ -4,6 +4,12 @@ import type { LayoutOperation } from "@/domain/layout";
 import type { PlacedSpaceUnit, Project } from "@/domain/types";
 import { applyLayoutTransaction, createLayoutTransaction } from "@/engines/layout-operation-engine";
 
+export function nextCandidateUpdatedAt(previous?: string, now = Date.now()) {
+  const previousTime = previous ? Date.parse(previous) : Number.NaN;
+  const nextTime = Number.isFinite(previousTime) ? Math.max(now, previousTime + 1) : now;
+  return new Date(nextTime).toISOString();
+}
+
 export type CandidatePreviewPlacement = {
   operationId: string;
   placement: PlacedSpaceUnit;
@@ -103,7 +109,7 @@ export function createCandidateLayout(input: {
   decisionProposalSnapshot?: CandidateLayout["decisionProposalSnapshot"];
   options?: CandidateOption[];
 }): CandidateLayout {
-  const now = new Date().toISOString();
+  const now = nextCandidateUpdatedAt();
   const operationStatuses = Object.fromEntries(input.operations.map((operation) => [operation.id, "pending" as const]));
   return {
     schemaVersion: "1.3.0",
@@ -152,7 +158,7 @@ export function revalidateCandidate(project: Project, placedUnits: PlacedSpaceUn
       next = setCandidateOperationStatus(next, operationId, "pending", "valid");
     }
   }
-  return { ...next, updatedAt: changed ? new Date().toISOString() : candidate.updatedAt };
+  return { ...next, updatedAt: changed ? nextCandidateUpdatedAt(candidate.updatedAt) : candidate.updatedAt };
 }
 
 export function getCandidateTransaction(candidate: CandidateLayout, operationId?: string) {

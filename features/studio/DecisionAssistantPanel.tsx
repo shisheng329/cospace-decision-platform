@@ -14,8 +14,15 @@ import { CandidateReview } from "./CandidateReview";
 import { recoveryActionsForFailure, useDecisionAssistantStore } from "./decision-assistant-store";
 import { useStudioStore } from "./studio-store";
 import { useRuntimeFailureStore } from "./runtime-failure-store";
+import type { CandidatePlanningGateLease } from "./candidate-planning-gate";
 
 const responseComposer = new LocalDeterministicResponseComposer();
+let assistantGateOperationSequence = 0;
+
+function nextAssistantGateOperationId(prefix: string) {
+  assistantGateOperationSequence += 1;
+  return `${prefix}-${assistantGateOperationSequence}`;
+}
 
 function formatEvidence(item: DecisionEvidenceCatalogItem, chinese: boolean) {
   if (item.value === null || item.value === undefined || item.value === "") return item.status ?? (chinese ? "暂无数据" : "No data");
@@ -68,8 +75,14 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   const spatialAnalysisParameters = useStudioStore((state) => state.spatialAnalysisParameters);
   const candidate = useStudioStore((state) => state.candidate);
   const createDecisionCandidateDetailed = useStudioStore((state) => state.createDecisionCandidateDetailed);
-  const replaceDecisionCandidate = useStudioStore((state) => state.replaceDecisionCandidateDetailed);
   const resumeCandidateReview = useStudioStore((state) => state.resumeCandidateReview);
+  const candidatePlanningGate = useStudioStore((state) => state.candidatePlanningGate);
+  const beginCandidatePlanningGate = useStudioStore((state) => state.beginCandidatePlanningGate);
+  const resolveCandidatePlanningTurn = useStudioStore((state) => state.resolveCandidatePlanningTurn);
+  const stageCandidateReplacement = useStudioStore((state) => state.stageCandidateReplacement);
+  const cancelPendingCandidateReplacement = useStudioStore((state) => state.cancelPendingCandidateReplacement);
+  const clearCandidatePlanningGate = useStudioStore((state) => state.clearCandidatePlanningGate);
+  const confirmCandidateReplacement = useStudioStore((state) => state.confirmCandidateReplacement);
   const ensureWorkingRevision = useStudioStore((state) => state.ensureWorkingRevision);
   const insights = useDecisionAssistantStore((state) => state.insights);
   const insightStatus = useDecisionAssistantStore((state) => state.insightStatus);
@@ -92,10 +105,9 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   const requestAssistant = useDecisionAssistantStore((state) => state.requestAssistant);
   const recoverFailedAssistant = useDecisionAssistantStore((state) => state.recoverFailedAssistant);
   const planRetainedIntent = useDecisionAssistantStore((state) => state.planRetainedIntent);
-  const cancelProposal = useDecisionAssistantStore((state) => state.cancelProposal);
+  const cancelAssistantRequest = useDecisionAssistantStore((state) => state.cancelAssistantRequest);
   const clearConversation = useDecisionAssistantStore((state) => state.clearConversation);
   const appendCandidateReference = useDecisionAssistantStore((state) => state.appendCandidateReference);
-  const [showReplacementChoice, setShowReplacementChoice] = useState(false);
   const [showDataNotice, setShowDataNotice] = useState(false);
   const [candidateError, setCandidateError] = useState<string>();
   const [candidateFailureKey, setCandidateFailureKey] = useState<string>();
@@ -104,6 +116,7 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   const [dismissedCompletionId, setDismissedCompletionId] = useState<string>();
   const [newMessageAvailable, setNewMessageAvailable] = useState(false);
   const timelineRef = useRef<HTMLDivElement>(null);
+  const activeGateLease = useRef<CandidatePlanningGateLease | undefined>(undefined);
   const previousTimelineLength = useRef(0);
   const timelineWasNearBottom = useRef(true);
   const candidateId = candidate?.id;
@@ -184,10 +197,14 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
     };
   }
 
-  function createCandidateFromProposal(nextProposal?: DecisionProposal) {
-    if (!nextProposal || nextProposal.operations.length === 0) return;
+  function createCandidateFromProposal(nextProposal?: DecisionProposal, lease?: CandidatePlanningGateLease) {
+    if (!nextProposal) return;
+    if (nextProposal.operations.length === 0) {
+      if (lease) resolveCandidatePlanningTurn(lease, "planning_blocked");
+      return;
+    }
     if (activeCandidate) {
-      setShowReplacementChoice(true);
+      if (lease) stageCandidateReplacement(lease, nextProposal);
       return;
     }
     const result = createDecisionCandidateDetailed(project, nextProposal);
@@ -218,8 +235,13 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
       setCandidateError(chinese ? "当前方案未能保存，暂时无法使用助手。" : "The current layout could not be saved, so the assistant is unavailable.");
       return;
     }
+    const assistantOperationId = nextAssistantGateOperationId("assistant-operation");
+    const lease = beginCandidatePlanningGate(assistantOperationId);
+    activeGateLease.current = lease;
     const result = await requestAssistant(input);
-    createCandidateFromProposal(result?.proposal);
+    if (result?.proposal) createCandidateFromProposal(result.proposal, lease);
+    else if (lease) resolveCandidatePlanningTurn(lease, result?.response.type === "answer" || result?.response.type === "clarification" ? "ordinary" : result ? "planning_blocked" : "turn_failed");
+    if (activeGateLease.current?.assistantOperationId === assistantOperationId) activeGateLease.current = undefined;
   }
 
   async function continuePlanning() {
@@ -229,20 +251,32 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
       setCandidateError(chinese ? "当前方案未能保存，暂时无法生成调整方案。" : "The current layout could not be saved, so an adjustment cannot be generated.");
       return;
     }
+    const assistantOperationId = nextAssistantGateOperationId("assistant-continuation");
+    const lease = beginCandidatePlanningGate(assistantOperationId);
+    activeGateLease.current = lease;
     const nextProposal = await planRetainedIntent(input);
-    createCandidateFromProposal(nextProposal);
+    if (nextProposal) createCandidateFromProposal(nextProposal, lease);
+    else if (lease) resolveCandidatePlanningTurn(lease, "turn_failed");
+    if (activeGateLease.current?.assistantOperationId === assistantOperationId) activeGateLease.current = undefined;
   }
 
   function generate() {
     void runGeneration();
   }
 
-  function replaceWithLatestProposal() {
-    if (!proposal) return;
-    const result = replaceDecisionCandidate(project, proposal);
+  async function replaceWithLatestProposal() {
+    const pendingGate = candidatePlanningGate?.phase === "pending_replacement" ? candidatePlanningGate : undefined;
+    if (!pendingGate) return;
+    const pendingProposal = pendingGate.proposalSnapshot;
+    const capturedGateId = pendingGate.gateId;
+    const result = await confirmCandidateReplacement(project, capturedGateId);
+    if (!result) return;
     if (result.status !== "valid") {
       if (result.command.kind === "runtime_failure") {
         setCandidateFailureKey(result.command.failureKey);
+        setCandidateError(undefined);
+      } else if (result.status === "stale_operation") {
+        setCandidateFailureKey(undefined);
         setCandidateError(undefined);
       } else {
         setCandidateFailureKey(undefined);
@@ -252,10 +286,9 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
     }
     setCandidateFailureKey(undefined);
     setCandidateError(undefined);
-    setShowReplacementChoice(false);
     const created = useStudioStore.getState().candidate;
     if (created) {
-      const presentation = responseComposer.composePlanningResult({ groundedGoalSet: proposal.groundedGoalSet, proposal, locale });
+      const presentation = responseComposer.composePlanningResult({ groundedGoalSet: pendingProposal.groundedGoalSet, proposal: pendingProposal, locale });
       appendCandidateReference(created.id, false, presentation.message);
     }
   }
@@ -266,8 +299,26 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
       setCandidateError(chinese ? "当前方案未能保存，暂时无法恢复这次请求。" : "The current layout could not be saved, so this request cannot be recovered.");
       return;
     }
+    const assistantOperationId = nextAssistantGateOperationId("assistant-recovery");
+    const lease = beginCandidatePlanningGate(assistantOperationId);
+    activeGateLease.current = lease;
     const result = await recoverFailedAssistant(input, mode);
-    createCandidateFromProposal(result?.proposal);
+    if (result?.proposal) createCandidateFromProposal(result.proposal, lease);
+    else if (lease) resolveCandidatePlanningTurn(lease, result?.response.type === "answer" || result?.response.type === "clarification" ? "ordinary" : result ? "planning_blocked" : "turn_failed");
+    if (activeGateLease.current?.assistantOperationId === assistantOperationId) activeGateLease.current = undefined;
+  }
+
+  function cancelCurrentAssistantRequest() {
+    const lease = activeGateLease.current;
+    cancelAssistantRequest();
+    if (lease) resolveCandidatePlanningTurn(lease, "cancelled");
+    activeGateLease.current = undefined;
+  }
+
+  function regenerateStaleReplacement() {
+    if (candidatePlanningGate?.phase !== "replacement_stale") return;
+    setProposalInput(candidatePlanningGate.proposalSnapshot.userRequirement);
+    void runGeneration();
   }
 
   const busy = proposalStatus === "calculating" || interactionStatus === "interpreting" || interactionStatus === "planning";
@@ -297,7 +348,7 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   return <section className="flex h-full min-h-0 flex-col bg-white" aria-label={chinese ? "智能助手" : "Decision assistant"} data-testid="decision-assistant-panel" data-assistant-state={assistantState}>
     <header className="flex shrink-0 items-center gap-1.5 border-b border-slate-200 px-3 py-2">
       {showHeader ? <><Sparkles size={14} className="text-blue-600" /><h2 className="text-sm font-extrabold text-slate-800">{chinese ? "智能助手" : "Decision assistant"}</h2></> : null}
-      {conversation.length > 0 ? <button type="button" onClick={clearConversation} className="ml-auto text-[9px] font-bold text-slate-500 underline">{chinese ? "清空对话" : "Clear"}</button> : null}
+      {conversation.length > 0 ? <button type="button" onClick={() => { activeGateLease.current = undefined; clearCandidatePlanningGate(); clearConversation(); }} className="ml-auto text-[9px] font-bold text-slate-500 underline">{chinese ? "清空对话" : "Clear"}</button> : null}
       <button type="button" aria-label={chinese ? "查看AI数据说明" : "View AI data notice"} aria-expanded={showDataNotice} onClick={() => setShowDataNotice((value) => !value)} className="ml-auto rounded p-1 text-slate-500 hover:bg-slate-100"><Info size={13} /></button>
     </header>
     {showDataNotice ? <p className="mx-3 mt-2 shrink-0 rounded-md bg-slate-50 p-2 text-[10px] leading-4 text-slate-600" data-testid="assistant-data-notice">{chinese ? "自然语言需求会发送至AI服务进行语义理解；空间计算和最终布局修改仍由CoSpace完成。仅发送理解需求所需的方案摘要。" : "Natural-language requests are sent to an AI service for semantic interpretation. Spatial computation and final layout changes remain in CoSpace, and only the summary needed for interpretation is sent."}</p> : null}
@@ -320,14 +371,14 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
         {recoveryActions.includes("retry") || recoveryActions.includes("regenerate_current") ? <button type="button" disabled={busy || recoveryRunning} data-testid={recoveryActions.includes("regenerate_current") ? "assistant-regenerate-current" : "assistant-retry"} onClick={() => void recoverFailedTurn("remote")} className="flex-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700 disabled:bg-slate-100 disabled:text-slate-400">{recoveryRunning ? (chinese ? "正在恢复…" : "Recovering…") : recoveryActions.includes("regenerate_current") ? (chinese ? "基于最新方案重新生成" : "Regenerate from current layout") : (chinese ? "重试" : "Retry")}</button> : null}
         {recoveryActions.includes("local_fallback") ? <button type="button" disabled={busy || recoveryRunning} data-testid="assistant-use-basic" onClick={() => void recoverFailedTurn("local")} className="flex-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700 disabled:bg-slate-100 disabled:text-slate-400">{recoveryRunning ? (chinese ? "正在恢复…" : "Recovering…") : (chinese ? "使用基础解析" : "Use basic parser")}</button> : null}
       </div> : null}
-      {showReplacementChoice && activeCandidate ? <div className="rounded-md border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-900" data-testid="candidate-replacement-choice"><p className="font-bold">{chinese ? "当前仍有未处理方案。你可以继续讨论；若要采用新规划，需要安全结束当前方案。" : "An option is still active. You may keep discussing it, or safely replace it with the new plan."}</p><div className="mt-2 flex gap-1.5"><button type="button" onClick={() => { resumeCandidateReview(); setShowReplacementChoice(false); }} className="flex-1 rounded bg-white px-2 py-1.5 font-bold ring-1 ring-amber-200">{chinese ? "继续处理" : "Continue"}</button><button type="button" onClick={replaceWithLatestProposal} className="flex-1 rounded bg-amber-600 px-2 py-1.5 font-bold text-white">{chinese ? "使用新方案" : "Use new plan"}</button></div></div> : null}
+      {candidatePlanningGate && activeCandidate ? <div className="rounded-md border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-900" data-testid="candidate-replacement-choice" data-gate-phase={candidatePlanningGate.phase}><p className="font-bold">{candidatePlanningGate.phase === "turn_pending" ? (chinese ? "正在判断新请求，当前建议暂时锁定。" : "Checking the new request. The current suggestion is temporarily locked.") : candidatePlanningGate.phase === "pending_replacement" ? (chinese ? "当前建议已暂时锁定。请选择继续当前建议，或根据最新目标替换。" : "The current suggestion is locked. Continue it or replace it using the latest goal.") : candidatePlanningGate.phase === "replacement_stale" ? (chinese ? "当前建议已在其他操作中变化。请基于最新方案重新生成，或取消本次新规划。" : "The current suggestion changed elsewhere. Regenerate from the latest layout or cancel this new plan.") : (chinese ? "新规划尚未生效。请重试，或明确继续当前建议。" : "The new plan is not active. Retry it or explicitly continue the current suggestion.")}</p>{candidatePlanningGate.phase === "pending_replacement" || candidatePlanningGate.phase === "replacement_stale" ? <div className="mt-1.5 rounded bg-white/70 px-2 py-1"><p className="font-bold">{candidatePlanningGate.proposalSnapshot.summary}</p><p className="mt-0.5 text-[10px]">{candidatePlanningGate.proposalSnapshot.groundedGoalSet?.primaryGoals.map((goal) => goal.sourceMeaning).join(" · ")}</p></div> : null}<div className="mt-2 flex gap-1.5"><button type="button" disabled={Boolean(candidatePlanningGate.activeAssistantOperationId)} onClick={() => { cancelPendingCandidateReplacement(candidatePlanningGate.gateId); resumeCandidateReview(); }} className="flex-1 rounded bg-white px-2 py-1.5 font-bold ring-1 ring-amber-200 disabled:text-slate-300">{chinese ? "继续当前建议" : "Continue current"}</button>{candidatePlanningGate.phase === "pending_replacement" ? <button type="button" disabled={Boolean(candidatePlanningGate.activeAssistantOperationId)} onClick={() => void replaceWithLatestProposal()} className="flex-1 rounded bg-amber-600 px-2 py-1.5 font-bold text-white disabled:bg-slate-300">{chinese ? "按最新目标替换建议" : "Replace using latest goal"}</button> : candidatePlanningGate.phase === "replacement_stale" ? <button type="button" disabled={Boolean(candidatePlanningGate.activeAssistantOperationId)} onClick={regenerateStaleReplacement} className="flex-1 rounded bg-amber-600 px-2 py-1.5 font-bold text-white disabled:bg-slate-300">{chinese ? "基于最新方案重新生成" : "Regenerate from latest"}</button> : null}</div></div> : null}
     </div>
       {newMessageAvailable ? <button type="button" className="mx-auto -mt-8 mb-1 z-20 rounded-full bg-slate-800 px-3 py-1 text-[10px] font-bold text-white shadow" onClick={() => { const element = timelineRef.current; if (element) element.scrollTo({ top: element.scrollHeight, behavior: "smooth" }); timelineWasNearBottom.current = true; setNewMessageAvailable(false); }}>{chinese ? "↓ 新消息" : "↓ New message"}</button> : null}
 
     <div className="sticky bottom-0 z-10 shrink-0 border-t border-slate-200 bg-white p-2.5" data-testid="assistant-composer">
       <textarea id="decision-requirement" data-testid="decision-requirement" maxLength={2000} value={proposalInput} onChange={(event) => setProposalInput(event.target.value)} placeholder={chinese ? "描述你的想法、问题或希望调整的空间，例如“中央区域有点拥挤，帮我优化一下”" : "Describe an idea, question, or desired spatial change."} className="min-h-16 w-full resize-y select-text rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs outline-none focus:border-blue-400" />
       {composerPrompts.length > 0 ? <div className="mt-1.5 grid grid-cols-1 gap-1" data-testid="assistant-local-examples">{composerPrompts.map((example) => <button key={example} type="button" onClick={() => { setProposalInput(example); document.getElementById("decision-requirement")?.focus(); }} className="truncate rounded-full border border-slate-200 bg-white px-2 py-1 text-left text-[9px] text-slate-600 hover:border-blue-300 hover:text-blue-700">{example}</button>)}</div> : null}
-      <div className="mt-1.5 flex gap-1.5"><button type="button" data-testid="decision-generate" onClick={generate} disabled={busy} className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-blue-600 px-2 py-1.5 text-[11px] font-bold text-white disabled:bg-slate-300">{busy ? <LoaderCircle size={12} className="animate-spin" /> : <Send size={12} />}{busy ? (chinese ? interactionStatus === "planning" ? "正在计算…" : "正在理解…" : interactionStatus === "planning" ? "Planning…" : "Interpreting…") : (chinese ? "发送" : "Send")}</button>{busy ? <button type="button" data-testid="decision-cancel" onClick={cancelProposal} className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700"><XCircle size={12} />{chinese ? "取消" : "Cancel"}</button> : null}</div>
+      <div className="mt-1.5 flex gap-1.5"><button type="button" data-testid="decision-generate" onClick={generate} disabled={busy} className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-blue-600 px-2 py-1.5 text-[11px] font-bold text-white disabled:bg-slate-300">{busy ? <LoaderCircle size={12} className="animate-spin" /> : <Send size={12} />}{busy ? (chinese ? interactionStatus === "planning" ? "正在计算…" : "正在理解…" : interactionStatus === "planning" ? "Planning…" : "Interpreting…") : (chinese ? "发送" : "Send")}</button>{busy ? <button type="button" data-testid="decision-cancel" onClick={cancelCurrentAssistantRequest} className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700"><XCircle size={12} />{chinese ? "取消" : "Cancel"}</button> : null}</div>
     </div>
   </section>;
 }

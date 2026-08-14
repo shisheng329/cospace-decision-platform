@@ -1025,11 +1025,25 @@ export class LocalStorageDesignRepository {
     return input.candidate;
   }
 
-  replaceActiveCandidate(input: { currentCandidateId: string; expectedUpdatedAt: string; nextCandidate: CandidateLayout }) {
+  replaceActiveCandidate(input: {
+    currentCandidateId: string;
+    expectedUpdatedAt: string;
+    expectedBaseRevisionId?: string;
+    expectedBaseContextFingerprint?: string;
+    nextCandidate: CandidateLayout;
+  }) {
     const envelope = this.readEnvelope();
     const current = envelope.candidates.find((candidate) => candidate.id === input.currentCandidateId);
-    if (!current || current.updatedAt !== input.expectedUpdatedAt) throw new DesignRevisionConflictError("The candidate changed before replacement.");
-    const now = new Date().toISOString();
+    if (!current
+      || current.updatedAt !== input.expectedUpdatedAt
+      || (input.expectedBaseRevisionId !== undefined && current.baseRevisionId !== input.expectedBaseRevisionId)
+      || (input.expectedBaseContextFingerprint !== undefined && current.baseContextFingerprint !== input.expectedBaseContextFingerprint)) {
+      throw new DesignRevisionConflictError("The candidate changed before replacement.");
+    }
+    const currentTime = Date.parse(current.updatedAt);
+    const nextTime = Date.parse(input.nextCandidate.updatedAt);
+    const monotonicTime = Math.max(Date.now(), Number.isFinite(currentTime) ? currentTime + 1 : 0, Number.isFinite(nextTime) ? nextTime : 0);
+    const now = new Date(monotonicTime).toISOString();
     const operationStatuses = Object.fromEntries(current.operations.map((item) => {
       const status = current.operationStatuses?.[item.operation.id] ?? item.state ?? "invalid";
       return [item.operation.id, status === "pending" || status === "invalid" ? "rejected" : status];
@@ -1037,15 +1051,19 @@ export class LocalStorageDesignRepository {
     const operationStatusReasons = {
       ...current.operationStatusReasons,
       ...Object.fromEntries(current.operations
-        .filter((item) => (current.operationStatuses?.[item.operation.id] ?? item.state ?? "invalid") === "pending")
+        .filter((item) => {
+          const status = current.operationStatuses?.[item.operation.id] ?? item.state ?? "invalid";
+          return status === "pending" || status === "invalid";
+        })
         .map((item) => [item.operation.id, "replaced_by_new_plan"]))
     };
     const terminalCurrent: CandidateLayout = { ...current, operationStatuses, operationStatusReasons, status: "completed", updatedAt: now };
+    const activeNext: CandidateLayout = { ...input.nextCandidate, updatedAt: now };
     this.writeEnvelope({
       ...envelope,
-      candidates: [...envelope.candidates.map((candidate) => candidate.id === current.id ? terminalCurrent : candidate), input.nextCandidate]
+      candidates: [...envelope.candidates.map((candidate) => candidate.id === current.id ? terminalCurrent : candidate), activeNext]
     });
-    return { previous: terminalCurrent, current: input.nextCandidate };
+    return { previous: terminalCurrent, current: activeNext };
   }
 
   getActiveCandidate(projectId: string, designId?: string) {

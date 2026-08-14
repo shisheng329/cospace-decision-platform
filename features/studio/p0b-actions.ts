@@ -2,15 +2,17 @@ import type { CandidateLayout, DesignVersion, SpatialAnalysisState } from "@/dom
 import type { CandidateOption, DecisionProposal } from "@/domain/decision";
 import type { LayoutOperation, LayoutOperationStatus, LayoutTransaction } from "@/domain/layout";
 import type { PlacedSpaceUnit, Project } from "@/domain/types";
-import { candidateOptions, createCandidateLayout, candidateOperationStatus, getCandidateOptionTransaction, getCandidateTransaction, isActiveCandidate, isCandidateOptionEvaluationFresh, normalizeCandidate, resolveCandidateLayoutStatus, revalidateCandidate, setCandidateOperationStatus } from "@/engines/candidate-layout-engine";
+import { candidateOptions, createCandidateLayout, candidateOperationStatus, getCandidateOptionTransaction, getCandidateTransaction, isActiveCandidate, isCandidateOptionEvaluationFresh, nextCandidateUpdatedAt, normalizeCandidate, resolveCandidateLayoutStatus, revalidateCandidate, setCandidateOperationStatus } from "@/engines/candidate-layout-engine";
 import { applyLayoutTransaction, createLayoutTransaction, makeLayoutOperationId } from "@/engines/layout-operation-engine";
 import { LocalStorageDesignRepository } from "@/repositories";
+import { DesignRevisionConflictError } from "@/repositories/local-storage/LocalStorageDesignRepository";
 import { evaluateCandidateOptionAgainstCurrent, validateCandidateContext } from "@/engines/decision-engine/candidate-validation";
 import { buildDecisionContext } from "@/engines/decision-engine/context";
 import { fingerprintLayout } from "@/engines/decision-engine/fingerprint";
 import { hydratePlacementInstanceNumbers } from "@/engines/placement-code-engine";
 import { classifyRuntimeError, runtimeError, type DecisionAssistantRuntimeStage } from "@/engines/decision-engine/runtime-error";
 import { recordRuntimeFailure, useRuntimeFailureStore, type RuntimeFailureScope } from "./runtime-failure-store";
+import { candidateMutationBlocked, type CandidateDomainStatus, type CandidatePlanningGate } from "./candidate-planning-gate";
 
 type P0BEditorState = {
   placedUnits: PlacedSpaceUnit[];
@@ -24,6 +26,7 @@ type P0BEditorState = {
   focusedCandidateOptionId?: string;
   candidateRefreshStatus?: "idle" | "refreshing" | "failed";
   candidateRefreshRequestId?: string;
+  candidatePlanningGate?: CandidatePlanningGate;
   lastOperationStatus: LayoutOperationStatus;
   visibilityProbes?: SpatialAnalysisState["visibilityProbes"];
   activeProbeId?: string;
@@ -32,15 +35,20 @@ type P0BEditorState = {
 };
 
 export type CandidateCommandResult =
-  | { kind: "domain"; status: LayoutOperationStatus }
+  | { kind: "domain"; status: CandidateDomainStatus }
   | { kind: "runtime_failure"; failureKey: string };
 
-export function candidateCommandStatus(result: CandidateCommandResult): LayoutOperationStatus | undefined {
+export function candidateCommandStatus(result: CandidateCommandResult): CandidateDomainStatus | undefined {
   return result.kind === "domain" ? result.status : undefined;
 }
 
-function domainResult(status: LayoutOperationStatus): CandidateCommandResult {
+function domainResult(status: CandidateDomainStatus): CandidateCommandResult {
   return { kind: "domain", status };
+}
+
+function mutationIsBlocked(read: ReadState) {
+  const state = read();
+  return candidateMutationBlocked(state.candidatePlanningGate, state.candidate?.id);
 }
 
 type ReadState = () => P0BEditorState;
@@ -122,7 +130,7 @@ function saveCandidateState(candidate: CandidateLayout, write: WriteState, patch
 }
 
 function markStale(candidate: CandidateLayout, write: WriteState) {
-  const stale = { ...normalizeCandidate(candidate), status: "stale" as const, updatedAt: new Date().toISOString() };
+  const stale = { ...normalizeCandidate(candidate), status: "stale" as const, updatedAt: nextCandidateUpdatedAt(candidate.updatedAt) };
   return saveCandidateState(stale, write, {}, "stale_operation");
 }
 
@@ -142,7 +150,7 @@ function pendingItems(candidate: CandidateLayout) {
 }
 
 function finalizeCandidate(candidate: CandidateLayout, status: CandidateLayout["status"]): CandidateLayout {
-  return { ...normalizeCandidate(candidate), status, updatedAt: new Date().toISOString() };
+  return { ...normalizeCandidate(candidate), status, updatedAt: nextCandidateUpdatedAt(candidate.updatedAt) };
 }
 
 export function createDemoCandidateAction(project: Project, read: ReadState, write: WriteState): LayoutOperationStatus {
@@ -378,13 +386,15 @@ async function commitPreparedCandidateWithFingerprint(project: Project, prepared
     throw runtimeError("fingerprint", "candidate_fingerprint_failed", identity, { cause: error });
   }
   const current = read();
+  if (mutationIsBlocked(read)) return "stale_operation";
   if (current.candidate?.id !== prepared.sourceCandidateId || current.candidate.updatedAt !== prepared.sourceCandidateUpdatedAt || current.workingRevisionId !== prepared.sourceWorkingRevisionId) return markStale(current.candidate ?? { ...prepared.candidate, updatedAt: prepared.sourceCandidateUpdatedAt }, write);
-  const candidate = { ...prepared.candidate, baseLayoutFingerprint: layoutFingerprint, baseContextFingerprint: bundle.contextFingerprint, updatedAt: new Date().toISOString() };
+  const candidate = { ...prepared.candidate, baseLayoutFingerprint: layoutFingerprint, baseContextFingerprint: bundle.contextFingerprint, updatedAt: nextCandidateUpdatedAt(prepared.sourceCandidateUpdatedAt) };
   const status = read().executeTransaction(project, prepared.materialized, undefined, candidate, prepared.revisionId);
   if (status === "valid") writeCommittedCandidate({ ...prepared, candidate }, read, write);
   return status;
 }
-export function acceptCandidateOperationAction(project: Project, operationId: string, read: ReadState, write: WriteState): LayoutOperationStatus {
+export function acceptCandidateOperationAction(project: Project, operationId: string, read: ReadState, write: WriteState): CandidateDomainStatus {
+  if (mutationIsBlocked(read)) return "candidate_operation_locked";
   const candidate = read().candidate;
   if (!candidate) return "not_found";
   const normalized = normalizeCandidate(candidate);
@@ -402,6 +412,7 @@ export function acceptCandidateOperationAction(project: Project, operationId: st
 }
 
 export async function acceptCandidateOperationActionAsync(project: Project, operationId: string, read: ReadState, write: WriteState): Promise<CandidateCommandResult> {
+  if (mutationIsBlocked(read)) return domainResult("candidate_operation_locked");
   const candidate = read().candidate;
   if (!candidate) return domainResult("not_found");
   const state = read();
@@ -425,6 +436,7 @@ export async function acceptCandidateOperationActionAsync(project: Project, oper
 }
 
 export async function acceptAllCandidateOperationsActionAsync(project: Project, read: ReadState, write: WriteState): Promise<CandidateCommandResult> {
+  if (mutationIsBlocked(read)) return domainResult("candidate_operation_locked");
   const candidate = read().candidate;
   if (!candidate) return domainResult("not_found");
   const state = read();
@@ -459,6 +471,7 @@ export async function acceptAllCandidateOperationsActionAsync(project: Project, 
 }
 
 export async function refreshRemainingCandidateOptionsActionAsync(project: Project, read: ReadState, write: WriteState): Promise<CandidateCommandResult> {
+  if (mutationIsBlocked(read)) return domainResult("candidate_operation_locked");
   const source = read().candidate;
   if (!source) return domainResult("not_found");
   const goalSet = source.decisionProposalSnapshot?.groundedGoalSet;
@@ -490,7 +503,8 @@ export async function refreshRemainingCandidateOptionsActionAsync(project: Proje
         || current.candidate.updatedAt !== sourceUpdatedAt
         || current.candidate.baseRevisionId !== sourceBaseRevisionId
         || current.candidate.baseContextFingerprint !== sourceBaseFingerprint
-        || current.candidateRefreshRequestId !== refreshRequestId) {
+        || current.candidateRefreshRequestId !== refreshRequestId
+        || candidateMutationBlocked(current.candidatePlanningGate, current.candidate?.id)) {
         if (current.candidateRefreshRequestId === refreshRequestId) write({ candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined });
         return domainResult("stale_operation");
       }
@@ -504,6 +518,16 @@ export async function refreshRemainingCandidateOptionsActionAsync(project: Proje
         designId: state.activeLayoutId,
         analysisState: analysisState(read)
       });
+      const afterEvaluation = read();
+      if (afterEvaluation.candidate?.id !== source.id
+        || afterEvaluation.candidate.updatedAt !== sourceUpdatedAt
+        || afterEvaluation.candidate.baseRevisionId !== sourceBaseRevisionId
+        || afterEvaluation.candidate.baseContextFingerprint !== sourceBaseFingerprint
+        || afterEvaluation.candidateRefreshRequestId !== refreshRequestId
+        || candidateMutationBlocked(afterEvaluation.candidatePlanningGate, afterEvaluation.candidate?.id)) {
+        if (afterEvaluation.candidateRefreshRequestId === refreshRequestId) write({ candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined });
+        return domainResult("stale_operation");
+      }
       if (!result.structurallyValid) {
         for (const operationId of option.operationIds) {
           if (candidateOperationStatus(next, operationId) === "pending") next = setCandidateOperationStatus(next, operationId, "invalid", result.status);
@@ -548,14 +572,15 @@ export async function refreshRemainingCandidateOptionsActionAsync(project: Proje
         return { ...refreshed, ...(rank ? { rank } : {}), recommended: option.optionId === recommendedId };
       }),
       status: resolveCandidateLayoutStatus(next),
-      updatedAt: new Date().toISOString()
+      updatedAt: nextCandidateUpdatedAt(sourceUpdatedAt)
     };
     const current = read();
     if (current.candidate?.id !== source.id
       || current.candidate.updatedAt !== sourceUpdatedAt
       || current.candidate.baseRevisionId !== sourceBaseRevisionId
       || current.candidate.baseContextFingerprint !== sourceBaseFingerprint
-      || current.candidateRefreshRequestId !== refreshRequestId) {
+      || current.candidateRefreshRequestId !== refreshRequestId
+      || candidateMutationBlocked(current.candidatePlanningGate, current.candidate?.id)) {
       if (current.candidateRefreshRequestId === refreshRequestId) write({ candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined });
       return domainResult("stale_operation");
     }
@@ -571,12 +596,19 @@ export async function refreshRemainingCandidateOptionsActionAsync(project: Proje
     clearCandidateRuntimeFailure("candidate_refresh", source.id);
     return domainResult("valid");
   } catch (error) {
-    if (read().candidateRefreshRequestId === refreshRequestId) write({ candidateRefreshStatus: "failed", candidateRefreshRequestId: undefined });
+    const current = read();
+    if (current.candidateRefreshRequestId !== refreshRequestId
+      || current.candidate?.id !== source.id
+      || candidateMutationBlocked(current.candidatePlanningGate, current.candidate?.id)) {
+      return domainResult("stale_operation");
+    }
+    write({ candidateRefreshStatus: "failed", candidateRefreshRequestId: undefined });
     return candidateRuntimeFailure("candidate_refresh", source.id, "candidate_persistence", "candidate_refresh_failed", error, { candidateId: source.id });
   }
 }
 
 export async function acceptCandidateOptionActionAsync(project: Project, optionId: string, read: ReadState, write: WriteState): Promise<CandidateCommandResult> {
+  if (mutationIsBlocked(read)) return domainResult("candidate_operation_locked");
   const candidate = read().candidate;
   if (!candidate) return domainResult("not_found");
   const selectedOption = candidateOptions(candidate).find((option) => option.optionId === optionId);
@@ -599,9 +631,20 @@ export async function acceptCandidateOptionActionAsync(project: Project, optionI
   }
 }
 
-export function replaceDecisionCandidateActionDetailed(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState): DecisionCandidateActionResult {
+export function replaceDecisionCandidateActionDetailed(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState, expectedGate?: Extract<CandidatePlanningGate, { phase: "pending_replacement" }>): DecisionCandidateActionResult {
   const current = read().candidate;
   if (!current || !isActiveCandidate(current)) return createDecisionCandidateActionDetailed(project, proposal, read, write);
+  if (!expectedGate
+    || expectedGate.candidateId !== current.id
+    || expectedGate.expectedCandidateUpdatedAt !== current.updatedAt
+    || expectedGate.workingRevisionId !== read().workingRevisionId
+    || current.baseRevisionId !== expectedGate.expectedCandidateBaseRevisionId
+    || current.baseContextFingerprint !== expectedGate.expectedCandidateContextFingerprint
+    || proposal.baseRevisionId !== expectedGate.workingRevisionId
+    || proposal.baseContextFingerprint !== expectedGate.contextFingerprint
+    || proposal.requestBaseline.contextFingerprint !== expectedGate.contextFingerprint) {
+    return { status: "stale_operation", command: domainResult("stale_operation") };
+  }
   let prepared: ReturnType<typeof buildDecisionCandidate>;
   try {
     prepared = buildDecisionCandidate(project, proposal, read, write);
@@ -611,11 +654,20 @@ export function replaceDecisionCandidateActionDetailed(project: Project, proposa
   }
   if (!prepared.ok) return { status: prepared.status, command: domainResult(prepared.status) };
   try {
-    new LocalStorageDesignRepository().replaceActiveCandidate({ currentCandidateId: current.id, expectedUpdatedAt: current.updatedAt, nextCandidate: prepared.candidate });
-    write({ candidate: prepared.candidate, candidatePreviewOpen: true, canvasInteractionMode: "candidate_review", hoveredCandidateOperationId: undefined, focusedCandidateOptionId: undefined, lastOperationStatus: "valid" });
+    const replacement = new LocalStorageDesignRepository().replaceActiveCandidate({
+      currentCandidateId: current.id,
+      expectedUpdatedAt: expectedGate.expectedCandidateUpdatedAt,
+      expectedBaseRevisionId: expectedGate.expectedCandidateBaseRevisionId,
+      expectedBaseContextFingerprint: expectedGate.expectedCandidateContextFingerprint,
+      nextCandidate: prepared.candidate
+    });
+    write({ candidate: replacement.current, candidatePreviewOpen: true, canvasInteractionMode: "candidate_review", hoveredCandidateOperationId: undefined, focusedCandidateOptionId: undefined, lastOperationStatus: "valid" });
     clearCandidateRuntimeFailure("candidate_replace", current.id);
     return { status: "valid", command: domainResult("valid") };
   } catch (error) {
+    if (error instanceof DesignRevisionConflictError) {
+      return { status: "stale_operation", command: domainResult("stale_operation") };
+    }
     const command = candidateRuntimeFailure("candidate_replace", current.id, "candidate_persistence", "candidate_replace_write_failed", error, { candidateId: current.id, proposalId: proposal.proposalId });
     return { status: read().lastOperationStatus, command };
   }
@@ -624,7 +676,8 @@ export function replaceDecisionCandidateActionDetailed(project: Project, proposa
 export function replaceDecisionCandidateAction(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState): LayoutOperationStatus {
   return replaceDecisionCandidateActionDetailed(project, proposal, read, write).status;
 }
-export function rejectCandidateOperationAction(project: Project, operationId: string, read: ReadState, write: WriteState): LayoutOperationStatus {
+export function rejectCandidateOperationAction(project: Project, operationId: string, read: ReadState, write: WriteState): CandidateDomainStatus {
+  if (mutationIsBlocked(read)) return "candidate_operation_locked";
   const candidate = read().candidate;
   if (!candidate) return "not_found";
   const normalized = normalizeCandidate(candidate);
@@ -636,7 +689,8 @@ export function rejectCandidateOperationAction(project: Project, operationId: st
   return saveCandidateState(finalCandidate, write, { candidatePreviewOpen: remaining.length > 0, ...(remaining.length > 0 ? {} : { canvasInteractionMode: "select", hoveredCandidateOperationId: undefined }) });
 }
 
-export function acceptAllCandidateOperationsAction(project: Project, read: ReadState, write: WriteState): LayoutOperationStatus {
+export function acceptAllCandidateOperationsAction(project: Project, read: ReadState, write: WriteState): CandidateDomainStatus {
+  if (mutationIsBlocked(read)) return "candidate_operation_locked";
   const candidate = read().candidate;
   if (!candidate) return "not_found";
   const normalized = normalizeCandidate(candidate);
@@ -659,7 +713,8 @@ export function acceptAllCandidateOperationsAction(project: Project, read: ReadS
   }
 }
 
-export function rejectCandidateAction(read: ReadState, write: WriteState): LayoutOperationStatus {
+export function rejectCandidateAction(read: ReadState, write: WriteState): CandidateDomainStatus {
+  if (mutationIsBlocked(read)) return "candidate_operation_locked";
   const candidate = read().candidate;
   if (!candidate) return "not_found";
   let rejected = normalizeCandidate(candidate);

@@ -91,3 +91,12 @@
 - [x] Require Node 22.23.1 and mutually exclusive access to the shared `.next` directory through the repository npm launcher, with canonical repository keys and owner-only lock release.
 - [ ] Re-run all Node 22 automated gates, guarded dev/build concurrency checks, browser recovery and multi-goal acceptance, and any available real-provider checks before marking the automated closure complete.
 - [ ] Keep P2.4 manual acceptance incomplete until the user explicitly approves it.
+
+## P2.4-11: active Candidate planning-conflict gate
+
+- [x] Lock all Candidate mutation and remaining-option refresh paths from Assistant submission until an ordinary result, explicit cancellation, or confirmed replacement resolves the gate.
+- [x] Stage only an immutable normalized Proposal snapshot; keep the old Candidate and Ghost read-only and do not materialize the new Candidate before confirmation.
+- [x] Replace through Candidate/WorkingRevision/context CAS in one repository envelope without changing layout history, versions, allocator state, or terminal-status authority.
+- [x] Clear the session gate across conversation, project/design, refresh, restoration, and stale operation lifecycles, and cover Store/action and component behavior.
+- [x] Keep full new/refine/continue/cancel, WorkingMemory, and GoalSet lifecycle work deferred to P2.4.1 Project-Agnostic Agent Core.
+- [x] Re-run the complete Node 22 automated and browser acceptance gates; manual acceptance remains incomplete.

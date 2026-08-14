@@ -7,6 +7,7 @@ import { DESIGN_STORAGE_KEY, LocalStorageAnalysisRepository, LocalStorageDesignR
 import { useProjectWithUserSpaceUnits } from "@/features/space-units/useProjectWithUserSpaceUnits";
 import { useStudioStore } from "./studio-store";
 import { StudioLayout } from "./StudioLayout";
+import { claimCandidatePlanningStudioSession, releaseCandidatePlanningStudioSession } from "./candidate-planning-gate";
 
 const roleOptions: Array<{ value: ParticipantRole; label: { zh: string; en: string } }> = [
   { value: "student", label: { zh: "学生", en: "Student" } },
@@ -37,6 +38,12 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
   const [saveMessage, setSaveMessage] = useState("");
   const [toast, setToast] = useState<{ kind: "success" | "info" | "warning" | "error"; message: string }>();
   const [designMissing, setDesignMissing] = useState(false);
+  const studioSessionScopeKey = `${activeProject.id}:${activeLayoutId ?? initialLayoutId ?? "draft"}`;
+
+  useEffect(() => {
+    const ownerToken = claimCandidatePlanningStudioSession(studioSessionScopeKey);
+    return () => releaseCandidatePlanningStudioSession(ownerToken);
+  }, [studioSessionScopeKey]);
 
   useEffect(() => {
     if (!toast || toast.kind === "error") return;

@@ -26,7 +26,7 @@ describe("DecisionAssistantPanel", () => {
   beforeEach(async () => {
     project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
     window.localStorage.clear();
-    useStudioStore.setState({ placedUnits: [], activeLayoutId: undefined, workingRevisionId: undefined, candidate: undefined, candidatePreviewOpen: false, candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined, hoveredCandidateOperationId: undefined, acceptCandidateOperationAsync: originalAcceptCandidateOperationAsync, refreshCandidateOptionsAsync: originalRefreshCandidateOptionsAsync, visibilityProbes: [], activeProbeId: undefined, spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } } });
+    useStudioStore.setState({ placedUnits: [], activeLayoutId: undefined, workingRevisionId: undefined, candidate: undefined, candidatePreviewOpen: false, candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined, candidatePlanningGate: undefined, hoveredCandidateOperationId: undefined, acceptCandidateOperationAsync: originalAcceptCandidateOperationAsync, refreshCandidateOptionsAsync: originalRefreshCandidateOptionsAsync, visibilityProbes: [], activeProbeId: undefined, spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } } });
     useDecisionAssistantStore.setState({
       insights: [], insightStatus: "idle", insightError: undefined,
       proposalInput: "", proposal: undefined, proposalStatus: "idle", proposalError: undefined,
@@ -198,6 +198,43 @@ describe("DecisionAssistantPanel", () => {
     ]));
     expect(screen.getByText("你有一组尚未处理的调整方案。")).toBeInTheDocument();
     expect(screen.queryByTestId("assistant-user-message")).not.toBeInTheDocument();
+  });
+
+  it("renders an active Candidate as read-only while a new Assistant turn is pending", () => {
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const candidateId = useStudioStore.getState().candidate?.id;
+    expect(useStudioStore.getState().beginCandidatePlanningGate("assistant-operation-ui")).toBeTruthy();
+    render(<LocaleProvider><CandidateReview project={project} /></LocaleProvider>);
+    expect(screen.getByTestId("candidate-planning-lock")).toHaveTextContent("当前建议已暂时锁定");
+    screen.getAllByRole("button", { name: /接受此项|接受全部|放弃剩余|放弃这些方案/ }).forEach((button) => expect(button).toBeDisabled());
+    expect(useStudioStore.getState().candidate?.id).toBe(candidateId);
+  });
+
+  it("renders a stale replacement as regenerate-or-cancel and never exposes the obsolete confirm action", () => {
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const candidate = useStudioStore.getState().candidate!;
+    const snapshot = { ...proposal(), schemaVersion: "1.3.0" as const, proposalId: "stale-replacement", summary: "Latest goal snapshot" };
+    useStudioStore.setState({
+      candidatePlanningGate: {
+        phase: "replacement_stale",
+        gateId: "replacement-stale-ui",
+        replacementGeneration: 7,
+        candidateId: candidate.id,
+        expectedCandidateUpdatedAt: candidate.updatedAt,
+        expectedCandidateBaseRevisionId: candidate.baseRevisionId,
+        expectedCandidateContextFingerprint: candidate.baseContextFingerprint ?? "b".repeat(64),
+        workingRevisionId: candidate.baseRevisionId,
+        contextFingerprint: candidate.baseContextFingerprint ?? "b".repeat(64),
+        proposalSnapshot: snapshot
+      }
+    });
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    expect(screen.getByTestId("candidate-replacement-choice")).toHaveAttribute("data-gate-phase", "replacement_stale");
+    expect(screen.getByRole("button", { name: "基于最新方案重新生成" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "继续当前建议" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "按最新目标替换建议" })).not.toBeInTheDocument();
   });
 
   it("bounds the visible session timeline independently from model history", () => {

@@ -409,3 +409,35 @@ Fingerprint generation SHALL sort only true set-like collections by complete sta
 - **WHEN** two contexts contain the same regions, aliases, dimensions, indicators, and analysis cells in different insertion order
 - **THEN** their fingerprints are identical
 - **AND** reordering a semantic goal or operation sequence remains observable.
+
+### Requirement: Infeasible planning enriches only the current session conversation
+
+When a validated executable intent produces no safe Candidate, the platform SHALL keep the Planner result as a normal domain outcome and SHALL provide its deterministic provenance to the next bounded conversation turn without replacing the original Provider response or adding conversation persistence.
+
+#### Scenario: Next turn can reference a no-safe-candidate result
+
+- **WHEN** deterministic planning returns zero operations and `no-goal-satisfying-option`
+- **THEN** the current turn retains the validated Provider response and displays the existing infeasible issue
+- **AND** no Candidate, failed turn, or runtime failure is created
+- **AND** conversation and timeline contain a bounded assistant message with `source=planner_outcome`
+- **AND** the next Provider prompt labels it as a CoSpace local planner outcome rather than Provider reasoning or user text
+- **AND** session-local Provider metadata is excluded from the next prompt.
+
+#### Scenario: Refresh starts a new conversation session
+
+- **WHEN** the page reloads after an infeasible planning result
+- **THEN** conversation, current Proposal, failed-turn state, planning gate, and planner metadata are not hydrated
+- **AND** a new assistant question starts with empty conversation history under the existing non-persistence policy.
+
+### Requirement: Provider schema diagnostics remain structured and secret-safe
+
+Strict Provider response validation SHALL emit bounded development diagnostics for initial and repair attempts without weakening the response schema or exposing response values or request content.
+
+#### Scenario: Both invalid attempts are diagnosable without payload disclosure
+
+- **WHEN** the initial Provider response and its repair both fail strict schema validation
+- **THEN** each attempt records request/turn correlation, attempt, stage, code, and at most twelve issue records
+- **AND** each issue contains only a sanitized category/path and optional expected/received types
+- **AND** sensitive field-name fragments are replaced
+- **AND** user text, Prompt, Context, field values, raw model output, credentials, and authorization headers are absent
+- **AND** the final failure remains `repair_failed` at the `provider_schema` runtime stage with existing Retry and Local fallback actions.

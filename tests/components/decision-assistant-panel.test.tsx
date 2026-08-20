@@ -11,6 +11,7 @@ import type { Project } from "@/domain/types";
 import { DecisionAssistantPanel } from "@/features/studio/DecisionAssistantPanel";
 import { CandidateReview } from "@/features/studio/CandidateReview";
 import { recoveryActionsForFailure, useDecisionAssistantStore } from "@/features/studio/decision-assistant-store";
+import { useRuntimeFailureStore } from "@/features/studio/runtime-failure-store";
 import { useStudioStore } from "@/features/studio/studio-store";
 import { JsonProjectRepository } from "@/repositories";
 
@@ -26,6 +27,7 @@ describe("DecisionAssistantPanel", () => {
   beforeEach(async () => {
     project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
     window.localStorage.clear();
+    useRuntimeFailureStore.getState().clearAll();
     useStudioStore.setState({ placedUnits: [], activeLayoutId: undefined, workingRevisionId: undefined, candidate: undefined, candidatePreviewOpen: false, candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined, candidatePlanningGate: undefined, hoveredCandidateOperationId: undefined, acceptCandidateOperationAsync: originalAcceptCandidateOperationAsync, refreshCandidateOptionsAsync: originalRefreshCandidateOptionsAsync, visibilityProbes: [], activeProbeId: undefined, spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } } });
     useDecisionAssistantStore.setState({
       insights: [], insightStatus: "idle", insightError: undefined,
@@ -299,6 +301,93 @@ describe("DecisionAssistantPanel", () => {
       "但是别动A3"
     ]));
   });
+
+  it("keeps an infeasible planner outcome as local provenance for the next question without creating failure state", async () => {
+    useStudioStore.getState().setInitialLayout(project, [{ id: "locked-central-building", spaceUnitId: "arch-study-knowledge", row: 5, col: 5, rotationDeg: 0, locked: true, instanceNumber: 1 }]);
+    const requests: Array<Record<string, unknown>> = [];
+    const providerIntent = {
+      type: "intent" as const,
+      message: "我会优化中央区域的开敞度并生成方案。",
+      executableRequested: true,
+      evidenceRefs: [],
+      claims: [],
+      assumptions: [],
+      intent: {
+        mode: "optimize" as const,
+        goals: [{ metricId: "target-open-cell-ratio", direction: "increase" as const, priority: "primary" as const, regionId: "central" }],
+        regionIds: ["central"],
+        referencedDisplayCodes: [],
+        protectedDisplayCodes: [],
+        forbiddenOperations: ["remove" as const],
+        preferredOperations: ["move" as const],
+        spaceUnitReferences: []
+      }
+    };
+    const remoteFetch = vi.fn<typeof fetch>(async (_url, init) => {
+      const request = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      requests.push(request);
+      const response = requests.length === 1
+        ? providerIntent
+        : requests.length === 2
+          ? { type: "answer", message: "因为本地规划器没有找到能真实改善主要目标的安全候选。", evidenceRefs: [], claims: [] }
+          : {
+              type: "intent",
+              message: "这次只优化中央区域绿化。",
+              executableRequested: true,
+              evidenceRefs: [],
+              claims: [],
+              assumptions: [],
+              intent: {
+                mode: "optimize",
+                goals: [{ metricId: "green-ratio", direction: "increase", priority: "primary", regionId: "central" }],
+                regionIds: ["central"], referencedDisplayCodes: [], protectedDisplayCodes: [],
+                forbiddenOperations: ["remove"], preferredOperations: ["add"], spaceUnitReferences: []
+              }
+            };
+      return new Response(JSON.stringify({
+        requestId: request.requestId,
+        promptVersion: DECISION_INTENT_PROMPT_VERSION,
+        response
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", remoteFetch);
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+
+    fireEvent.change(screen.getByTestId("decision-requirement"), { target: { value: "优化中央区域开敞度并给我方案" } });
+    fireEvent.click(screen.getByTestId("decision-generate"));
+    await waitFor(() => expect(useDecisionAssistantStore.getState().proposal?.issues.some((issue) => issue.issueId === "no-goal-satisfying-option")).toBe(true), { timeout: 20_000 });
+
+    const infeasibleState = useDecisionAssistantStore.getState();
+    expect(infeasibleState.assistantResponse).toEqual(providerIntent);
+    expect(infeasibleState.proposal?.operations).toEqual([]);
+    expect(infeasibleState.failedTurn).toBeUndefined();
+    expect(Object.keys(useRuntimeFailureStore.getState().failures)).toHaveLength(0);
+    expect(infeasibleState.conversation.at(-1)).toMatchObject({ role: "assistant", source: "planner_outcome", content: expect.stringContaining("本地规划结果") });
+    const outcomeEntry = infeasibleState.timeline.find((entry) => entry.source === "planner_outcome");
+    expect(outcomeEntry).toMatchObject({ content: expect.stringContaining("主要目标"), providerResponse: providerIntent });
+    expect(screen.getByTestId("proposal-issues")).toHaveTextContent("当前合法候选没有真实改善全部主要目标");
+
+    fireEvent.change(screen.getByTestId("decision-requirement"), { target: { value: "为什么没有方案？" } });
+    fireEvent.click(screen.getByTestId("decision-generate"));
+    await waitFor(() => expect(screen.getByText("因为本地规划器没有找到能真实改善主要目标的安全候选。")).toBeInTheDocument(), { timeout: 20_000 });
+
+    expect(remoteFetch).toHaveBeenCalledTimes(2);
+    expect(requests[1]?.recentConversation).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "assistant", source: "planner_outcome", content: expect.stringContaining("本地规划结果") })
+    ]));
+    expect(useDecisionAssistantStore.getState().proposal).toBeUndefined();
+    expect(useDecisionAssistantStore.getState().timeline.some((entry) => entry.source === "planner_outcome")).toBe(true);
+
+    fireEvent.change(screen.getByTestId("decision-requirement"), { target: { value: "那只优化绿化" } });
+    fireEvent.click(screen.getByTestId("decision-generate"));
+    await waitFor(() => expect(useDecisionAssistantStore.getState().proposal?.operations.length).toBeGreaterThan(0), { timeout: 20_000 });
+    const revisedState = useDecisionAssistantStore.getState();
+    expect(remoteFetch).toHaveBeenCalledTimes(3);
+    expect(new Set(requests.map((request) => request.requestId)).size).toBe(3);
+    expect(revisedState.proposal?.groundedGoalSet?.planningCoverage.filter((coverage) => coverage.priority === "primary").map((coverage) => coverage.metricId)).toEqual(["green-ratio"]);
+    expect(revisedState.failedTurn).toBeUndefined();
+    expect(revisedState.proposal?.proposalId).not.toBe(infeasibleState.proposal?.proposalId);
+  }, 30_000);
 
   it("offers current-layout regeneration but no local fallback for stale context", () => {
     useDecisionAssistantStore.setState({

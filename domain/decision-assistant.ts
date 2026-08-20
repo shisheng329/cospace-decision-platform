@@ -112,6 +112,7 @@ export type DecisionConversationMessage = {
   turnId: string;
   role: "user" | "assistant";
   content: string;
+  source?: "provider" | "planner_outcome";
 };
 
 export type DecisionAssistantTimelineEntry = {
@@ -124,6 +125,8 @@ export type DecisionAssistantTimelineEntry = {
   requestId?: string;
   recoveryOfRequestId?: string;
   candidateId?: string;
+  source?: "provider" | "planner_outcome";
+  providerResponse?: AssistantDecisionResponse;
 };
 
 export type DecisionAssistantRequestEnvelope = {

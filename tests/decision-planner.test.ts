@@ -3,7 +3,7 @@ import type { DecisionIntent } from "@/domain/decision-assistant";
 import type { DecisionRequestEnvelope } from "@/domain/decision";
 import { DeterministicDecisionPlanner } from "@/engines/decision-engine/local-provider";
 import { applyMinimalClarificationPolicy } from "@/engines/decision-engine/semantic-policy";
-import { appendConversationExchange, hasConfirmedDestructiveIntent, updateDestructiveIntentState } from "@/engines/decision-engine/conversation-policy";
+import { appendConversationExchange, hasConfirmedDestructiveIntent, plannerOutcomeConversationSummary, updateDestructiveIntentState } from "@/engines/decision-engine/conversation-policy";
 import { buildCapabilityAnswer, buildDeepSeekSemanticContext, isCapabilityQuestion } from "@/engines/decision-engine/semantic-context";
 import { buildDecisionContext } from "@/engines/decision-engine/context";
 import { DecisionAssistantSession, DecisionAssistantStaleError, decisionEvaluationDeltas } from "@/engines/decision-engine/assistant-session";
@@ -100,6 +100,20 @@ describe("conversation and semantic policy", () => {
     }
     expect(history.length).toBeLessThanOrEqual(12);
     expect(history.reduce((total, item) => total + item.content.length, 0)).toBeLessThanOrEqual(6000);
+  });
+
+  it("creates a deterministic, bounded planner outcome only for zero-operation infeasible proposals", async () => {
+    const proposal = await new DeterministicDecisionPlanner().generate(
+      plannerRequest(),
+      intent({ goals: [{ metricId: "target-open-cell-ratio", direction: "increase", priority: "primary", regionId: "central" }], protectedDisplayCodes: ["A1"] }),
+      "中央区域拥挤，但不要动 A1"
+    );
+    const summary = plannerOutcomeConversationSummary(proposal);
+    expect(proposal.operations).toEqual([]);
+    expect(summary).toContain("本地规划结果");
+    expect(summary).toContain("开敞");
+    expect(summary?.length).toBeLessThanOrEqual(1000);
+    expect(plannerOutcomeConversationSummary({ ...proposal, issues: [] })).toBeUndefined();
   });
 
   it("builds capability answers locally from the real catalog", () => {

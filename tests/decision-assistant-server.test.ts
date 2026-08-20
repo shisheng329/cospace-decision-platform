@@ -50,7 +50,7 @@ describe("DeepSeek decision interpreter", () => {
     expect(second.messages.at(-1).content).not.toContain("DecisionAssistantValidationError");
   });
 
-  it("reports only compact validation categories and schema field names", async () => {
+  it("reports structured schema diagnostics without model text, values, or sensitive field names", async () => {
     const diagnostics: Array<Record<string, unknown>> = [];
     const provider = new OpenAICompatibleDecisionProvider({
       providerId: "diagnostic",
@@ -59,16 +59,46 @@ describe("DeepSeek decision interpreter", () => {
       apiKey: "secret",
       capabilities: { supportsJsonMode: true, supportsThinkingControl: false, supportsSystemPrompt: true, supportsStructuredRepair: true },
       fetchImpl: vi.fn<typeof fetch>()
-        .mockResolvedValueOnce(deepSeekResponse('{"type":"answer","message":"private model text","evidenceRefs":[],"claims":[],"reasoning":"private reasoning"}'))
+        .mockResolvedValueOnce(deepSeekResponse('{"type":"answer","message":"private model text","evidenceRefs":"wrong type","claims":[],"secretToken":"private secret value"}'))
         .mockResolvedValueOnce(deepSeekResponse(validAnswer)),
       onDiagnostic: (event) => diagnostics.push(event as unknown as Record<string, unknown>)
     });
     await expect(provider.interpretTurn(assistantRequestFixture())).resolves.toMatchObject({ type: "answer" });
     const serialized = JSON.stringify(diagnostics);
     expect(serialized).toContain("unknown_field");
-    expect(serialized).toContain("response:reasoning");
+    expect(serialized).toContain("wrong_type");
+    expect(serialized).toContain("evidenceRefs");
+    expect(serialized).toContain("redacted");
+    expect(serialized).toContain("provider_schema");
+    expect(serialized).toContain("schema_invalid");
+    expect(serialized).not.toContain("secretToken");
+    expect(serialized).not.toContain("private secret value");
     expect(serialized).not.toContain("private model text");
-    expect(serialized).not.toContain("private reasoning");
+  });
+
+  it("reports both invalid attempts safely before returning repair_failed", async () => {
+    const diagnostics: Array<Record<string, unknown>> = [];
+    const provider = new OpenAICompatibleDecisionProvider({
+      providerId: "diagnostic",
+      modelId: "diagnostic-model",
+      baseUrl: "https://models.example.test/v1",
+      apiKey: "secret",
+      capabilities: { supportsJsonMode: true, supportsThinkingControl: false, supportsSystemPrompt: true, supportsStructuredRepair: true },
+      fetchImpl: vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(deepSeekResponse('{"type":"answer","message":"first private text","evidenceRefs":"wrong","claims":[]}'))
+        .mockResolvedValueOnce(deepSeekResponse('{"type":"answer","message":"second private text","evidenceRefs":[],"claims":[],"authorization":"Bearer private"}')),
+      onDiagnostic: (event) => diagnostics.push(event as unknown as Record<string, unknown>)
+    });
+    await expect(provider.interpretTurn(assistantRequestFixture())).rejects.toMatchObject({ code: "repair_failed", stage: "validation", attempt: 2 });
+    const failures = diagnostics.filter((event) => event.event === "validation_failed");
+    expect(failures).toHaveLength(2);
+    expect(failures.map((event) => event.attempt)).toEqual([1, 2]);
+    expect(failures.every((event) => event.stage === "provider_schema" && event.code === "schema_invalid")).toBe(true);
+    const serialized = JSON.stringify(failures);
+    expect(serialized).not.toContain("first private text");
+    expect(serialized).not.toContain("second private text");
+    expect(serialized).not.toContain("authorization");
+    expect(serialized).not.toContain("Bearer private");
   });
 
   it("keeps generic OpenAI-compatible provider capabilities inside the adapter", async () => {
@@ -181,5 +211,38 @@ describe("decision assistant route", () => {
     expect(serialized).toContain("upstreamAttemptsInLast60s");
     expect(serialized).toContain("repairAttemptsInLast60s");
     expect(serialized).not.toContain("private route message");
+  });
+
+  it("correlates both schema-invalid attempts without logging request or response content", async () => {
+    process.env.DEEPSEEK_API_KEY = "server-secret";
+    vi.stubEnv("NODE_ENV", "development");
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(deepSeekResponse('{"type":"answer","message":"first model text","evidenceRefs":"wrong","claims":[]}'))
+      .mockResolvedValueOnce(deepSeekResponse('{"type":"answer","message":"second model text","evidenceRefs":[],"claims":[],"secretToken":"secret value"}')));
+    const request = assistantRequestFixture({ message: "private user request" });
+    const response = await POST(new Request("http://localhost/api/decision-assistant", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "http://localhost", "x-real-ip": "diagnostic-repair" },
+      body: JSON.stringify(request)
+    }));
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "repair_failed" } });
+    const providerEvents = info.mock.calls
+      .map((call) => call[1] as Record<string, unknown> | undefined)
+      .filter((event): event is Record<string, unknown> => event?.event === "validation_failed" && event.failureKind === "schema_invalid");
+    expect(providerEvents).toHaveLength(2);
+    expect(providerEvents.map((event) => event.attempt)).toEqual([1, 2]);
+    expect(providerEvents.every((event) => event.requestId === request.requestId && event.turnId === request.turnId)).toBe(true);
+    expect(providerEvents.every((event) => event.stage === "provider_schema" && event.code === "schema_invalid")).toBe(true);
+    const serialized = JSON.stringify(info.mock.calls);
+    expect(serialized).toContain("redacted");
+    expect(serialized).not.toContain("private user request");
+    expect(serialized).not.toContain("first model text");
+    expect(serialized).not.toContain("second model text");
+    expect(serialized).not.toContain("secretToken");
+    expect(serialized).not.toContain("secret value");
+    expect(serialized).not.toContain("server-secret");
   });
 });

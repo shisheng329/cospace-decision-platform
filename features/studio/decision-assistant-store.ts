@@ -40,7 +40,7 @@ import {
   type DecisionAssistantSessionResult,
   type PlanningContinuation
 } from "@/engines/decision-engine/assistant-session";
-import { appendConversationExchange } from "@/engines/decision-engine/conversation-policy";
+import { appendConversationExchange, plannerOutcomeConversationSummary } from "@/engines/decision-engine/conversation-policy";
 import { decisionMetricObservations, decisionScoreDeltas } from "@/engines/decision-engine/metric-evaluation";
 import type { LocalCandidateConversationSummary } from "@/engines/decision-engine/conversation-router";
 
@@ -640,10 +640,16 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         });
       }
       if (!getCurrentIdentity()) throw new DecisionAssistantStaleError();
+      const plannerOutcomeSummary = result.proposal ? plannerOutcomeConversationSummary(result.proposal) : undefined;
       const conversation = appendConversationExchange(
         get().conversation,
         { turnId: `${turnId}-user`, role: "user", content: message },
-        { turnId: `${turnId}-assistant`, role: "assistant", content: assistantMessage(result.response) }
+        {
+          turnId: `${turnId}-assistant`,
+          role: "assistant",
+          content: plannerOutcomeSummary ?? assistantMessage(result.response),
+          source: plannerOutcomeSummary ? "planner_outcome" : "provider"
+        }
       );
       if (!markAssistantRequestTerminal(requestId)) return undefined;
       if (previousFailure) {
@@ -672,7 +678,9 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
           entryId: `${requestId}-assistant-entry`,
           kind: "assistant",
           role: "assistant",
-          content: assistantMessage(result.response),
+          content: plannerOutcomeSummary ?? assistantMessage(result.response),
+          source: plannerOutcomeSummary ? "planner_outcome" : "provider",
+          providerResponse: plannerOutcomeSummary ? result.response : undefined,
           createdAt: new Date().toISOString(),
           turnId,
           recoveryOfRequestId: recovery?.snapshot.requestId,

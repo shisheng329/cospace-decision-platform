@@ -7,6 +7,7 @@ import { buildDecisionInterpreterMessages } from "@/engines/decision-engine/deci
 import {
   DecisionAssistantValidationError,
   DecisionAssistantSemanticValidationError,
+  type DecisionAssistantValidationDiagnostic,
   parseAssistantDecisionResponse,
   validateAssistantDecisionSemantics
 } from "@/engines/decision-engine/assistant-schema";
@@ -24,8 +25,11 @@ export type DecisionProviderDiagnosticEvent = {
   status?: number;
   retryAfterMs?: number;
   failureKind?: "empty_content" | "invalid_json" | "schema_invalid" | "semantic_invalid";
+  stage?: "response_decode" | "provider_schema" | "semantic_validation";
+  code?: "empty_content" | "invalid_json" | "schema_invalid" | "semantic_invalid";
   validationIssueCategories?: string[];
   validationIssueFields?: string[];
+  validationIssues?: DecisionAssistantValidationDiagnostic[];
 };
 
 type InterpreterOptions = {
@@ -138,6 +142,9 @@ function diagnosticIssueCategories(error: unknown) {
 }
 
 function diagnosticIssueFields(error: unknown) {
+  if (error instanceof DecisionAssistantValidationError && error.diagnostics.length > 0) {
+    return [...new Set(error.diagnostics.map((issue) => issue.path))].slice(0, 12);
+  }
   if (!(error instanceof DecisionAssistantValidationError)) return undefined;
   const fields = error.issues.flatMap((issue) => {
     const match = /^unknown field at ([a-zA-Z0-9_.]+): ([a-zA-Z0-9_, -]+)$/.exec(issue);
@@ -145,6 +152,17 @@ function diagnosticIssueFields(error: unknown) {
     return match[2].split(",").map((field) => `${match[1]}:${field.trim()}`).filter((field) => /^[a-zA-Z0-9_.:-]+$/.test(field));
   });
   return fields.length > 0 ? [...new Set(fields)].slice(0, 12) : undefined;
+}
+
+function diagnosticValidationIssues(error: unknown) {
+  if (!(error instanceof DecisionAssistantValidationError) || error.diagnostics.length === 0) return undefined;
+  return error.diagnostics.slice(0, 12);
+}
+
+function validationDiagnosticStage(error: unknown): "response_decode" | "provider_schema" | "semantic_validation" {
+  if (error instanceof SyntaxError) return "response_decode";
+  if (error instanceof DecisionAssistantSemanticValidationError) return "semantic_validation";
+  return "provider_schema";
 }
 
 function completionEndpoint(baseUrl: string) {
@@ -234,7 +252,7 @@ async function interpretWithProfile(request: DecisionAssistantRequestEnvelope, p
       }
       const content = payload.choices?.[0]?.message?.content?.trim();
       if (!content) {
-        options.onDiagnostic?.({ event: "validation_failed", attempt: attempt + 1, durationMs: now() - startedAt, failureKind: "empty_content", validationIssueCategories: ["empty_content"] });
+        options.onDiagnostic?.({ event: "validation_failed", attempt: attempt + 1, durationMs: now() - startedAt, failureKind: "empty_content", stage: "response_decode", code: "empty_content", validationIssueCategories: ["empty_content"] });
         throw new DecisionAssistantServiceError("empty_content", "response", "Decision model returned empty content", response.status, attempt + 1, now() - startedAt);
       }
       try {
@@ -249,8 +267,11 @@ async function interpretWithProfile(request: DecisionAssistantRequestEnvelope, p
           attempt: attempt + 1,
           durationMs: now() - startedAt,
           failureKind: validationFailureCode(error),
+          stage: validationDiagnosticStage(error),
+          code: validationFailureCode(error),
           validationIssueCategories: diagnosticIssueCategories(error),
-          validationIssueFields: diagnosticIssueFields(error)
+          validationIssueFields: diagnosticIssueFields(error),
+          validationIssues: diagnosticValidationIssues(error)
         });
         if (!profile.capabilities.supportsStructuredRepair) {
           throw new DecisionAssistantServiceError(validationFailureCode(error), "validation", error.message, undefined, attempt + 1, now() - startedAt);

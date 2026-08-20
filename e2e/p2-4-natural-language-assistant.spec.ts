@@ -164,6 +164,62 @@ test("recovers one failed turn with local parsing and returns the next turn to t
   await expect(page.getByText("基础模式", { exact: true })).toHaveCount(0);
 });
 
+test("continues after an infeasible planner outcome and starts clean after refresh", async ({ page }) => {
+  test.setTimeout(90_000);
+  const requests: Array<Record<string, unknown>> = [];
+  await page.route("**/api/decision-assistant", async (route) => {
+    const request = route.request().postDataJSON() as Record<string, unknown>;
+    requests.push(request);
+    const response = requests.length === 1
+      ? {
+          type: "intent",
+          message: "我会优化中央区域的开敞度并生成方案。",
+          executableRequested: true,
+          evidenceRefs: [], claims: [], assumptions: [],
+          intent: {
+            mode: "optimize",
+            goals: [{ metricId: "target-open-cell-ratio", direction: "increase", priority: "primary", regionId: "central" }],
+            regionIds: ["central"], referencedDisplayCodes: [], protectedDisplayCodes: [],
+            forbiddenOperations: ["remove"], preferredOperations: ["move"], spaceUnitReferences: []
+          }
+        }
+      : {
+          type: "answer",
+          message: requests.length === 2 ? "因为本地规划器没有找到安全且真实改善目标的候选。" : "当前绿化率可通过空间分析结果查看。",
+          evidenceRefs: [], claims: []
+        };
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ requestId: request.requestId, promptVersion: "decision-intent-v1", response })
+    });
+  });
+
+  await page.getByTestId("decision-requirement").fill("优化中央区域开敞度并给我方案");
+  await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("proposal-issues")).toContainText("当前合法候选没有真实改善全部主要目标", { timeout: 30_000 });
+  await expect(page.getByTestId("candidate-review")).toHaveCount(0);
+
+  await page.getByTestId("decision-requirement").fill("为什么没有方案？");
+  await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("assistant-response-answer")).toContainText("本地规划器", { timeout: 30_000 });
+  expect(requests[1]?.recentConversation).toEqual(expect.arrayContaining([
+    expect.objectContaining({ role: "assistant", source: "planner_outcome", content: expect.stringContaining("本地规划结果") })
+  ]));
+
+  await page.reload();
+  await expect(page.getByTestId("decision-assistant-panel")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("assistant-user-message")).toHaveCount(0);
+  await expect(page.getByTestId("proposal-issues")).toHaveCount(0);
+  await expect(page.getByTestId("assistant-recovery-actions")).toHaveCount(0);
+  await expect(page.getByTestId("candidate-replacement-choice")).toHaveCount(0);
+  await page.getByTestId("decision-requirement").fill("当前绿化率是多少？");
+  await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("assistant-response-answer")).toContainText("当前绿化率", { timeout: 30_000 });
+  expect(requests).toHaveLength(3);
+  expect(requests[2]?.recentConversation).toEqual([]);
+});
+
 test("retries the same User Turn with a new request identity and resolves its failure presentation", async ({ page }) => {
   const requests: Array<{ turnId: string; requestId: string; recoveryOfRequestId?: string }> = [];
   await page.route("**/api/decision-assistant", async (route) => {

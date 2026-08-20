@@ -57,6 +57,8 @@ Conversation routing is two-stage: `LocalConversationFastPath` handles determini
 
 Studio renders one `DecisionAssistantConversation`: a single header, a scrollable chronological timeline, and a sticky composer. Timeline entries include user and assistant messages, goal understanding, feasibility explanations, clarifications, Insights, Candidate option references, completions, and errors. Candidate data is never copied into the conversation store. The session keeps at most 100 visible entries, while only the latest six complete exchanges are sent to the model.
 
+Session conversation enrichment distinguishes provider interpretation from authoritative local planning outcomes. A validated Provider `answer | clarification | intent` remains unchanged in `assistantResponse`. If deterministic planning returns zero operations with `no-goal-satisfying-option`, Studio appends a bounded, deterministic `planner_outcome` summary to conversation and timeline while retaining the original Provider response only as session-local timeline metadata. The prompt serializer labels that summary as a CoSpace local planner outcome; it never sends the diagnostic Provider metadata, creates a Candidate, or persists conversation state.
+
 Conversation remains session-only. When Studio starts with an active persisted Candidate and an empty timeline, it synthesizes a non-persisted `resumed-candidate` entry instead of inventing old chat text. Reusable planning and capability-translation actions bind project, Design, revision, context fingerprint, metric/rule revision, and grounded-goal identity. A stale action re-grounds against the current context rather than applying an old plan silently.
 
 ## Server-only model-provider boundary
@@ -65,7 +67,7 @@ The route uses Node 22 native `fetch` through a server-only `DecisionModelProvid
 
 `DecisionInterpreterPromptV1` has prompt version `decision-intent-v1`. The system prompt explicitly requires one JSON object, supplies complete `answer`, `clarification`, and `intent` examples, forbids Markdown fences and implementation fields, includes current capability and evidence catalogs, instructs the model to adopt safe obvious interpretations as assumptions, and makes current semantic context authoritative over conversation history.
 
-One request has a 25-second wall-clock budget. Attempt one receives at most 15 seconds. A second attempt is allowed only for empty content, invalid JSON, or schema/semantic repair and uses the remaining budget. Repair feedback contains only missing, unknown, invalid-enum, and invalid-type summaries. Authentication and ordinary client errors are not retried; `429` is retried only when a short `Retry-After` fits the remaining budget. Browser cancellation aborts all attempts.
+One request has a 25-second wall-clock budget. Attempt one receives at most 15 seconds. A second attempt is allowed only for empty content, invalid JSON, or schema/semantic repair and uses the remaining budget. Repair feedback contains only missing, unknown, invalid-enum, and invalid-type summaries. Development diagnostics retain at most twelve sanitized issue records containing category, safe path, expected type, and received type; sensitive field-name fragments and every field value are removed. Authentication and ordinary client errors are not retried; `429` is retried only when a short `Retry-After` fits the remaining budget. Browser cancellation aborts all attempts.
 
 ## Request envelope and data minimization
 
@@ -135,6 +137,6 @@ The route checks same-origin metadata when present, caps request size, limits co
 
 ## Verification and commits
 
-Automated tests mock the same-origin route and never contact DeepSeek. Unit and route tests cover prompt/version contracts, repair, budget/abort/429 behavior, data minimization, evidence/catalog checks, clarification policy, mode/executable separation, CTA reuse, destructive provenance, capability answers, stale results, deterministic planning, and log/secret boundaries. Component and E2E tests cover conversational states and assert no browser-direct model traffic.
+Automated tests mock the same-origin route and never contact DeepSeek. Unit and route tests cover prompt/version contracts, repair, budget/abort/429 behavior, data minimization, evidence/catalog checks, clarification policy, mode/executable separation, CTA reuse, destructive provenance, capability answers, stale results, deterministic planning, planner-outcome provenance, and log/secret boundaries. Component and E2E tests cover executable, infeasible-follow-up, revised-goal, refresh-new-session, and conversational states while asserting no browser-direct model traffic.
 
 The generalized follow-up is split into two local commits: generalized grounding/Candidate planning and the provider-independent conversational Studio experience. Node 22.23.1 runs quality, E2E, an independent build, strict OpenSpec validation, and diff/status checks. Real-model acceptance is a separate gate using a user-provided ignored `.env.local` key; absence of a key is not a code failure.

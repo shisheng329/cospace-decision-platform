@@ -90,7 +90,8 @@ export const DecisionAssistantRequestEnvelopeSchema = z.object({
   recentConversation: z.array(z.object({
     turnId: boundedText(200),
     role: z.enum(["user", "assistant"]),
-    content: boundedText(1000)
+    content: boundedText(1000),
+    source: z.enum(["provider", "planner_outcome"]).optional()
   }).strict()).max(12),
   semanticContext: semanticContextSchema
 }).strict().superRefine((value, context) => {
@@ -128,9 +129,20 @@ export const AssistantDecisionResponseSchema = z.discriminatedUnion("type", [
   }).strict()
 ]);
 
+export type DecisionAssistantValidationDiagnostic = {
+  category: "missing_required_field" | "unknown_field" | "wrong_type" | "invalid_enum" | "constraint";
+  path: string;
+  expectedType?: string;
+  receivedType?: "undefined" | "null" | "array" | "object" | "string" | "number" | "boolean";
+};
+
 export class DecisionAssistantValidationError extends Error {
   readonly code = "DECISION_ASSISTANT_INVALID" as const;
-  constructor(message: string, readonly issues: string[]) {
+  constructor(
+    message: string,
+    readonly issues: string[],
+    readonly diagnostics: DecisionAssistantValidationDiagnostic[] = []
+  ) {
     super(message);
     this.name = "DecisionAssistantValidationError";
   }
@@ -143,25 +155,85 @@ export class DecisionAssistantSemanticValidationError extends DecisionAssistantV
   }
 }
 
+const sensitiveDiagnosticField = /password|secret|token|key|prompt|context|message|content|authorization/i;
+
+function sanitizeDiagnosticSegment(segment: PropertyKey) {
+  const raw = String(segment).slice(0, 80);
+  if (sensitiveDiagnosticField.test(raw)) return "redacted";
+  const sanitized = raw.replace(/[^a-zA-Z0-9_-]/g, "_");
+  return sanitized || "field";
+}
+
+function diagnosticPath(path: PropertyKey[], extra?: PropertyKey) {
+  const segments = [...path, ...(extra === undefined ? [] : [extra])].map(sanitizeDiagnosticSegment);
+  return (segments.join(".") || "response").slice(0, 160);
+}
+
+function valueAtPath(value: unknown, path: PropertyKey[]) {
+  let current = value;
+  for (const segment of path) {
+    if (current === null || typeof current !== "object") return undefined;
+    if (typeof segment !== "string" && typeof segment !== "number") return undefined;
+    current = Reflect.get(current, segment);
+  }
+  return current;
+}
+
+function receivedType(value: unknown): DecisionAssistantValidationDiagnostic["receivedType"] {
+  if (value === undefined) return "undefined";
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  if (typeof value === "object") return "object";
+  if (typeof value === "string") return "string";
+  if (typeof value === "number") return "number";
+  if (typeof value === "boolean") return "boolean";
+  return undefined;
+}
+
+function structuredZodDiagnostics(error: z.ZodError, value: unknown) {
+  return error.issues.flatMap<DecisionAssistantValidationDiagnostic>((issue) => {
+    if (issue.code === "unrecognized_keys") {
+      return issue.keys.map((key) => ({
+        category: "unknown_field",
+        path: diagnosticPath(issue.path, key),
+        receivedType: receivedType(valueAtPath(value, [...issue.path, key]))
+      }));
+    }
+    const actual = valueAtPath(value, issue.path);
+    if (issue.code === "invalid_type") {
+      return [{
+        category: actual === undefined ? "missing_required_field" : "wrong_type",
+        path: diagnosticPath(issue.path),
+        expectedType: String(issue.expected).replace(/[^a-zA-Z0-9_|-]/g, "_").slice(0, 80),
+        receivedType: receivedType(actual)
+      }];
+    }
+    if (issue.code === "invalid_value") {
+      return [{ category: "invalid_enum", path: diagnosticPath(issue.path), expectedType: "enum", receivedType: receivedType(actual) }];
+    }
+    return [{ category: "constraint", path: diagnosticPath(issue.path), receivedType: receivedType(actual) }];
+  }).slice(0, 12);
+}
+
 function compactZodIssues(error: z.ZodError) {
   return error.issues.slice(0, 12).map((issue) => {
-    const field = issue.path.join(".") || "response";
-    if (issue.code === "unrecognized_keys") return `unknown field at ${field}: ${issue.keys.join(", ")}`;
+    const field = diagnosticPath(issue.path);
+    if (issue.code === "unrecognized_keys") return `unknown field at ${field}: ${issue.keys.map(sanitizeDiagnosticSegment).join(", ")}`;
     if (issue.code === "invalid_type") return `invalid type at ${field}: expected ${issue.expected}`;
     if (issue.code === "invalid_value") return `invalid enum at ${field}`;
-    return `invalid field at ${field}: ${issue.message}`;
+    return `invalid field at ${field}`;
   });
 }
 
 export function parseDecisionAssistantRequest(value: unknown): DecisionAssistantRequestEnvelope {
   const result = DecisionAssistantRequestEnvelopeSchema.safeParse(value);
-  if (!result.success) throw new DecisionAssistantValidationError("Invalid decision assistant request", compactZodIssues(result.error));
+  if (!result.success) throw new DecisionAssistantValidationError("Invalid decision assistant request", compactZodIssues(result.error), structuredZodDiagnostics(result.error, value));
   return result.data;
 }
 
 export function parseAssistantDecisionResponse(value: unknown): AssistantDecisionResponse {
   const result = AssistantDecisionResponseSchema.safeParse(value);
-  if (!result.success) throw new DecisionAssistantValidationError("Invalid decision assistant response", compactZodIssues(result.error));
+  if (!result.success) throw new DecisionAssistantValidationError("Invalid decision assistant response", compactZodIssues(result.error), structuredZodDiagnostics(result.error, value));
   return result.data;
 }
 

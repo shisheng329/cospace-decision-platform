@@ -128,6 +128,23 @@ describe("decision assistant contract", () => {
     expect(serialized).not.toContain(request.requestId);
   });
 
+  it("serializes planner outcomes with explicit local provenance and keeps them inside the strict request contract", () => {
+    const request = parseDecisionAssistantRequest(assistantRequestFixture({
+      recentConversation: [{
+        turnId: "turn-planner-outcome",
+        role: "assistant",
+        source: "planner_outcome",
+        content: "本地规划结果：当前合法候选没有真实改善全部主要目标。"
+      }]
+    }));
+    const messages = buildDecisionInterpreterMessages(request);
+    expect(request.recentConversation[0]).toMatchObject({ source: "planner_outcome" });
+    expect(messages[1]).toEqual({
+      role: "assistant",
+      content: "CoSpace local planner outcome (authoritative local computation, not a provider response): 本地规划结果：当前合法候选没有真实改善全部主要目标。"
+    });
+  });
+
   it("rejects oversized history and unknown request fields", () => {
     const request = assistantRequestFixture({ recentConversation: Array.from({ length: 12 }, (_, index) => ({ turnId: `turn-${index}`, role: index % 2 === 0 ? "user" as const : "assistant" as const, content: "x".repeat(501) })) });
     expect(() => parseDecisionAssistantRequest(request)).toThrow(DecisionAssistantValidationError);
@@ -138,6 +155,47 @@ describe("decision assistant contract", () => {
     expect(() => parseAssistantDecisionResponse({ type: "answer", message: "说明", evidenceRefs: [], claims: [], row: 3 })).toThrow(DecisionAssistantValidationError);
     const response = parseAssistantDecisionResponse({ type: "answer", message: "说明", evidenceRefs: ["invented"], claims: [] });
     expect(() => validateAssistantDecisionSemantics(response, assistantRequestFixture())).toThrow(/unknown catalog data/);
+  });
+
+  it("produces bounded schema diagnostics without exposing sensitive field names or values", () => {
+    try {
+      parseAssistantDecisionResponse({
+        type: "answer",
+        message: "private model text",
+        evidenceRefs: "wrong type",
+        claims: [],
+        secretToken: "private secret value"
+      });
+      throw new Error("Expected strict validation to fail");
+    } catch (error) {
+      expect(error).toBeInstanceOf(DecisionAssistantValidationError);
+      if (!(error instanceof DecisionAssistantValidationError)) throw error;
+      expect(error.diagnostics).toEqual(expect.arrayContaining([
+        expect.objectContaining({ category: "wrong_type", path: "evidenceRefs", expectedType: "array", receivedType: "string" }),
+        expect.objectContaining({ category: "unknown_field", path: "redacted", receivedType: "string" })
+      ]));
+      const serialized = JSON.stringify(error.diagnostics);
+      expect(serialized).not.toContain("secretToken");
+      expect(serialized).not.toContain("private secret value");
+      expect(serialized).not.toContain("private model text");
+      expect(error.diagnostics).toHaveLength(2);
+    }
+
+    try {
+      parseAssistantDecisionResponse({
+        type: "answer",
+        evidenceRefs: [],
+        claims: [{ evidenceId: "ev_dimension_spatial", claimType: "invented" }]
+      });
+      throw new Error("Expected missing and enum validation to fail");
+    } catch (error) {
+      expect(error).toBeInstanceOf(DecisionAssistantValidationError);
+      if (!(error instanceof DecisionAssistantValidationError)) throw error;
+      expect(error.diagnostics).toEqual(expect.arrayContaining([
+        expect.objectContaining({ category: "missing_required_field", path: "redacted", expectedType: "string", receivedType: "undefined" }),
+        expect.objectContaining({ category: "invalid_enum", path: "claims.0.claimType", expectedType: "enum", receivedType: "string" })
+      ]));
+    }
   });
 
   it("accepts a catalog-grounded non-executable intent", () => {

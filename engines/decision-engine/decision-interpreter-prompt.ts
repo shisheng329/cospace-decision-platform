@@ -84,7 +84,12 @@ function semanticPrompt(context: DecisionAssistantSemanticContext) {
 }
 
 export function buildDecisionInterpreterMessages(request: DecisionAssistantRequestEnvelope, repairIssues: string[] = []): DecisionProviderPromptMessage[] {
-  const history = request.recentConversation.map((message) => ({ role: message.role, content: message.content }));
+  const history = request.recentConversation.map((message) => ({
+    role: message.role,
+    content: message.source === "planner_outcome"
+      ? `CoSpace local planner outcome (authoritative local computation, not a provider response): ${message.content}`
+      : message.content
+  }));
   const current = [
     "Current semantic context JSON:",
     semanticPrompt(request.semanticContext),

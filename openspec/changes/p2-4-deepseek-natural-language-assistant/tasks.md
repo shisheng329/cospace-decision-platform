@@ -100,3 +100,12 @@
 - [x] Clear the session gate across conversation, project/design, refresh, restoration, and stale operation lifecycles, and cover Store/action and component behavior.
 - [x] Keep full new/refine/continue/cancel, WorkingMemory, and GoalSet lifecycle work deferred to P2.4.1 Project-Agnostic Agent Core.
 - [x] Re-run the complete Node 22 automated and browser acceptance gates; manual acceptance remains incomplete.
+
+## P2.4-12: infeasible continuation stability patch
+
+- [x] Preserve the validated Provider response while adding deterministic `planner_outcome` provenance to bounded session conversation and timeline for zero-safe-Candidate results.
+- [x] Serialize planner outcomes explicitly as CoSpace local computation, exclude session-only Provider metadata from prompts, and keep conversation persistence deferred.
+- [x] Add bounded structured schema diagnostics for initial and repair attempts with sensitive field-name filtering and no field values, prompts, contexts, messages, raw responses, or secrets.
+- [x] Cover infeasible follow-up, revised executable goal, strict diagnostic safety, and clean post-refresh session behavior in Unit, Component, and E2E tests.
+- [x] Re-run Node 22.23.1 typecheck, runtime guard, Unit, Component, quality, Fallow, strict OpenSpec, full E2E, diff checks, and independent build.
+- [ ] Keep P2.4 manual acceptance incomplete until the user explicitly approves it.

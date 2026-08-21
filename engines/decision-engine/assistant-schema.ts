@@ -215,12 +215,23 @@ function structuredZodDiagnostics(error: z.ZodError, value: unknown) {
   }).slice(0, 12);
 }
 
+function countUnit(origin: "array" | "string" | (string & {})) {
+  return origin === "array" ? "items" : origin === "string" ? "characters" : "entries";
+}
+
+// Repair feedback for the provider. Every message must stay actionable without
+// embedding model-provided values: invalid_value intentionally reports the
+// allowed options instead of the received value.
 function compactZodIssues(error: z.ZodError) {
   return error.issues.slice(0, 12).map((issue) => {
     const field = diagnosticPath(issue.path);
-    if (issue.code === "unrecognized_keys") return `unknown field at ${field}: ${issue.keys.map(sanitizeDiagnosticSegment).join(", ")}`;
+    if (issue.code === "unrecognized_keys") return `unknown field at ${field}: ${issue.keys.map(sanitizeDiagnosticSegment).join(", ")} is not a valid field`;
     if (issue.code === "invalid_type") return `invalid type at ${field}: expected ${issue.expected}`;
-    if (issue.code === "invalid_value") return `invalid enum at ${field}`;
+    if (issue.code === "invalid_value") return `invalid enum at ${field}: expected one of ${issue.values.map((value) => String(value)).join(", ")}`;
+    if (issue.code === "invalid_format") return `invalid field at ${field}: value must match ${issue.pattern ?? issue.format}`;
+    if (issue.code === "too_big") return `invalid field at ${field}: expected at most ${issue.maximum} ${countUnit(issue.origin)}`;
+    if (issue.code === "too_small") return `invalid field at ${field}: expected at least ${issue.minimum} ${countUnit(issue.origin)}`;
+    if (issue.code === "custom") return `invalid field at ${field}: ${String(issue.message).replace(/[^\x20-\x7E]/g, "").slice(0, 120)}`;
     return `invalid field at ${field}`;
   });
 }

@@ -47,6 +47,7 @@ export const DecisionInterpreterPromptV1 = [
   "Choose exactly one response type: answer, clarification, or intent.",
   "Use only the fields shown in the matching JSON example. Do not add turnIntent, route, action, reasoning, confidence, metadata, suggestions, or any other field.",
   "Allowed top-level fields are exactly: answer={type,message,evidenceRefs,claims}; clarification={type,message,missingFields,assumptions,intentDraft?}; intent={type,message,executableRequested,evidenceRefs,claims,assumptions,intent}.",
+  "intent.spaceUnitReferences entries contain only projectCode and name, exactly as shown in availableSpaceUnits. Omit optional fields instead of writing null, and never copy catalog-only fields such as category into the response.",
   "Use only capability IDs, evidence IDs, metric IDs, region IDs, display codes, and SpaceUnit references supplied in the current semantic context.",
   "Never invent numeric facts. Express conclusions in message; CoSpace renders exact values from evidenceRefs and claims.",
   "Never output row, col, coordinates, placementId, internal IDs, LayoutOperation, Candidate state, instanceNumber, registry data, or repository data.",
@@ -79,7 +80,7 @@ function semanticPrompt(context: DecisionAssistantSemanticContext) {
     evidenceCatalog: context.evidenceCatalog,
     capabilityCatalog: context.capabilityCatalog,
     metricCatalog: context.metricCatalog,
-    availableSpaceUnits: context.availableSpaceUnits
+    availableSpaceUnits: context.availableSpaceUnits.map(({ projectCode, name }) => ({ projectCode, name }))
   });
 }
 

@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST, resetDecisionAssistantRouteStateForTests } from "@/app/api/decision-assistant/route";
 import { DecisionAssistantServiceError, interpretDecisionRequest, OpenAICompatibleDecisionProvider } from "@/app/api/decision-assistant/deepseek-server";
+import { DecisionAssistantSession } from "@/engines/decision-engine/assistant-session";
+import { buildDecisionInterpreterMessages } from "@/engines/decision-engine/decision-interpreter-prompt";
+import type { DeterministicDecisionPlanner } from "@/engines/decision-engine/local-provider";
+import type { DecisionRequestEnvelope } from "@/domain/decision";
 import { assistantRequestFixture } from "./fixtures/decision-assistant";
 
 function deepSeekResponse(content: unknown, status = 200, headers?: HeadersInit) {
@@ -244,5 +248,108 @@ describe("decision assistant route", () => {
     expect(serialized).not.toContain("secretToken");
     expect(serialized).not.toContain("secret value");
     expect(serialized).not.toContain("server-secret");
+  });
+});
+describe("P2.4 provider schema repair stabilization", () => {
+  const badIntentAnalysis = () => JSON.stringify({
+    type: "intent",
+    message: "我将绿化率作为当前主要分析目标。",
+    executableRequested: false,
+    evidenceRefs: [],
+    claims: [],
+    assumptions: [],
+    intent: {
+      mode: "analyze",
+      goals: [{ metricId: "green-ratio", direction: "assess", priority: "primary", regionId: null }],
+      regionIds: [],
+      referencedDisplayCodes: [],
+      protectedDisplayCodes: Array.from({ length: 21 }, (_, index) => `A${index + 1}`),
+      forbiddenOperations: [],
+      preferredOperations: [],
+      spaceUnitReferences: Array.from({ length: 5 }, (_, index) => ({
+        projectCode: "GRN",
+        name: `景观单元${index + 1}`,
+        category: "landscape"
+      }))
+    }
+  });
+
+  it("repairs a misclassified intent for an analysis question with concrete constraints and succeeds on the second attempt", async () => {
+    const diagnostics: Array<Record<string, unknown>> = [];
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(deepSeekResponse(badIntentAnalysis()))
+      .mockResolvedValueOnce(deepSeekResponse(validAnswer));
+    const provider = new OpenAICompatibleDecisionProvider({
+      providerId: "diagnostic",
+      modelId: "diagnostic-model",
+      baseUrl: "https://models.example.test/v1",
+      apiKey: "secret",
+      capabilities: { supportsJsonMode: true, supportsThinkingControl: false, supportsSystemPrompt: true, supportsStructuredRepair: true },
+      fetchImpl,
+      onDiagnostic: (event) => diagnostics.push(event as unknown as Record<string, unknown>)
+    });
+    const request = assistantRequestFixture({ message: "当前绿化率是多少？" });
+    const result = await provider.interpretTurn(request);
+    expect(result.type).toBe("answer");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+    const failures = diagnostics.filter((event) => event.event === "validation_failed");
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({ failureKind: "schema_invalid", stage: "provider_schema", code: "schema_invalid", attempt: 1 });
+    expect(failures[0]?.validationIssueCategories).toEqual(["invalid_type", "schema_constraint", "unknown_field"]);
+
+    const repairBody = JSON.parse(String(fetchImpl.mock.calls[1]?.[1]?.body));
+    const repairInstruction = repairBody.messages.at(-1).content as string;
+    expect(repairInstruction).toContain("invalid type at intent.goals.0.regionId: expected string");
+    expect(repairInstruction).toContain("expected at most 20 items");
+    expect(repairInstruction).toContain("unknown field at intent.spaceUnitReferences.0: category");
+    expect(repairInstruction).not.toContain("景观单元");
+    expect(repairInstruction).not.toContain("我将绿化率作为当前主要分析目标。");
+  });
+
+  it("keeps the semantic context shown to the provider aligned with the response schema", () => {
+    const request = assistantRequestFixture({ message: "当前绿化率是多少？" });
+    const messages = buildDecisionInterpreterMessages(request);
+    const contextJson = messages.at(-1)!.content.match(/Current semantic context JSON:\n(\{.*\})\nCurrent user message:/)?.[1];
+    expect(contextJson).toBeDefined();
+    const context = JSON.parse(contextJson as string) as { availableSpaceUnits: Array<{ projectCode?: string; name: string; category?: string }> };
+    expect(context.availableSpaceUnits).toHaveLength(1);
+    expect(context.availableSpaceUnits[0]).toEqual({ projectCode: "A", name: "学习与活动空间" });
+    expect(context.availableSpaceUnits[0]).not.toHaveProperty("category");
+  });
+
+  it("never reaches the planner or creates candidates for an answer response", async () => {
+    const prepare = vi.fn();
+    const generate = vi.fn();
+    const session = new DecisionAssistantSession(
+      {
+        interpret: async () => ({
+          type: "answer" as const,
+          message: "当前绿化率可通过空间分析结果查看。",
+          evidenceRefs: ["ev_green_central"],
+          claims: [{ evidenceId: "ev_green_central", claimType: "supports" as const }]
+        })
+      },
+      { prepare, generate } as unknown as DeterministicDecisionPlanner
+    );
+    const request = assistantRequestFixture({ message: "当前绿化率是多少？" });
+    const result = await session.interpretAndMaybePlan({
+      assistantRequest: request,
+      plannerRequest: { requestId: request.requestId, signal: new AbortController().signal } as unknown as DecisionRequestEnvelope,
+      userTurnId: "assistant-turn-5-user",
+      getCurrentIdentity: () => ({
+        projectId: request.projectId,
+        designId: request.designId,
+        workingRevisionId: request.workingRevisionId,
+        contextFingerprint: request.contextFingerprint,
+        requestId: request.requestId
+      })
+    });
+    expect(result.response.type).toBe("answer");
+    expect(result.proposal).toBeUndefined();
+    expect(result.retainedIntent).toBeUndefined();
+    expect(result.planningContinuation).toBeUndefined();
+    expect(prepare).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
   });
 });

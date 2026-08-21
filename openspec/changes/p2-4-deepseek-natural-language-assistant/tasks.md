@@ -32,7 +32,7 @@
 - [ ] Run Node 22.23.1 typecheck, lint, unit, component, Fallow, E2E, independent build, strict OpenSpec validation, and diff/status checks.
 - [ ] Create complete local implementation commits without archiving, pushing, opening a PR, or starting P3/P4.
 - [x] If a local ignored key exists, run the bounded real-model acceptance matrix; otherwise ask the user to configure `.env.local` without sharing the key.
-- [ ] Complete P2.4 manual acceptance only after the user explicitly says `P2.4人工验收通过，可以归档OpenSpec`.
+- [x] Record `P2.4 Human Acceptance: PASSED` after the user's explicit approval; keep this Change unarchived as instructed.
 
 ## P2.4-5: generalized grounding and Candidate planning
 
@@ -90,7 +90,7 @@
 - [x] Canonicalize only set-like fingerprint inputs by complete business records while preserving goal, operation, conversation, and other semantic sequences.
 - [x] Require Node 22.23.1 and mutually exclusive access to the shared `.next` directory through the repository npm launcher, with canonical repository keys and owner-only lock release.
 - [ ] Re-run all Node 22 automated gates, guarded dev/build concurrency checks, browser recovery and multi-goal acceptance, and any available real-provider checks before marking the automated closure complete.
-- [ ] Keep P2.4 manual acceptance incomplete until the user explicitly approves it.
+- [x] Record `P2.4 Human Acceptance: PASSED` after the user's explicit approval.
 
 ## P2.4-11: active Candidate planning-conflict gate
 
@@ -99,7 +99,7 @@
 - [x] Replace through Candidate/WorkingRevision/context CAS in one repository envelope without changing layout history, versions, allocator state, or terminal-status authority.
 - [x] Clear the session gate across conversation, project/design, refresh, restoration, and stale operation lifecycles, and cover Store/action and component behavior.
 - [x] Keep full new/refine/continue/cancel, WorkingMemory, and GoalSet lifecycle work deferred to P2.4.1 Project-Agnostic Agent Core.
-- [x] Re-run the complete Node 22 automated and browser acceptance gates; manual acceptance remains incomplete.
+- [x] Re-run the complete Node 22 automated and browser acceptance gates; `P2.4 Human Acceptance: PASSED` is now recorded.
 
 ## P2.4-12: infeasible continuation stability patch
 
@@ -108,4 +108,4 @@
 - [x] Add bounded structured schema diagnostics for initial and repair attempts with sensitive field-name filtering and no field values, prompts, contexts, messages, raw responses, or secrets.
 - [x] Cover infeasible follow-up, revised executable goal, strict diagnostic safety, and clean post-refresh session behavior in Unit, Component, and E2E tests.
 - [x] Re-run Node 22.23.1 typecheck, runtime guard, Unit, Component, quality, Fallow, strict OpenSpec, full E2E, diff checks, and independent build.
-- [ ] Keep P2.4 manual acceptance incomplete until the user explicitly approves it.
+- [x] Record `P2.4 Human Acceptance: PASSED` after the user's explicit approval.

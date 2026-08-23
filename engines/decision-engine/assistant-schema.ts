@@ -24,7 +24,7 @@ const intentSchema = z.object({
   }).strict()).max(8),
   regionIds: z.array(boundedText(100)).max(8),
   referencedDisplayCodes: z.array(displayCodeSchema).max(20),
-  protectedDisplayCodes: z.array(displayCodeSchema).max(20),
+  protectedDisplayCodes: z.array(displayCodeSchema),
   forbiddenOperations: z.array(operationModeSchema).max(4),
   preferredOperations: z.array(operationModeSchema).max(4),
   maxOverallScoreDecrease: z.number().finite().min(0).max(100).optional(),
@@ -35,7 +35,7 @@ const intentSchema = z.object({
 }).strict();
 const evidenceSchema = z.object({
   evidenceId: boundedText(120),
-  kind: z.enum(["score", "dimension", "indicator", "analysis", "selection", "constraint"]),
+  kind: z.enum(["score", "dimension", "indicator", "analysis", "selection", "constraint", "definition"]),
   label: boundedText(200),
   value: z.union([z.string().max(300), z.number().finite(), z.null()]).optional(),
   unit: z.string().max(40).optional(),
@@ -52,8 +52,9 @@ const semanticContextSchema = z.object({
   locale: z.enum(["zh", "en"]),
   projectName: boundedText(200),
   designName: z.string().max(200).optional(),
+  placementCapacity: z.number().int().positive().max(10_000),
   selection: z.object({ displayCode: displayCodeSchema, name: boundedText(200), category: boundedText(100) }).strict().optional(),
-  references: z.array(z.object({ displayCode: displayCodeSchema, name: boundedText(200), category: boundedText(100) }).strict()).max(100),
+  references: z.array(z.object({ displayCode: displayCodeSchema, name: boundedText(200), category: boundedText(100) }).strict()),
   regions: z.array(z.object({ regionId: boundedText(100), label: boundedText(200), aliases: z.array(boundedText(100)).max(20) }).strict()).max(30),
   spatialDirectionReference: z.object({
     northAngleDeg: z.number().finite(),
@@ -73,7 +74,13 @@ const semanticContextSchema = z.object({
     aliases: z.array(boundedText(100)).max(20),
     valueBasis: z.enum(["raw", "score", "analysis", "geometry"]),
     objectiveKind: z.enum(["maximize", "minimize", "toward-target", "within-range", "score-optimize"]),
-    planningSupport: z.enum(["actionable", "composite", "analyze-only"])
+    planningSupport: z.enum(["actionable", "composite", "analyze-only"]),
+    verifiedDefinition: boundedText(1000),
+    verifiedCalculationBasis: boundedText(1000),
+    formulaId: z.string().max(120).optional(),
+    formulaVersion: z.string().max(120).optional(),
+    precisionBoundary: boundedText(1000),
+    definitionEvidenceId: boundedText(120)
   }).strict()).max(50),
   availableSpaceUnits: z.array(z.object({ projectCode: projectCodeSchema.optional(), name: boundedText(200), category: boundedText(100) }).strict()).max(100)
 }).strict();
@@ -91,7 +98,7 @@ export const DecisionAssistantRequestEnvelopeSchema = z.object({
     turnId: boundedText(200),
     role: z.enum(["user", "assistant"]),
     content: boundedText(1000),
-    source: z.enum(["provider", "planner_outcome"]).optional()
+    source: z.enum(["provider", "local_deterministic", "planner_outcome"]).optional()
   }).strict()).max(12),
   semanticContext: semanticContextSchema
 }).strict().superRefine((value, context) => {
@@ -262,8 +269,15 @@ export function validateAssistantDecisionSemantics(response: AssistantDecisionRe
     checkEvidence(response.evidenceRefs);
     checkEvidence(response.claims.map((claim) => claim.evidenceId));
   }
+  if (response.type === "answer") {
+    const normalizedAnswer = response.message.toLocaleLowerCase().replace(/\s+/g, "");
+    const mentionsMetric = request.semanticContext.metricCatalog.some((metric) => [metric.label, ...metric.aliases]
+      .some((anchor) => anchor.length >= 2 && normalizedAnswer.includes(anchor.toLocaleLowerCase().replace(/\s+/g, ""))));
+    if (mentionsMetric && response.evidenceRefs.length === 0) issues.push("metric answer missing evidence reference");
+  }
   const intent = response.type === "intent" ? response.intent : response.type === "clarification" ? response.intentDraft : undefined;
   if (intent) {
+    if (intent.protectedDisplayCodes.length > request.semanticContext.placementCapacity) issues.push("protected placements exceed canvas capacity");
     const supportedModes = new Set(request.semanticContext.capabilityCatalog.filter((item) => item.supported).flatMap((item) => item.modes));
     if (!supportedModes.has(intent.mode)) issues.push(`unsupported intent mode: ${intent.mode}`);
     const forbidden = new Set(intent.forbiddenOperations);
@@ -291,6 +305,31 @@ export function validateAssistantDecisionSemantics(response: AssistantDecisionRe
   if (intent && explicitMetricIds.length > 0) {
     const responseMetrics = new Set(intent.goals.map((goal) => goal.metricId));
     explicitMetricIds.forEach((metricId) => { if (!responseMetrics.has(metricId)) issues.push(`explicit metric anchor omitted: ${metricId}`); });
+  }
+  const explicitUnitNameAnchors = request.semanticContext.availableSpaceUnits.filter((unit) => {
+    const anchors = [unit.name, ...(unit.projectCode ? [unit.projectCode] : [])];
+    return anchors.some((anchor) => {
+      const normalizedAnchor = anchor.toLocaleLowerCase().replace(/\s+/g, "");
+      return normalizedAnchor.length >= 2 && normalizedMessage.includes(normalizedAnchor);
+    });
+  });
+  if (intent && explicitUnitNameAnchors.length > 0 && intent.referencedDisplayCodes.length === 0 && intent.spaceUnitReferences.length === 0) {
+    const hasRegion = intent.regionIds.length > 0 || intent.goals.some((goal) => goal.regionId);
+    if (hasRegion) {
+      issues.push(`unit-type anchor collapsed into a generic region: ${explicitUnitNameAnchors.map((unit) => unit.name).slice(0, 4).join("/")}`);
+    }
+  }
+  const explicitDisplayCodes = request.semanticContext.references.flatMap((reference) => {
+    const normalizedCode = reference.displayCode.toLocaleLowerCase().replace(/\s+/g, "");
+    return normalizedCode.length >= 2 && normalizedMessage.includes(normalizedCode) ? [reference.displayCode] : [];
+  });
+  if (intent && explicitDisplayCodes.length > 0) {
+    const represented = new Set([
+      ...intent.referencedDisplayCodes,
+      ...intent.protectedDisplayCodes,
+      ...intent.spaceUnitReferences.flatMap((reference) => reference.projectCode ? [reference.projectCode] : [])
+    ]);
+    explicitDisplayCodes.forEach((code) => { if (!represented.has(code)) issues.push(`explicit display code anchor omitted: ${code}`); });
   }
   const explicitSpatialAnchor = resolveExplicitSpatialAnchor(
     request.message,

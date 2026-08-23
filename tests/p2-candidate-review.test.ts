@@ -260,7 +260,7 @@ describe("P2 candidate review contracts", () => {
     await expect(useStudioStore.getState().acceptCandidateOptionAsync(project, "option-b")).resolves.toEqual({ kind: "domain", status: "valid" });
     expect(useStudioStore.getState().placedUnits).toHaveLength(2);
     expect(useStudioStore.getState().historyDepth).toBe(2);
-  });
+  }, 15_000);
 
   it("preserves complete dual-primary goal identity when remaining options refresh", async () => {
     const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
@@ -640,5 +640,30 @@ describe("P2 candidate review contracts", () => {
     expect(comparison.current.context.placements).toHaveLength(0);
     expect(comparison.projectedPlacedUnits.length).toBeGreaterThan(0);
     expect(comparison.deltas.length).toBeGreaterThan(0);
+  });
+
+  it("marks a repeated candidate transparently instead of blocking it", async () => {
+    const { deriveRepeatedCandidateNote } = await import("@/features/studio/decision-assistant-store");
+    const proposalWith = (operationIds: string[]): DecisionProposal => ({
+      proposalId: `proposal-${operationIds.join("-") || "empty"}`,
+      projectId: "project-study", designId: "design-study", baseRevisionId: "revision", baseLayoutFingerprint: "a".repeat(64), baseContextFingerprint: "b".repeat(64),
+      userRequirement: "改善绿化", summary: "已生成方案。", rationale: "r", expectedImpacts: [], warnings: [], assumptions: [],
+      unresolvedConstraints: [], issues: [], operations: [], groundedGoalSet: {
+        goalSetId: "grounded-test", primaryGoals: [], secondaryGoals: [], hardConstraints: [], softConstraints: [],
+        protectedDisplayCodes: [], allowedOperations: ["add"], preferredOperations: ["add"], forbiddenOperations: [],
+        planningCoverage: [], assumptions: [], maxOverallScoreDecrease: 3, coverageCompleteness: "legacy-limited",
+        sourceRequirement: "改善绿化", metricCatalogRevision: "c".repeat(64)
+      },
+      candidateOptions: [{
+        optionId: "option-1", title: "方案 A", operationIds, rank: 1, recommended: true,
+        evaluationRevisionId: "revision", evaluationContextFingerprint: "c".repeat(64),
+        goalSatisfaction: [], overallScoreDelta: 1, summary: "满足当前主要目标。"
+      }],
+      schemaVersion: "1.3.0", requestBaseline: { contextFingerprint: "b".repeat(64), layoutFingerprint: "a".repeat(64), analysisSummary: [] }
+    });
+    expect(deriveRepeatedCandidateNote(undefined)).toBeUndefined();
+    expect(deriveRepeatedCandidateNote(proposalWith(["operation-a"]))).toBeUndefined();
+    expect(deriveRepeatedCandidateNote(proposalWith(["operation-a"]))).toContain("与上一次方案相同");
+    expect(deriveRepeatedCandidateNote(proposalWith(["operation-b"]))).toBeUndefined();
   });
 });

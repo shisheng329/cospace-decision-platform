@@ -26,9 +26,21 @@ function jsonFailure(
   return NextResponse.json<DecisionAssistantApiFailure>({ error: { code, message, ...metadata } }, { status, headers });
 }
 
-function sameOrigin(request: Request) {
+export function sameOrigin(request: Request) {
   const origin = request.headers.get("origin");
-  return !origin || origin === new URL(request.url).origin;
+  if (!origin) return true;
+
+  try {
+    const originUrl = new URL(origin);
+    const requestUrl = new URL(request.url);
+    const requestHost = (request.headers.get("host") ?? requestUrl.host).toLowerCase();
+    const forwardedProtocol = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+    const requestProtocol = forwardedProtocol ? `${forwardedProtocol}:` : requestUrl.protocol;
+
+    return originUrl.host.toLowerCase() === requestHost && originUrl.protocol === requestProtocol;
+  } catch {
+    return false;
+  }
 }
 
 function clientKey(request: Request) {
@@ -79,7 +91,9 @@ function reportFailure(error: unknown, requestId?: string) {
     rateLimitSource: error instanceof DecisionAssistantServiceError ? error.rateLimitSource : undefined,
     retryAfterMs: error instanceof DecisionAssistantServiceError ? error.retryAfterMs : undefined,
     errorName: error instanceof Error ? error.name : "UnknownError",
-    errorMessage: error instanceof Error ? error.message : "Unknown decision assistant error"
+    errorMessage: error instanceof Error ? error.message : "Unknown decision assistant error",
+    validationIssues: error instanceof DecisionAssistantValidationError ? error.issues : undefined,
+    validationDiagnostics: error instanceof DecisionAssistantValidationError ? error.diagnostics : undefined
   });
 }
 

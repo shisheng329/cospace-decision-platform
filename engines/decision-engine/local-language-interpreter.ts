@@ -53,6 +53,22 @@ function matchingGoals(request: DecisionAssistantRequestEnvelope, regionId?: str
   });
 }
 
+function protectedCategoryDisplayCodes(request: DecisionAssistantRequestEnvelope) {
+  const value = normalized(request.message);
+  if (!includesAny(value, ["不要动", "不要移动", "别动", "不得移动", "保护", "保留", "keep", "protect"])) return [];
+  const categoryAliases: Record<string, string[]> = {
+    landscape: ["景观", "绿化", "landscape"],
+    building: ["建筑", "building"],
+    road: ["道路", "通行", "road"]
+  };
+  const protectedCategories = new Set(Object.entries(categoryAliases)
+    .filter(([, aliases]) => aliases.some((alias) => value.includes(normalized(alias))))
+    .map(([category]) => category));
+  return request.semanticContext.references
+    .filter((reference) => protectedCategories.has(reference.category))
+    .map((reference) => reference.displayCode);
+}
+
 function capabilityAnswer(request: DecisionAssistantRequestEnvelope): AssistantDecisionResponse {
   const supported = request.semanticContext.capabilityCatalog.filter((item) => item.supported);
   return {
@@ -151,14 +167,19 @@ export class LocalDecisionLanguageInterpreter implements DecisionLanguageInterpr
 
     const selectedCode = request.semanticContext.selection?.displayCode;
     const referencedDisplayCodes = codes.length > 0 ? codes : selectedCode ? [selectedCode] : [];
-    const protectsTarget = includesAny(value, ["别动", "不要移动", "保留", "保护", "keep", "protect"]);
+    const protectsTarget = includesAny(value, ["别动", "不要动", "不要移动", "保留", "保护", "keep", "protect"]);
+    const protectedCategoryCodes = protectedCategoryDisplayCodes(request);
+    const protectedDisplayCodes = [...new Set([
+      ...(protectsTarget && protectedCategoryCodes.length === 0 ? referencedDisplayCodes : []),
+      ...protectedCategoryCodes
+    ])];
     const intent: DecisionIntent = {
       mode,
       goals,
       regionIds: regions.map((region) => region.regionId),
       referencedDisplayCodes,
-      protectedDisplayCodes: protectsTarget ? referencedDisplayCodes : [],
-      forbiddenOperations: protectsTarget ? ["move", "rotate", "remove"] : [],
+      protectedDisplayCodes,
+      forbiddenOperations: [],
       preferredOperations: mode === "optimize" || mode === "analyze" ? [] : [mode],
       spaceUnitReferences: []
     };

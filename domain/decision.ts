@@ -358,7 +358,7 @@ export interface DecisionProvider {
 
 export const LOCAL_DECISION_BUDGET: LocalDecisionBudget = {
   maxSuggestions: 5,
-  maxPlacementCandidates: 24,
-  maxFullAnalysisEvaluations: 12,
+  maxPlacementCandidates: 96,
+  maxFullAnalysisEvaluations: 48,
   yieldEveryCandidates: 4
 };

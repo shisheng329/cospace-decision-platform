@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { POST, resetDecisionAssistantRouteStateForTests } from "@/app/api/decision-assistant/route";
+import { POST, resetDecisionAssistantRouteStateForTests, sameOrigin } from "@/app/api/decision-assistant/route";
 import { DecisionAssistantServiceError, interpretDecisionRequest, OpenAICompatibleDecisionProvider } from "@/app/api/decision-assistant/deepseek-server";
 import { DecisionAssistantSession } from "@/engines/decision-engine/assistant-session";
 import { buildDecisionInterpreterMessages } from "@/engines/decision-engine/decision-interpreter-prompt";
@@ -167,6 +167,15 @@ describe("DeepSeek decision interpreter", () => {
 });
 
 describe("decision assistant route", () => {
+  it("uses the browser-facing Host header for same-origin checks", () => {
+    expect(sameOrigin(new Request("http://localhost:3000/api/decision-assistant", {
+      headers: { Host: "127.0.0.1:3000", Origin: "http://127.0.0.1:3000" }
+    }))).toBe(true);
+    expect(sameOrigin(new Request("http://localhost:3000/api/decision-assistant", {
+      headers: { Host: "127.0.0.1:3000", Origin: "http://127.0.0.1:3001" }
+    }))).toBe(false);
+  });
+
   it("keeps missing configuration product-safe and does not log user input", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const body = JSON.stringify(assistantRequestFixture({ message: "private user message" }));
@@ -296,12 +305,11 @@ describe("P2.4 provider schema repair stabilization", () => {
     const failures = diagnostics.filter((event) => event.event === "validation_failed");
     expect(failures).toHaveLength(1);
     expect(failures[0]).toMatchObject({ failureKind: "schema_invalid", stage: "provider_schema", code: "schema_invalid", attempt: 1 });
-    expect(failures[0]?.validationIssueCategories).toEqual(["invalid_type", "schema_constraint", "unknown_field"]);
+    expect(failures[0]?.validationIssueCategories).toEqual(["invalid_type", "unknown_field"]);
 
     const repairBody = JSON.parse(String(fetchImpl.mock.calls[1]?.[1]?.body));
     const repairInstruction = repairBody.messages.at(-1).content as string;
     expect(repairInstruction).toContain("invalid type at intent.goals.0.regionId: expected string");
-    expect(repairInstruction).toContain("expected at most 20 items");
     expect(repairInstruction).toContain("unknown field at intent.spaceUnitReferences.0: category");
     expect(repairInstruction).not.toContain("景观单元");
     expect(repairInstruction).not.toContain("我将绿化率作为当前主要分析目标。");

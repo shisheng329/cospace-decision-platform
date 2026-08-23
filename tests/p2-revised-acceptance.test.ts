@@ -5,6 +5,7 @@ import type { DesignLayout, PlacedSpaceUnit, ProjectSpaceUnitCodeRegistry } from
 import { parseDecisionProposal } from "@/engines/decision-engine/schema";
 import { compareCandidateAnalysis } from "@/engines/decision-engine/candidate-validation";
 import { LocalDecisionProvider } from "@/engines/decision-engine/local-provider";
+import { generateGroundedDecisionProposal, prepareGroundedDecisionPlanning } from "@/engines/decision-engine/generalized-planner";
 import { resolveIntentTarget } from "@/engines/decision-engine/intent-target";
 import { canonicalSerialize, sha256Fingerprint } from "@/engines/decision-engine/fingerprint";
 import { getAnalysisColorScale } from "@/features/studio/analysis-color-scale";
@@ -13,6 +14,7 @@ import { formatUnitHeight } from "@/features/studio/unit-presentation";
 import { resolveProjectSpaceUnitCodes } from "@/engines/placement-code-engine";
 import { JsonProjectRepository } from "@/repositories";
 import { DESIGN_STORAGE_KEY, LocalStorageDesignRepository } from "@/repositories/local-storage/LocalStorageDesignRepository";
+import type { DecisionIntent } from "@/domain/decision-assistant";
 import { decisionMetricCatalogFixture } from "./fixtures/decision-context";
 
 function storage(options: { failWrites?: boolean } = {}) {
@@ -310,5 +312,182 @@ describe("P2 revised Studio preference contract", () => {
     expect(layout.leftSplit).toBe(82);
     expect(layout.scoreAssistantSplit).toBe(68);
     Object.defineProperty(globalThis, "window", { configurable: true, value: previous });
+  });
+
+  it("anchors region-scoped rotations to units inside the requested region", async () => {
+    const surfaces = Array.from({ length: 25 }, (_, index) => ({ row: Math.floor(index / 5), col: index % 5, surface: "ground", analysisEnabled: true, probeAllowed: true, visibilityTraversable: true }));
+    const context: DecisionContext = {
+      projectId: "region-rotate-project", designId: "region-rotate-design", workingRevisionId: "region-rotate-revision", projectVersion: "v1",
+      placements: [
+        { id: "placement-inside", spaceUnitId: "unit", row: 4, col: 0, rotationDeg: 0, locked: false, instanceNumber: 1, displayCode: "A1", footprint: [{ row: 4, col: 0 }] },
+        { id: "placement-outside", spaceUnitId: "unit", row: 0, col: 0, rotationDeg: 0, locked: false, instanceNumber: 2, displayCode: "A2", footprint: [{ row: 0, col: 0 }] }
+      ],
+      availableSpaceUnits: [{ id: "unit", displayCode: "A", name: { zh: "单元", en: "Unit" }, category: "building", footprint: { w: 1, h: 1 }, heightM: 1, rotatable: true, metrics: { greenRatio: 0.3 }, supportedSimulationLayers: ["green-ratio"] }],
+      grid: { rows: 5, cols: 5, cellSizeM: 1, surfaceRevision: "surface", surfaces },
+      targetRegions: [{ id: "southwest", name: { zh: "西南区域", en: "Southwest" }, aliases: ["西南"], source: "project", cells: [{ row: 4, col: 0 }, { row: 4, col: 1 }] }],
+      spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } },
+      allowedOperations: ["rotate"], constraints: { maxPlacedUnits: 10, allowedCellCount: 25, lockedPlacementIds: [] }, scoringRuleVersion: "rules", simulationRuleVersion: "simulation-rules", metricCatalogRevision: "c".repeat(64),
+      metricCatalog: [{
+        metricId: "green-ratio", businessName: { zh: "绿化率", en: "Green ratio" }, aliases: ["绿化率", "绿化"],
+        metricKind: "analysis", valueBasis: "analysis", objectiveKind: "maximize", unit: "%", domain: [0, 100],
+        dependencies: [], planningSupport: "actionable",
+        operationSensitivity: { rotate: "direct", move: "region-dependent", add: "direct", remove: "direct" },
+        current: { analysisValue: 70 }
+      }],
+      analysisResults: []
+    };
+    const intent: DecisionIntent = {
+      mode: "optimize",
+      goals: [{ metricId: "green-ratio", direction: "increase", priority: "primary", regionId: "southwest" }],
+      regionIds: ["southwest"],
+      referencedDisplayCodes: [],
+      protectedDisplayCodes: [],
+      forbiddenOperations: ["add", "move", "remove"],
+      preferredOperations: ["rotate"],
+      spaceUnitReferences: []
+    };
+    const preparation = await prepareGroundedDecisionPlanning({ intent, context, sourceRequirement: "改善西南区域绿化" });
+    const proposal = await generateGroundedDecisionProposal({
+      request: {
+        requestId: "region-rotate", requestedAt: "now", signal: new AbortController().signal,
+        input: { context, normalizedRequirement: "改善西南区域绿化" },
+        evaluatePlan: async () => ({ valid: true, globalDeltas: {}, targetDeltas: { "green-ratio": 3 }, scoreDeltas: { "green-ratio": 2, overall: 0.5 }, metricObservations: {} })
+      },
+      intent,
+      sourceRequirement: "改善西南区域绿化",
+      preparation
+    });
+    expect(proposal.candidateOptions?.length ?? 0).toBeGreaterThan(0);
+    for (const proposed of proposal.operations ?? []) {
+      expect(proposed.operation.kind).toBe("rotate");
+      if (proposed.operation.kind === "rotate") expect(proposed.operation.before.id).toBe("placement-inside");
+    }
+  });
+
+  it("searches the full canvas and finds the best cell even at the end of the enumeration order", async () => {
+    const surfaces = Array.from({ length: 25 }, (_, index) => ({ row: Math.floor(index / 5), col: index % 5, surface: "ground", analysisEnabled: true, probeAllowed: true, visibilityTraversable: true }));
+    const context: DecisionContext = {
+      projectId: "full-search-project", designId: "full-search-design", workingRevisionId: "full-search-revision", projectVersion: "v1",
+      placements: [{ id: "placement-source", spaceUnitId: "unit", row: 0, col: 0, rotationDeg: 0, locked: false, instanceNumber: 1, displayCode: "A1", footprint: [{ row: 0, col: 0 }] }],
+      availableSpaceUnits: [{ id: "unit", displayCode: "A", name: { zh: "单元", en: "Unit" }, category: "building", footprint: { w: 1, h: 1 }, heightM: 1, rotatable: false, metrics: { greenRatio: 0.3 }, supportedSimulationLayers: ["green-ratio"] }],
+      grid: { rows: 5, cols: 5, cellSizeM: 1, surfaceRevision: "surface", surfaces },
+      spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } },
+      allowedOperations: ["move"], constraints: { maxPlacedUnits: 10, allowedCellCount: 25, lockedPlacementIds: [] }, scoringRuleVersion: "rules", simulationRuleVersion: "simulation-rules", metricCatalogRevision: "c".repeat(64),
+      metricCatalog: [{
+        metricId: "green-ratio", businessName: { zh: "绿化率", en: "Green ratio" }, aliases: ["绿化率", "绿化"],
+        metricKind: "analysis", valueBasis: "analysis", objectiveKind: "maximize", unit: "%", domain: [0, 100],
+        dependencies: [], planningSupport: "actionable",
+        operationSensitivity: { move: "region-dependent", add: "direct", rotate: "direct", remove: "direct" },
+        current: { analysisValue: 70 }
+      }],
+      analysisResults: []
+    };
+    const intent: DecisionIntent = {
+      mode: "optimize",
+      goals: [{ metricId: "green-ratio", direction: "increase", priority: "primary" }],
+      regionIds: [],
+      referencedDisplayCodes: [],
+      protectedDisplayCodes: [],
+      forbiddenOperations: ["add", "remove", "rotate"],
+      preferredOperations: ["move"],
+      spaceUnitReferences: []
+    };
+    const preparation = await prepareGroundedDecisionPlanning({ intent, context, sourceRequirement: "改善绿化" });
+    const proposal = await generateGroundedDecisionProposal({
+      request: {
+        requestId: "full-search", requestedAt: "now", signal: new AbortController().signal,
+        input: { context, normalizedRequirement: "改善绿化" },
+        evaluatePlan: async (operations) => {
+          const move = operations[0];
+          const target = move?.kind === "move" && move.after.row === 4 && move.after.col === 4;
+          return {
+            valid: true,
+            globalDeltas: { "green-ratio": target ? 10 : -5 },
+            targetDeltas: {},
+            scoreDeltas: { overall: target ? 1 : -5 },
+            metricObservations: {}
+          };
+        }
+      },
+      intent,
+      sourceRequirement: "改善绿化",
+      preparation
+    });
+    expect(proposal.candidateOptions?.length ?? 0).toBeGreaterThan(0);
+    const recommended = proposal.candidateOptions?.[0];
+    const recommendedOperation = proposal.operations?.find((item) => recommended?.operationIds.includes(item.operation.id))?.operation;
+    expect(recommendedOperation?.kind).toBe("move");
+    if (recommendedOperation?.kind === "move") {
+      expect(recommendedOperation.after.row).toBe(4);
+      expect(recommendedOperation.after.col).toBe(4);
+    }
+  });
+
+  it("biases region-less requests toward the data-driven weak band and says so", async () => {
+    const surfaces = Array.from({ length: 25 }, (_, index) => ({ row: Math.floor(index / 5), col: index % 5, surface: "ground", analysisEnabled: true, probeAllowed: true, visibilityTraversable: true }));
+    // East columns (col >= 3) hold the weakest green-ratio values, so the
+    // data-driven selector must prefer the east band when no region is named.
+    const analysisCells = Array.from({ length: 25 }, (_, index) => {
+      const row = Math.floor(index / 5);
+      const col = index % 5;
+      return { row, col, value: col >= 3 ? 0 : 80 };
+    });
+    const context: DecisionContext = {
+      projectId: "weak-region-project", designId: "weak-region-design", workingRevisionId: "weak-region-revision", projectVersion: "v1",
+      placements: [{ id: "placement-source", spaceUnitId: "unit", row: 0, col: 0, rotationDeg: 0, locked: false, instanceNumber: 1, displayCode: "A1", footprint: [{ row: 0, col: 0 }] }],
+      availableSpaceUnits: [{ id: "unit", displayCode: "A", name: { zh: "单元", en: "Unit" }, category: "building", footprint: { w: 1, h: 1 }, heightM: 1, rotatable: false, metrics: { greenRatio: 0.3 }, supportedSimulationLayers: ["green-ratio"] }],
+      grid: { rows: 5, cols: 5, cellSizeM: 1, surfaceRevision: "surface", surfaces },
+      spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } },
+      allowedOperations: ["add", "move"], constraints: { maxPlacedUnits: 10, allowedCellCount: 25, lockedPlacementIds: [] }, scoringRuleVersion: "rules", simulationRuleVersion: "simulation-rules", metricCatalogRevision: "d".repeat(64),
+      metricCatalog: [{
+        metricId: "green-ratio", businessName: { zh: "绿化率", en: "Green ratio" }, aliases: ["绿化率", "绿化"],
+        metricKind: "analysis", valueBasis: "analysis", objectiveKind: "maximize", unit: "%", domain: [0, 100],
+        dependencies: [], planningSupport: "actionable",
+        operationSensitivity: { move: "region-dependent", add: "direct", rotate: "direct", remove: "direct" },
+        current: { analysisValue: 70 }
+      }],
+      analysisResults: [{
+        layerId: "green-ratio", status: "complete", formulaVersion: "platform_v2", inputFingerprint: "weak-region-analysis",
+        summary: { min: 0, max: 80, cellCount: 25, overallScore: 70, unit: "%" },
+        aggregate: { value: 48, unit: "%", cellCount: 25 },
+        cells: analysisCells
+      }]
+    };
+    const intent: DecisionIntent = {
+      mode: "optimize",
+      goals: [{ metricId: "green-ratio", direction: "increase", priority: "primary" }],
+      regionIds: [],
+      referencedDisplayCodes: [],
+      protectedDisplayCodes: [],
+      forbiddenOperations: ["rotate", "remove"],
+      preferredOperations: ["add", "move"],
+      spaceUnitReferences: []
+    };
+    const preparation = await prepareGroundedDecisionPlanning({ intent, context, sourceRequirement: "改善绿化" });
+    const proposal = await generateGroundedDecisionProposal({
+      request: {
+        requestId: "weak-region", requestedAt: "now", signal: new AbortController().signal,
+        input: { context, normalizedRequirement: "改善绿化" },
+        // Only candidates landing in the weak east band genuinely improve the
+        // metric; without the data-driven bias the row-major evaluation budget
+        // is spent on invalid candidates before the band is ever reached.
+        evaluatePlan: async (operations) => {
+          const operation = operations[0];
+          const col = operation?.kind === "move" ? operation.after.col : operation?.kind === "add" ? operation.placement.col : undefined;
+          if (typeof col !== "number" || col < 3) return { valid: false, globalDeltas: { "green-ratio": null }, targetDeltas: {}, scoreDeltas: { "green-ratio": null, overall: null }, metricObservations: {} };
+          return { valid: true, globalDeltas: { "green-ratio": 10 }, targetDeltas: {}, scoreDeltas: { "green-ratio": 2, overall: 1 }, metricObservations: {} };
+        }
+      },
+      intent,
+      sourceRequirement: "改善绿化",
+      preparation
+    });
+    expect(proposal.summary).toContain("优先考察东侧");
+    expect(proposal.intentTargetAggregate?.label).toBe("东侧");
+    expect(proposal.candidateOptions?.length ?? 0).toBeGreaterThan(0);
+    const recommended = proposal.candidateOptions?.[0];
+    const recommendedOperation = proposal.operations?.find((item) => recommended?.operationIds.includes(item.operation.id))?.operation;
+    const recommendedCol = recommendedOperation?.kind === "move" ? recommendedOperation.after.col : recommendedOperation?.kind === "add" ? recommendedOperation.placement.col : -1;
+    expect(recommendedCol).toBeGreaterThanOrEqual(3);
   });
 });

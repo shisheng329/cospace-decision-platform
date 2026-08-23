@@ -35,7 +35,7 @@ export type DecisionIntent = {
 
 export type DecisionEvidenceCatalogItem = {
   evidenceId: string;
-  kind: "score" | "dimension" | "indicator" | "analysis" | "selection" | "constraint";
+  kind: "score" | "dimension" | "indicator" | "analysis" | "selection" | "constraint" | "definition";
   label: string;
   value?: string | number | null;
   unit?: string;
@@ -57,12 +57,19 @@ export type DecisionSemanticMetricItem = {
   valueBasis: "raw" | "score" | "analysis" | "geometry";
   objectiveKind: "maximize" | "minimize" | "toward-target" | "within-range" | "score-optimize";
   planningSupport: "actionable" | "composite" | "analyze-only";
+  verifiedDefinition: string;
+  verifiedCalculationBasis: string;
+  formulaId?: string;
+  formulaVersion?: string;
+  precisionBoundary: string;
+  definitionEvidenceId: string;
 };
 
 export type DecisionAssistantSemanticContext = {
   locale: AssistantLocale;
   projectName: string;
   designName?: string;
+  placementCapacity: number;
   selection?: {
     displayCode: string;
     name: string;
@@ -112,7 +119,7 @@ export type DecisionConversationMessage = {
   turnId: string;
   role: "user" | "assistant";
   content: string;
-  source?: "provider" | "planner_outcome";
+  source?: "provider" | "local_deterministic" | "planner_outcome";
 };
 
 export type DecisionAssistantTimelineEntry = {
@@ -125,8 +132,12 @@ export type DecisionAssistantTimelineEntry = {
   requestId?: string;
   recoveryOfRequestId?: string;
   candidateId?: string;
-  source?: "provider" | "planner_outcome";
+  source?: "provider" | "local_deterministic" | "planner_outcome";
   providerResponse?: AssistantDecisionResponse;
+  contextFingerprint?: string;
+  durationMs?: number;
+  failureCode?: string;
+  recoverability?: string;
 };
 
 export type DecisionAssistantRequestEnvelope = {

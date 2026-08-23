@@ -9,6 +9,8 @@ import { buildDecisionAssistantSemanticContext } from "@/engines/decision-engine
 import { LocalDecisionLanguageInterpreter } from "@/engines/decision-engine/local-language-interpreter";
 import { assistantRequestFixture } from "./fixtures/decision-assistant";
 import { decisionContextFixture as context } from "./fixtures/decision-context";
+import { routeLocalConversationTurn } from "@/engines/decision-engine/conversation-router";
+import { parseDecisionAssistantRequest } from "@/engines/decision-engine/assistant-schema";
 
 describe("decision engine", () => {
   it("uses canonical serialization and async SHA-256 consistently", async () => {
@@ -151,9 +153,76 @@ describe("decision engine", () => {
       expect.objectContaining({ metricId: "public-open-space-ratio", objectiveKind: "toward-target", valueBasis: "raw" })
     ]));
     const semanticContext = buildDecisionAssistantSemanticContext({ project, context: result.context, locale: "zh" });
+    expect(semanticContext.placementCapacity).toBe(project.grid.rows * project.grid.cols);
+    expect(() => parseDecisionAssistantRequest({
+      projectId: project.id,
+      workingRevisionId: "revision-test",
+      contextFingerprint: result.contextFingerprint,
+      turnId: "assistant-turn-real-project",
+      requestId: "assistant-request-real-project",
+      message: "请帮我优化服务可达性，不要移动、删除或旋转任何景观单元，也不要新增景观单元。",
+      recentConversation: [],
+      semanticContext
+    })).not.toThrow();
     expect(semanticContext.metricCatalog).toEqual(expect.arrayContaining([
-      expect.objectContaining({ metricId: "public-open-space-ratio", aliases: expect.arrayContaining(["公共空间比例"]) })
+      expect.objectContaining({ metricId: "public-open-space-ratio", aliases: expect.arrayContaining(["公共空间比例"]), verifiedCalculationBasis: expect.any(String), definitionEvidenceId: "ev_definition_public-open-space-ratio" })
     ]));
+    expect(semanticContext.metricCatalog.filter((metric) => metric.formulaId)).toHaveLength(12);
+    const grounded = routeLocalConversationTurn({ message: "视觉通透性是怎么计算的？", semanticContext });
+    expect(grounded).toMatchObject({ resolved: true, response: { type: "answer", evidenceRefs: expect.arrayContaining(["ev_definition_visual-permeability"]) } });
+    if (!grounded.resolved) throw new Error("grounded route missing");
+    expect(grounded.response.message).toContain("72条射线");
+  });
+
+  it("does not hijack change or trade-off questions into repeated metric definitions", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    const result = await buildDecisionContext({ project, placedUnits: [], workingRevisionId: "revision-route-change" });
+    const semanticContext = buildDecisionAssistantSemanticContext({ project, context: result.context, locale: "zh" });
+
+    const changeAnswer = routeLocalConversationTurn({
+      message: "为什么我提升了视觉通透性但是整体布局方案的综合得分降低了，哪个参数需要提升",
+      semanticContext
+    });
+    expect(changeAnswer).toMatchObject({ resolved: true, turnIntent: "explanation_question" });
+    if (!changeAnswer.resolved) throw new Error("change route missing");
+    expect(changeAnswer.response.message).toContain("加权组合");
+    expect(changeAnswer.response.message).not.toContain("72条射线");
+
+    const firstDefinition = routeLocalConversationTurn({ message: "视觉通透性是怎么计算的？", semanticContext });
+    if (!firstDefinition.resolved) throw new Error("definition route missing");
+    const repeatedAgain = routeLocalConversationTurn({ message: "视觉通透性是怎么计算的？", semanticContext });
+    if (!repeatedAgain.resolved) throw new Error("definition route missing");
+    expect(repeatedAgain.response.message).toContain("与上一次说明相同");
+    expect(repeatedAgain.response.message).not.toContain("72条射线");
+
+    const hijackAttempt = routeLocalConversationTurn({
+      message: "为什么你移动的是正下方即正南方向，但是当前我感觉我的视点位置视线才是真正受阻的，我希望调整我视点处的视觉通透性",
+      semanticContext
+    });
+    expect(hijackAttempt.resolved).toBe(false);
+  });
+
+  it("answers candidate decision questions with local observations before metric definitions", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    const result = await buildDecisionContext({ project, placedUnits: [], workingRevisionId: "revision-route-candidate" });
+    const semanticContext = buildDecisionAssistantSemanticContext({ project, context: result.context, locale: "zh" });
+    const routed = routeLocalConversationTurn({
+      message: "为什么方案 A 更好？",
+      semanticContext,
+      activeCandidate: {
+        options: [{
+          optionId: "option-a", title: "方案 A", recommended: true,
+          primaryGoalLabels: ["改善视觉通透性"], overallScoreDelta: -1.2,
+          observations: [{ metricId: "visual-permeability", label: "视觉通透性", before: 16.5, after: 18.4, delta: 1.9, unit: "分" }]
+        }]
+      }
+    });
+    expect(routed).toMatchObject({ resolved: true, turnIntent: "explanation_question" });
+    if (!routed.resolved) throw new Error("candidate route missing");
+    expect(routed.response.message).toContain("方案 A");
+    expect(routed.response.message).toContain("16.5");
+    expect(routed.response.message).toContain("18.4");
+    expect(routed.response.message).not.toContain("72条射线");
   });
 
   it("fails closed when Web Crypto is unavailable", async () => {
@@ -170,6 +239,20 @@ describe("decision engine", () => {
     await expect(interpreter.interpret(assistantRequestFixture({ message: "帮我改善绿化" }), signal)).resolves.toMatchObject({
       type: "intent",
       intent: { mode: "optimize", goals: [expect.objectContaining({ metricId: "green-ratio" })] }
+    });
+    const protectedLandscape = await interpreter.interpret(assistantRequestFixture({
+      message: "帮我改善绿化，不要动任何景观单元",
+      semanticContext: {
+        ...assistantRequestFixture().semanticContext,
+        references: [
+          { displayCode: "A3", name: "学习与活动空间", category: "building" },
+          { displayCode: "G1", name: "绿地", category: "landscape" }
+        ]
+      }
+    }), signal);
+    expect(protectedLandscape).toMatchObject({
+      type: "intent",
+      intent: { protectedDisplayCodes: ["G1"] }
     });
   });
 });

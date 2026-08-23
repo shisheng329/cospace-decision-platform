@@ -95,7 +95,7 @@ type ThreeRuntime = {
   resizeFrameId?: number;
   syncToken: number;
   disposed: boolean;
-  updatePerformance: (snapshot: PerformanceSnapshot) => void;
+  updatePerformance?: (snapshot: PerformanceSnapshot) => void;
 };
 
 export const studioThreeConfig = {
@@ -334,7 +334,7 @@ function renderNow(runtime: ThreeRuntime, reason: string, isRendering = false) {
   runtime.renderer.render(runtime.scene, runtime.camera);
   runtime.renderTicks += 1;
   runtime.frameTimes.push(performance.now());
-  runtime.updatePerformance(makePerformanceSnapshot(runtime, reason, isRendering));
+  if (runtime.updatePerformance) runtime.updatePerformance(makePerformanceSnapshot(runtime, reason, isRendering));
 }
 
 function requestRender(runtime: ThreeRuntime, reason: string) {
@@ -345,9 +345,11 @@ function requestRender(runtime: ThreeRuntime, reason: string) {
     if (runtime.idleTimerId) {
       window.clearTimeout(runtime.idleTimerId);
     }
-    runtime.idleTimerId = window.setTimeout(() => {
-      runtime.updatePerformance(makePerformanceSnapshot(runtime, "idle", false));
-    }, 180);
+    if (runtime.updatePerformance) {
+      runtime.idleTimerId = window.setTimeout(() => {
+        runtime.updatePerformance?.(makePerformanceSnapshot(runtime, "idle", false));
+      }, 180);
+    }
   });
 }
 
@@ -360,7 +362,7 @@ function runDampingFrames(runtime: ThreeRuntime, reason: string) {
     runtime.renderer.render(runtime.scene, runtime.camera);
     runtime.renderTicks += 1;
     runtime.frameTimes.push(performance.now());
-    runtime.updatePerformance(makePerformanceSnapshot(runtime, reason, true));
+    if (runtime.updatePerformance) runtime.updatePerformance(makePerformanceSnapshot(runtime, reason, true));
     framesLeft -= 1;
     if (changed && framesLeft > 0) {
       runtime.dampingFrameId = window.requestAnimationFrame(step);
@@ -491,7 +493,7 @@ function updateLightingForGrid(runtime: ThreeRuntime, grid: { rows: number; cols
 function createRuntime(
   host: HTMLDivElement,
   grid: { rows: number; cols: number; cellSizeM?: number },
-  updatePerformance: (snapshot: PerformanceSnapshot) => void,
+  updatePerformance: ((snapshot: PerformanceSnapshot) => void) | undefined,
   cameraAzimuthDeg = 45,
   cameraProjection: ThreeCameraProjection = "perspective"
 ): ThreeRuntime {
@@ -759,7 +761,7 @@ export function ThreeModelCanvas({
     if (!host) return;
     let runtime: ThreeRuntime;
     try {
-      runtime = createRuntime(host, initialGridRef.current, setPerformance, initialCameraAzimuthRef.current, initialCameraProjectionRef.current);
+      runtime = createRuntime(host, initialGridRef.current, debugAvailable ? setPerformance : undefined, initialCameraAzimuthRef.current, initialCameraProjectionRef.current);
     } catch {
       onWebglUnavailable?.();
       return;
@@ -769,7 +771,7 @@ export function ThreeModelCanvas({
       disposeRuntime(runtime);
       runtimeRef.current = undefined;
     };
-  }, [onWebglUnavailable]);
+  }, [debugAvailable, onWebglUnavailable]);
 
   useEffect(() => {
     const runtime = runtimeRef.current;

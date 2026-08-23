@@ -1,0 +1,40 @@
+# Design
+
+## Architecture
+
+`domain/study.ts` owns the Study contracts. `features/study/` owns browser session state, active-time accounting, IndexedDB delivery, baseline/session controls, and instrumentation helpers. `app/api/study/` owns the localhost boundary. `repositories/study/` owns append-only files, snapshots, deduplication, server sequencing, and CSV derivation.
+
+Studio stores and components emit semantic events through one inert-by-default recorder. They never write files. Existing repositories and deterministic layout/Candidate authorities remain unchanged.
+
+## Persistence
+
+The server creates a safe session directory under `COSPACE_STUDY_DATA_DIR`. Events are accepted in bounded batches, deduplicated by event ID, assigned a monotonically increasing persistence sequence, and appended to `events.jsonl`. Interaction chronology is derived from session elapsed time and ID lineage, not storage adjacency. Browser events remain in IndexedDB until acknowledged. Snapshot and report failures cannot alter formal layout state.
+
+## Timing and evidence
+
+Each browser run owns a persistent ordinal and a client sequence. Foreground-active session and stage timers use `performance.now()` and pause on blur or hidden visibility. Session time is globally monotonic across stages and refreshes; only stage time resets. Evidence and Candidate Preview use identified open/close lifecycles; reports derive engaged Evidence views from at least 2,000 ms of active viewing.
+
+## Stage transition barrier
+
+Stage changes temporarily lock layout mutation, close active view lifecycles, cancel an in-flight Assistant request, wait for the working Revision and evaluation to reach a terminal state, then capture one authoritative Revision. The snapshot and `stage.ended` event share a transition, snapshot, and Revision identity. Failure keeps the user in the original stage and remains retryable.
+
+## Lineage
+
+Assistant request and Candidate events retain current domain identifiers. Candidate acceptance records affected placement IDs, transaction and resulting Revision. Later user-sourced layout transactions derive general post-AI and Candidate-object revision events independently of UI stage.
+
+## Grounded explanations
+
+A versioned Metric Explanation Catalog is derived from the platform's scoring and simulation rules. Metric-definition and calculation questions use a deterministic local route. Candidate explanations may report verified operations and recomputed before/after/delta values, but do not invent unverified causal mechanisms. Data completeness (`quality`) and grounding-policy compliance (`studyIntegrity`) are reported separately.
+
+## Assistant behavioral hardening
+
+The formative protocol depends on the assistant behaving predictably in four observable ways, each covered by code and tests:
+
+1. **Explanation routing.** Bare "为什么/为何" questions are answered from the explanation catalog and are never hijacked into metric-definition answers; repeated identical definition questions return a deterministic "same as before" variant instead of silently duplicating text.
+2. **Region fidelity.** Unit-type/name/display-code anchors in the user's request are represented as `spaceUnitReferences`/`referencedDisplayCodes`, never collapsed into a generic region; explicit display codes are never omitted; region-scoped rotates only touch units anchored inside the named region.
+3. **Full-canvas grounded search.** Candidate generation enumerates the whole canvas (all legal cells × all available units) up to a bounded pool, pre-ranks heuristically, then spends a strict evaluation budget with an early exit once several genuinely distinct eligible alternatives exist. The recommended option must genuinely satisfy the request — repetition of a prior plan is still allowed and flagged as such when nothing else qualifies.
+4. **Weak-region priority and transparency.** When the user names no region, the analysis grid is subdivided into the same geometric bands the assistant understands (8 directions + central) and the band where the driving metric currently performs worst becomes a *soft* search bias: enumeration stays global, only the evaluation order changes. The chosen band and the data behind it are stated in the proposal summary and in the zero-option planner outcome; if nothing satisfies the goal, the reply invites the user to name a preferred region. An explicit region always remains a hard anchor.
+
+## Safety
+
+Study APIs require the feature flag, localhost Host, same-origin requests, strict IDs, bounded bodies, and server-generated directories. Reproducibility hashes are SHA-256 digests of canonical baseline and static prompt-template content; raw prompts and secrets are excluded.

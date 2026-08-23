@@ -15,7 +15,7 @@ import type { PlacedSpaceUnit } from "@/domain/types";
 import { getPlacedGridCells, getRectFootprintCells, rotatePlacementAroundCenter } from "@/engines/grid-edit-engine";
 import { canonicalSerialize, fingerprintDecisionContext, fingerprintLayout, sha256Fingerprint } from "./fingerprint";
 import { analyzeDecisionFeasibility, groundDecisionIntent } from "./goal-grounder";
-import { resolveDecisionIntentTarget, type IntentTargetResolution } from "./intent-target";
+import { buildIntentTargetAggregate, resolveDecisionIntentTarget, selectWeakRegionForMetric, type IntentTargetResolution, type WeakRegionBias } from "./intent-target";
 import type { DecisionFeasibility } from "./goal-grounder";
 import { metricCatalogEntry } from "./metric-catalog";
 import { parseDecisionProposal } from "./schema";
@@ -123,9 +123,11 @@ async function addCandidates(context: DecisionContext, goalSet: GroundedGoalSet,
   const metricId = primaryMetric(goalSet);
   const cells = sortedLegalCells(context);
   const targetSet = targetKeys(target);
+  // Enumerate across every available unit instead of truncating to the first
+  // six, so non-region requests consider the full canvas and region requests
+  // consider every unit that fits the region.
   const units = [...context.availableSpaceUnits]
-    .sort((left, right) => unitMetricPreference(right, metricId) - unitMetricPreference(left, metricId) || left.id.localeCompare(right.id))
-    .slice(0, 6);
+    .sort((left, right) => unitMetricPreference(right, metricId) - unitMetricPreference(left, metricId) || left.id.localeCompare(right.id));
   const results: StrategyCandidate[] = [];
   for (const unit of units) {
     for (const cell of cells) {
@@ -147,7 +149,6 @@ async function addCandidates(context: DecisionContext, goalSet: GroundedGoalSet,
         }],
         stableKey: `add:${unit.id}:${cell.row}:${cell.col}`
       });
-      if (results.length >= 12) return results;
     }
   }
   return results;
@@ -191,20 +192,24 @@ async function moveCandidates(context: DecisionContext, intent: DecisionIntent, 
         }],
         stableKey: `move:${source.id}:${cell.row}:${cell.col}`
       });
-      if (results.length >= 12) return results;
     }
   }
   return results;
 }
 
-async function rotateCandidates(context: DecisionContext, intent: DecisionIntent, goalSet: GroundedGoalSet, seed: string) {
+async function rotateCandidates(context: DecisionContext, intent: DecisionIntent, goalSet: GroundedGoalSet, seed: string, target?: TargetRegionSnapshot) {
   if (!goalSet.allowedOperations.includes("rotate")) return [];
   const explicitCode = intent.referencedDisplayCodes[0];
   const protectedCodes = new Set(goalSet.protectedDisplayCodes);
+  const targetSet = targetKeys(target);
   const results: StrategyCandidate[] = [];
   for (const source of context.placements
     .filter((placement) => !placement.locked && (!placement.displayCode || !protectedCodes.has(placement.displayCode)))
     .filter((placement) => !explicitCode || placement.displayCode === explicitCode)
+    // Region-scoped goals must only rotate units anchored inside the region.
+    // Rotating an unrelated unit elsewhere reads as the assistant ignoring the
+    // user's spatial intent even when the numbers improve.
+    .filter((placement) => targetSet.size === 0 || placement.footprint.some((cell) => targetSet.has(cellKey(cell.row, cell.col))))
     .sort((left, right) => (left.displayCode ?? left.id).localeCompare(right.displayCode ?? right.id))) {
     const unit = context.availableSpaceUnits.find((candidate) => candidate.id === source.spaceUnitId);
     if (!unit?.rotatable) continue;
@@ -226,7 +231,7 @@ async function rotateCandidates(context: DecisionContext, intent: DecisionIntent
       stableKey: `rotate:${source.id}:${after.rotationDeg}`
     });
   }
-  return results.slice(0, 6);
+  return results;
 }
 
 async function removeCandidates(context: DecisionContext, intent: DecisionIntent, goalSet: GroundedGoalSet, seed: string) {
@@ -409,14 +414,75 @@ function semanticAlternativeKey(plan: EvaluatedPlan) {
   return `${operation.kind}:${operation.before.id}`;
 }
 
+const FULL_SEARCH_POOL_LIMIT = 480;
+const EVALUATION_COUNT_BUDGET = 24;
+const EARLY_EXIT_MIN_EVALUATIONS = 6;
+const PLANNING_EVALUATION_BUDGET_MS = 12_000;
+
+function preRankSearchCandidates(
+  candidates: StrategyCandidate[],
+  context: DecisionContext,
+  goalSet: GroundedGoalSet,
+  target?: TargetRegionSnapshot,
+  weakRegion?: WeakRegionBias
+): StrategyCandidate[] {
+  const metricId = primaryMetric(goalSet);
+  const regionSet = targetKeys(target);
+  // When the user did not name a region, a data-driven weak band re-orders the
+  // evaluation budget only; explicit region requests keep their hard anchor.
+  const weakSet = regionSet.size === 0
+    ? new Set((weakRegion?.snapshot.cells ?? []).map((cell) => cellKey(cell.row, cell.col)))
+    : new Set<string>();
+  const rank = (candidate: StrategyCandidate) => {
+    let score = 0;
+    for (const operation of candidate.operations) {
+      if (operation.kind === "add") {
+        if (regionSet.has(cellKey(operation.placement.row, operation.placement.col))) score += 8;
+        else if (weakSet.has(cellKey(operation.placement.row, operation.placement.col))) score += 5;
+        const unit = context.availableSpaceUnits.find((item) => item.id === operation.placement.spaceUnitId);
+        if (unit) score += unitMetricPreference(unit, metricId) * 2;
+      } else if (operation.kind === "move") {
+        if (regionSet.has(cellKey(operation.after.row, operation.after.col))) score += 8;
+        else if (weakSet.has(cellKey(operation.after.row, operation.after.col))) score += 5;
+        const unit = context.availableSpaceUnits.find((item) => item.id === operation.before.spaceUnitId);
+        if (unit) score += unitMetricPreference(unit, metricId) * 2;
+      } else if (operation.kind === "rotate") {
+        const unit = context.availableSpaceUnits.find((item) => item.id === operation.before.spaceUnitId);
+        if (unit) score += unitMetricPreference(unit, metricId) * 2;
+        const sourcePlacement = context.placements.find((item) => item.id === operation.before.id);
+        if (regionSet.size > 0 && sourcePlacement?.footprint.some((cell) => regionSet.has(cellKey(cell.row, cell.col)))) score += 6;
+        else if (regionSet.size === 0 && sourcePlacement?.footprint.some((cell) => weakSet.has(cellKey(cell.row, cell.col)))) score += 3;
+      }
+    }
+    return score;
+  };
+  return [...candidates].sort((left, right) => rank(right) - rank(left) || left.stableKey.localeCompare(right.stableKey));
+}
+
 function materializeOptions(plans: EvaluatedPlan[], evaluationRevisionId: string, evaluationContextFingerprint: string) {
+  // Prefer genuinely distinct alternatives first so three options do not all
+  // rotate the same unit; repetition remains possible when nothing else
+  // satisfies the request.
+  const selected: EvaluatedPlan[] = [];
+  const usedKeys = new Set<string>();
+  for (const plan of plans) {
+    if (selected.length >= 3) break;
+    const key = semanticAlternativeKey(plan);
+    if (key && usedKeys.has(key)) continue;
+    selected.push(plan);
+    if (key) usedKeys.add(key);
+  }
+  for (const plan of plans) {
+    if (selected.length >= 3) break;
+    if (!selected.includes(plan)) selected.push(plan);
+  }
   const operations: ProposedOperation[] = [];
   const alternativeCounts = new Map<string, number>();
-  plans.slice(0, 3).forEach((plan) => {
+  selected.forEach((plan) => {
     const key = semanticAlternativeKey(plan);
     if (key) alternativeCounts.set(key, (alternativeCounts.get(key) ?? 0) + 1);
   });
-  const options: CandidateOption[] = plans.slice(0, 3).map((plan, index) => {
+  const options: CandidateOption[] = selected.map((plan, index) => {
     const suffix = `option-${index + 1}`;
     const cloned = plan.proposed.map((proposed) => {
       const operation = cloneOperationId(proposed.operation, suffix);
@@ -498,32 +564,60 @@ export async function generateGroundedDecisionProposal(input: {
   }
 
   let materialized = { operations: [] as ProposedOperation[], options: [] as CandidateOption[] };
+  // Data-driven weak-region bias for requests that did not name a region and
+  // are not explicit removals: it only re-orders the evaluation budget and is
+  // reported transparently in the summary, never as a hard anchor.
+  const planningMetricId = primaryMetric(goalSet);
+  const planningGoal = [...goalSet.primaryGoals, ...goalSet.secondaryGoals].find((goal) => goal.metricId === planningMetricId);
+  const weakRegion = !targetResolution.region && !targetResolution.clarification && intent.mode !== "remove" && planningMetricId && planningGoal
+    ? selectWeakRegionForMetric(context, planningMetricId, planningGoal.direction, metricCatalogEntry(context.metricCatalog, planningMetricId)?.businessName.zh)
+    : undefined;
   if (feasibility.feasible && !targetResolution.clarification) {
     const seed = canonicalSerialize({ intent, goalSetId: goalSet.goalSetId });
     const groups = {
-      add: (await addCandidates(context, goalSet, seed, targetResolution.region)).slice(0, 6),
-      move: (await moveCandidates(context, intent, goalSet, seed, targetResolution.region)).slice(0, 6),
-      rotate: (await rotateCandidates(context, intent, goalSet, seed)).slice(0, 6),
+      add: await addCandidates(context, goalSet, seed, targetResolution.region),
+      move: await moveCandidates(context, intent, goalSet, seed, targetResolution.region),
+      rotate: await rotateCandidates(context, intent, goalSet, seed, targetResolution.region),
       remove: await removeCandidates(context, intent, goalSet, seed)
     };
-    const generated = interleaveStrategyCandidates(groups, {
+    // Full-canvas enumeration is cheap; the expensive step is evaluation, so
+    // pre-rank the whole pool heuristically before spending the evaluation
+    // budget and keep the best plan found when the budget is exhausted.
+    const enumerated = interleaveStrategyCandidates(groups, {
       ...goalSet,
       allowedOperations: goalSet.allowedOperations.filter((operation) => feasibility.allowedStrategies.includes(operation))
-    }, 8);
+    }, FULL_SEARCH_POOL_LIMIT);
+    const preRanked = preRankSearchCandidates(enumerated, context, goalSet, targetResolution.region, weakRegion);
     const singles: EvaluatedPlan[] = [];
-    for (const candidate of generated) {
+    const deadline = performance.now() + PLANNING_EVALUATION_BUDGET_MS;
+    const distinctEligibleKeys = new Set<string>();
+    let evaluatedCount = 0;
+    for (const candidate of preRanked) {
       if (request.signal.aborted) throw new DOMException("Decision generation cancelled", "AbortError");
+      if (evaluatedCount >= EVALUATION_COUNT_BUDGET || performance.now() > deadline) break;
       const evaluation = await evaluate(request, candidate, targetResolution.region);
-      if (evaluation.valid) singles.push(evaluatedPlan(candidate, evaluation, goalSet, context));
+      evaluatedCount += 1;
+      if (!evaluation.valid) continue;
+      const plan = evaluatedPlan(candidate, evaluation, goalSet, context);
+      singles.push(plan);
+      if (plan.recommendationEligible) {
+        const key = semanticAlternativeKey(plan);
+        if (key) distinctEligibleKeys.add(key);
+      }
+      // Keep the common case fast: once a few genuinely distinct eligible
+      // options exist the search stops; when they do not, the full pool keeps
+      // being searched up to the budget so a real improvement is not missed.
+      if (evaluatedCount >= EARLY_EXIT_MIN_EVALUATIONS && distinctEligibleKeys.size >= 3) break;
     }
     singles.sort(comparePlans);
     const acceptedSingles = singles.filter((plan) => plan.recommendationEligible);
     let ranked = acceptedSingles;
-    if (acceptedSingles.length === 0) {
+    if (acceptedSingles.length === 0 && performance.now() < deadline) {
       const pairs: EvaluatedPlan[] = [];
-      const pairSources = singles.slice(0, 6);
+      const pairSources = singles.slice(0, 8);
       for (let leftIndex = 0; leftIndex < pairSources.length && pairs.length < 4; leftIndex += 1) {
         for (let rightIndex = leftIndex + 1; rightIndex < pairSources.length && pairs.length < 4; rightIndex += 1) {
+          if (performance.now() > deadline) break;
           const left = pairSources[leftIndex];
           const right = pairSources[rightIndex];
           if (!left || !right || planConflicts(left, right)) continue;
@@ -561,6 +655,8 @@ export async function generateGroundedDecisionProposal(input: {
     issues
   };
   const proposalId = `decision-proposal-${(await sha256Fingerprint(proposalBody)).slice(0, 20)}`;
+  const weakRegionReason = weakRegion?.reason;
+  const weakRegionAggregate = weakRegion && !targetResolution.aggregate ? buildIntentTargetAggregate(context, weakRegion.snapshot) : undefined;
   const proposal: DecisionProposal = {
     proposalId,
     projectId: context.projectId,
@@ -569,7 +665,9 @@ export async function generateGroundedDecisionProposal(input: {
     baseLayoutFingerprint: layoutFingerprint,
     baseContextFingerprint: contextFingerprint,
     userRequirement: sourceRequirement,
-    summary: materialized.options.length > 0 ? `已生成 ${materialized.options.length} 个可比较方案。` : "当前目标尚未形成可执行方案。",
+    summary: materialized.options.length > 0
+      ? `已生成 ${materialized.options.length} 个可比较方案。${weakRegionReason ? ` ${weakRegionReason}` : ""}`
+      : `当前目标尚未形成可执行方案。${weakRegionReason ? ` ${weakRegionReason}` : ""}`,
     rationale: materialized.options.length > 0 ? "方案按主要目标、次要目标、安全影响和稳定顺序排列。" : unresolvedConstraints[0] ?? "当前目标仅支持分析说明。",
     expectedImpacts: materialized.operations.map((operation) => operation.expectedImpact),
     warnings: [],
@@ -579,7 +677,7 @@ export async function generateGroundedDecisionProposal(input: {
     operations: materialized.operations,
     groundedGoalSet: goalSet,
     candidateOptions: materialized.options,
-    intentTargetAggregate: targetResolution.aggregate,
+    intentTargetAggregate: targetResolution.aggregate ?? weakRegionAggregate,
     schemaVersion: "1.3.0",
     requestBaseline: {
       contextFingerprint,

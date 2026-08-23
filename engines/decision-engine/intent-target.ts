@@ -153,6 +153,67 @@ export function resolveIntentTarget(context: DecisionContext, requirement: strin
   return { cells: [] };
 }
 
+export type WeakRegionBias = {
+  snapshot: TargetRegionSnapshot;
+  reason: string;
+};
+
+const BAND_DIRECTIONS: CardinalDirection[] = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"];
+
+/**
+ * Data-driven weak-region selection for requests that did not name a region.
+ * The analysis grid is subdivided into the same geometric bands the assistant
+ * already understands (八方位 + 中央区域), and the band where the requested
+ * metric currently performs worst is returned as a soft search bias. This is
+ * NOT a hard region anchor: candidate generation still enumerates the whole
+ * canvas, the weak band only re-orders the evaluation budget.
+ */
+export function selectWeakRegionForMetric(
+  context: DecisionContext,
+  metricId: string,
+  direction: "increase" | "decrease" | "preserve" | "assess",
+  metricLabel?: string
+): WeakRegionBias | undefined {
+  const analysis = context.analysisResults.find((result) => result.layerId === metricId);
+  if (!analysis || (analysis.cells?.length ?? 0) === 0) return undefined;
+  const surfaces = stableCells(context.grid.surfaces.filter((cell) => cell.surface !== "outside").map(({ row, col }) => ({ row, col })));
+  if (surfaces.length === 0) return undefined;
+  const bands: Array<{ snapshot: TargetRegionSnapshot }> = BAND_DIRECTIONS.map((bandDirection) => ({
+    snapshot: {
+      targetType: "direction",
+      label: cardinalDirectionLabel(bandDirection),
+      source: "geometry",
+      cells: directionCells(surfaces, bandDirection, context.grid.northAngleDeg)
+    }
+  }));
+  bands.push({ snapshot: { targetType: "central", label: "中央区域", source: "geometry", cells: centralCells(surfaces) } });
+  const stats = bands
+    .map(({ snapshot }) => {
+      const keys = new Set(snapshot.cells.map((cell) => cellKey(cell.row, cell.col)));
+      const values = (analysis.cells ?? []).filter((cell) => keys.has(cellKey(cell.row, cell.col))).map((cell) => cell.value);
+      return { snapshot, average: values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null };
+    })
+    .filter((item): item is { snapshot: TargetRegionSnapshot; average: number } => item.average !== null);
+  if (stats.length < 2) return undefined;
+  const spread = Math.max(...stats.map((item) => item.average)) - Math.min(...stats.map((item) => item.average));
+  if (spread < 1e-6) return undefined;
+  const weakest = [...stats].sort((left, right) =>
+    (left.average - right.average) * (direction === "decrease" ? -1 : 1)
+    || left.snapshot.label.localeCompare(right.snapshot.label))[0];
+  const globalValue = analysis.aggregate?.value ?? null;
+  const unit = analysis.aggregate?.unit ?? "";
+  const label = metricLabel ?? metricId;
+  const below = globalValue !== null && weakest.average < globalValue - 1e-9;
+  const above = globalValue !== null && weakest.average > globalValue + 1e-9;
+  const tendency = below ? "偏低" : above ? "偏高" : direction === "decrease" ? "偏高" : "偏低";
+  const relation = below ? "低于" : above ? "高于" : "接近";
+  const gapText = globalValue !== null
+    ? `区域均值 ${weakest.average.toFixed(1)}${unit}，${relation}全场均值 ${globalValue.toFixed(1)}${unit}`
+    : `区域均值 ${weakest.average.toFixed(1)}${unit}`;
+  const reason = `你未指定区域，我按数据优先考察${weakest.snapshot.label}：该区域“${label}”${tendency}（${gapText}），是当前改善空间最大的区域。`;
+  return { snapshot: weakest.snapshot, reason };
+}
+
 export function resolveDecisionIntentTarget(context: DecisionContext, intent: DecisionIntent): IntentTargetResolution {
   const surfaces = stableCells(context.grid.surfaces.filter((cell) => cell.surface !== "outside").map(({ row, col }) => ({ row, col })));
   const validKeys = new Set(surfaces.map((cell) => cellKey(cell.row, cell.col)));

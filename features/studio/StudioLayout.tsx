@@ -16,6 +16,7 @@ import { ViewportContainer } from "./Viewport/ViewportContainer";
 import { VersionHistoryPanel } from "./VersionHistoryPanel";
 import { useStudioStore } from "./studio-store";
 import { useStudioShortcuts } from "./useStudioShortcuts";
+import { closeStudyEvidence, openStudyEvidence } from "@/features/study/study-view-lifecycle";
 
 type RightModuleId = "score" | "assistant" | "versions";
 type SplitSide = "left" | "right";
@@ -223,11 +224,27 @@ export function StudioLayout({ project, onSave, onRestoreDefault }: { project: P
     return constrainStudioSplit((scoreHeight / containerHeight) * 100, containerHeight);
   }, []);
   const toggleRightModule = useCallback((moduleId: RightModuleId) => {
+    const opening = layout.rightCollapsedModules[moduleId];
+    if (moduleId === "score") {
+      if (opening) {
+        openStudyEvidence("score-dashboard", { evidenceKind: "evaluation_panel", evidenceId: "score-dashboard" });
+      } else {
+        void closeStudyEvidence("score-dashboard");
+      }
+    }
     setLayout((current) => {
       const rightCollapsedModules = { ...current.rightCollapsedModules, [moduleId]: !current.rightCollapsedModules[moduleId] };
       return { ...current, rightCollapsedModules };
     });
-  }, []);
+  }, [layout.rightCollapsedModules]);
+  const setLayersCollapsed = useCallback((collapsed: boolean) => {
+    if (!collapsed) {
+      openStudyEvidence("layer-panel", { evidenceKind: "analysis_panel", evidenceId: "layer-panel" });
+    } else {
+      void closeStudyEvidence("layer-panel");
+    }
+    updateLayout({ layersCollapsed: collapsed });
+  }, [updateLayout]);
   const beginResize = useCallback((side: SplitSide, event: ReactPointerEvent<HTMLButtonElement>, startShare: number, direction: 1 | -1 = 1) => {
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -277,7 +294,7 @@ export function StudioLayout({ project, onSave, onRestoreDefault }: { project: P
         <aside ref={leftSidebarRef} className="flex min-h-0 flex-col border-r border-slate-200 bg-white">
           {layout.unitLibraryCollapsed ? <CollapsedPanelButton label={labels.expandUnits} onClick={() => updateLayout({ unitLibraryCollapsed: false })} /> : <section className="flex min-h-[160px] flex-col overflow-hidden" style={layout.layersCollapsed ? { flex: 1 } : { flex: `0 0 ${layout.leftSplit}%` }}><div className="flex items-center justify-between border-b border-slate-200 bg-white px-3 py-1.5"><span className="text-xs font-bold text-slate-500">{labels.unitLibrary}</span><button type="button" onClick={() => updateLayout({ unitLibraryCollapsed: true })} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold text-slate-500 hover:bg-slate-100"><ChevronDown size={13} /> {labels.collapse}</button></div><div className="min-h-0 flex-1"><UnitLibrary project={project} /></div></section>}
           {!layout.unitLibraryCollapsed && !layout.layersCollapsed ? <HorizontalSplitter label={labels.splitHandle} testId="left-sidebar-resize-units-layers" active={draggingSide === "left"} onPointerDown={(event) => beginResize("left", event, layout.leftSplit)} onKeyDown={(event) => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); resizeByKeyboard("left", event.key === "ArrowUp" ? -2 : 2); } }} /> : null}
-          {layout.layersCollapsed ? <CollapsedPanelButton label={labels.expandLayers} onClick={() => updateLayout({ layersCollapsed: false })} /> : <section className="flex min-h-[160px] flex-1 flex-col overflow-hidden"><div className="flex items-center justify-between border-b border-slate-200 bg-white px-3 py-1.5"><span className="text-xs font-bold text-slate-500">{labels.layerControl}</span><button type="button" onClick={() => updateLayout({ layersCollapsed: true })} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold text-slate-500 hover:bg-slate-100"><ChevronDown size={13} /> {labels.collapse}</button></div><div className="min-h-0 flex-1 overflow-hidden"><LayerPanel project={project} /></div></section>}
+          {layout.layersCollapsed ? <CollapsedPanelButton label={labels.expandLayers} onClick={() => setLayersCollapsed(false)} /> : <section className="flex min-h-[160px] flex-1 flex-col overflow-hidden"><div className="flex items-center justify-between border-b border-slate-200 bg-white px-3 py-1.5"><span className="text-xs font-bold text-slate-500">{labels.layerControl}</span><button type="button" onClick={() => setLayersCollapsed(true)} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold text-slate-500 hover:bg-slate-100"><ChevronDown size={13} /> {labels.collapse}</button></div><div className="min-h-0 flex-1 overflow-hidden"><LayerPanel project={project} /></div></section>}
         </aside>
         <section className="relative min-h-0 overflow-hidden bg-slate-100"><StudioToolbar project={project} onSave={onSave} onResetLayout={resetLayout} /><ViewportContainer project={project} /><SpaceUnitContextMenu project={project} /></section>
         <aside ref={rightRailRef} className="min-h-0 border-l border-slate-200 bg-white" data-testid="right-rail-container">

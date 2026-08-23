@@ -128,7 +128,9 @@ type AssistantState = {
   proposal?: DecisionProposal;
   proposalStatus: "idle" | "calculating" | "ready" | "error";
   proposalError?: string;
+  repeatedCandidateNote?: string;
   interactionStatus: AssistantInteractionStatus;
+  activeRequestIdentity?: { turnId: string; requestId: string; startedAt: string };
   assistantResponse?: AssistantDecisionResponse;
   assistantEvidenceCatalog: DecisionEvidenceCatalogItem[];
   conversation: DecisionConversationMessage[];
@@ -162,7 +164,6 @@ type AssistantState = {
 
 let insightSequence = 0;
 let proposalSequence = 0;
-let assistantTurnSequence = 0;
 let insightController: AbortController | undefined;
 let proposalController: AbortController | undefined;
 const assistantSession = new DecisionAssistantSession(new RemoteDecisionLanguageInterpreter());
@@ -173,8 +174,25 @@ let activeAssistantRequestId: string | undefined;
 let activeAssistantTurn: Omit<FailedAssistantTurn, "failureKey" | "runtimeError" | "recoveryState"> | undefined;
 const terminalAssistantRequestIds = new Set<string>();
 
+let lastMaterializedOptionIds: string[] = [];
+
+export function deriveRepeatedCandidateNote(proposal: DecisionProposal | undefined): string | undefined {
+  if (!proposal || (proposal.candidateOptions?.length ?? 0) === 0) return undefined;
+  const recommendedIds = proposal.candidateOptions?.[0]?.operationIds ?? [];
+  const previous = lastMaterializedOptionIds;
+  lastMaterializedOptionIds = [...recommendedIds];
+  if (previous.length > 0 && previous.length === recommendedIds.length && previous.every((id, index) => id === recommendedIds[index])) {
+    return "与上一次方案相同：该操作在现行约束下仍为最优，你仍可查看或采用。";
+  }
+  return undefined;
+}
+
 function nextRequestId(prefix: string, sequence: number) {
   return `${prefix}-${sequence + 1}`;
+}
+
+function nextUuid(prefix: string) {
+  return `${prefix}-${crypto.randomUUID()}`;
 }
 
 function isAbortError(error: unknown) {
@@ -288,6 +306,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
   proposalStatus: "idle",
   proposalError: undefined,
   interactionStatus: "idle",
+  activeRequestIdentity: undefined,
   assistantResponse: undefined,
   assistantEvidenceCatalog: [],
   conversation: [],
@@ -332,6 +351,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       modelUnavailable: false,
       contextualPrompt: undefined,
       interactionStatus: "idle",
+      activeRequestIdentity: undefined,
       proposal: undefined,
       proposalStatus: "idle",
       proposalError: undefined
@@ -348,8 +368,8 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       candidateId
     }) });
   },
-  clearProposal: () => set({ proposal: undefined, proposalStatus: "idle", proposalError: undefined }),
-  restoreProposal: (proposal) => set({ proposal, proposalStatus: "ready", proposalError: undefined }),
+  clearProposal: () => set({ proposal: undefined, proposalStatus: "idle", proposalError: undefined, repeatedCandidateNote: undefined }),
+  restoreProposal: (proposal) => set({ proposal, proposalStatus: "ready", proposalError: undefined, repeatedCandidateNote: deriveRepeatedCandidateNote(proposal) }),
   cancelAssistantRequest: () => {
     proposalController?.abort();
     proposalController = undefined;
@@ -361,6 +381,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       proposalError: undefined,
       proposal: undefined,
       interactionStatus: "idle",
+      activeRequestIdentity: undefined,
       recoveryState: "idle",
       retainedIntent: undefined,
       retainedIntentBaseline: undefined,
@@ -502,10 +523,11 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
     proposalController?.abort();
     proposalController = new AbortController();
     const controller = proposalController;
-    const requestId = nextRequestId("assistant-request", proposalSequence++);
+    const requestId = nextUuid("assistant-request");
     const requestedAt = new Date().toISOString();
+    const requestStartedAt = performance.now();
     const message = (recovery?.snapshot.message ?? get().proposalInput).trim().slice(0, 2000);
-    const turnId = recovery?.snapshot.turnId ?? nextRequestId("assistant-turn", assistantTurnSequence++);
+    const turnId = recovery?.snapshot.turnId ?? nextUuid("assistant-turn");
     if (!message) {
       set({ interactionStatus: "error", proposalStatus: "error", proposalError: "请描述你想了解或调整的空间问题。" });
       return undefined;
@@ -537,6 +559,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       : get().timeline;
     set({
       interactionStatus: recovery?.mode === "local" ? "planning" : "interpreting",
+      activeRequestIdentity: { turnId, requestId, startedAt: requestedAt },
       proposalStatus: "calculating",
       proposalError: undefined,
       proposal: undefined,
@@ -648,7 +671,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
           turnId: `${turnId}-assistant`,
           role: "assistant",
           content: plannerOutcomeSummary ?? assistantMessage(result.response),
-          source: plannerOutcomeSummary ? "planner_outcome" : "provider"
+          source: plannerOutcomeSummary ? "planner_outcome" : result.responseSource
         }
       );
       if (!markAssistantRequestTerminal(requestId)) return undefined;
@@ -664,7 +687,9 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         proposal: result.proposal,
         proposalStatus: result.proposal ? "ready" : "idle",
         proposalError: undefined,
+        repeatedCandidateNote: deriveRepeatedCandidateNote(result.proposal),
         interactionStatus: "ready",
+        activeRequestIdentity: undefined,
         retainedIntent: result.retainedIntent,
         retainedIntentBaseline: result.retainedIntent ? baseline : undefined,
         retainedIntentRequirement: result.retainedIntent ? message : undefined,
@@ -679,12 +704,17 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
           kind: "assistant",
           role: "assistant",
           content: plannerOutcomeSummary ?? assistantMessage(result.response),
-          source: plannerOutcomeSummary ? "planner_outcome" : "provider",
-          providerResponse: plannerOutcomeSummary ? result.response : undefined,
+          source: plannerOutcomeSummary ? "planner_outcome" : result.responseSource,
+          // Preserve the structured response for every visible assistant turn.
+          // Study logging reads evidence and response type from this field even
+          // when no Candidate/planner summary is produced.
+          providerResponse: result.response,
           createdAt: new Date().toISOString(),
           turnId,
           recoveryOfRequestId: recovery?.snapshot.requestId,
-          requestId
+          requestId,
+          contextFingerprint: bundle.contextFingerprint,
+          durationMs: Math.max(0, performance.now() - requestStartedAt)
         })
       });
       reportAssistantLifecycle("request_success", {
@@ -704,21 +734,23 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       useRuntimeFailureStore.getState().protect(failure.failureKey, true);
       if (!markAssistantRequestTerminal(requestId)) return undefined;
       reportDecisionRuntimeFailure("proposal", classified, { revisionId: activeAssistantTurn?.baseline?.workingRevisionId });
+      const failedSnapshot: FailedAssistantTurn = {
+        turnId,
+        requestId,
+        message,
+        failureKey: failure.failureKey,
+        runtimeError: classified.snapshot(),
+        recoveryState: stale ? "stale" : "failed",
+        baseline: activeAssistantTurn?.baseline
+      };
       set({
         proposal: undefined,
         proposalStatus: "error",
         interactionStatus: "error",
+        activeRequestIdentity: undefined,
         proposalError: classified.safeMessage,
         modelUnavailable: classified.stage === "transport" || classified.stage === "response_decode" || classified.stage === "provider_schema",
-        failedTurn: {
-          turnId,
-          requestId,
-          message,
-          failureKey: failure.failureKey,
-          runtimeError: classified.snapshot(),
-          recoveryState: stale ? "stale" : "failed",
-          baseline: activeAssistantTurn?.baseline
-        },
+        failedTurn: failedSnapshot,
         recoveryState: stale ? "stale" : "failed",
         retainedIntent: undefined,
         retainedIntentBaseline: undefined,
@@ -733,7 +765,10 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
           createdAt: new Date().toISOString(),
           turnId,
           recoveryOfRequestId: recovery?.snapshot.requestId,
-          requestId
+          requestId,
+          durationMs: Math.max(0, performance.now() - requestStartedAt),
+          failureCode: classified.code,
+          recoverability: classified.recoverability
         })
       });
       reportAssistantLifecycle("request_failure", {
@@ -745,6 +780,9 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         recoverability: classified.recoverability,
         recoveryState: stale ? "stale" : "failed"
       });
+      if (!recovery && recoveryActionsForFailure(failedSnapshot).includes("local_fallback")) {
+        return get().requestAssistant(input, { mode: "local", snapshot: failedSnapshot });
+      }
       return undefined;
     } finally {
       if (activeAssistantRequestId === requestId) {
@@ -818,6 +856,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         proposal,
         proposalStatus: "ready",
         proposalError: undefined,
+        repeatedCandidateNote: deriveRepeatedCandidateNote(proposal),
         interactionStatus: "ready",
         retainedIntent: undefined,
         retainedIntentBaseline: undefined,

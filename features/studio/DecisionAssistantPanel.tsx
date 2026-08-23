@@ -11,6 +11,7 @@ import { LocalDeterministicResponseComposer } from "@/engines/decision-engine/re
 import { getPlacementDisplayCode } from "@/engines/placement-code-engine";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { CandidateReview } from "./CandidateReview";
+import { recordStudyEvent, useStudyStore } from "@/features/study/study-store";
 import { recoveryActionsForFailure, useDecisionAssistantStore } from "./decision-assistant-store";
 import { useStudioStore } from "./studio-store";
 import { useRuntimeFailureStore } from "./runtime-failure-store";
@@ -90,6 +91,7 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   const proposal = useDecisionAssistantStore((state) => state.proposal);
   const proposalStatus = useDecisionAssistantStore((state) => state.proposalStatus);
   const proposalError = useDecisionAssistantStore((state) => state.proposalError);
+  const repeatedCandidateNote = useDecisionAssistantStore((state) => state.repeatedCandidateNote);
   const interactionStatus = useDecisionAssistantStore((state) => state.interactionStatus);
   const assistantResponse = useDecisionAssistantStore((state) => state.assistantResponse);
   const assistantEvidenceCatalog = useDecisionAssistantStore((state) => state.assistantEvidenceCatalog);
@@ -120,6 +122,8 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   const previousTimelineLength = useRef(0);
   const timelineWasNearBottom = useRef(true);
   const candidateId = candidate?.id;
+  const studyStage = useStudyStore((state) => state.active?.session.stage);
+  const studyBlocked = studyStage === "introduction" || studyStage === "manual" || studyStage === "completed";
   const activeCandidate = isActiveCandidate(candidate);
   const analysisState = useMemo(() => ({ visibilityProbes, activeProbeId, spatialAnalysisParameters }), [activeProbeId, spatialAnalysisParameters, visibilityProbes]);
   const selectedPlacement = placedUnits.find((placement) => placement.id === selectedPlacedId);
@@ -186,7 +190,10 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
           title: option.title,
           recommended: option.recommended,
           primaryGoalLabels: option.goalSatisfaction.filter((goal) => goal.priority === "primary" && goal.support === "drives-planning" && goal.satisfied).map((goal) => goal.label),
-          overallScoreDelta: option.overallScoreDelta
+          overallScoreDelta: option.overallScoreDelta,
+          observations: option.goalSatisfaction.map((goal) => ({
+            metricId: goal.metricId, label: goal.label, before: goal.before, after: goal.after, delta: goal.delta, unit: goal.unit
+          }))
         }))
       } : undefined,
       locale,
@@ -310,6 +317,14 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
 
   function cancelCurrentAssistantRequest() {
     const lease = activeGateLease.current;
+    const activeRequestIdentity = useDecisionAssistantStore.getState().activeRequestIdentity;
+    void recordStudyEvent("assistant.request_cancelled", {
+      turnId: activeRequestIdentity?.turnId,
+      requestId: activeRequestIdentity?.requestId,
+      reason: "participant_cancelled",
+      proposalStatus,
+      interactionStatus
+    }, workingRevisionId);
     cancelAssistantRequest();
     if (lease) resolveCandidatePlanningTurn(lease, "cancelled");
     activeGateLease.current = undefined;
@@ -358,7 +373,7 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
       {insightStatus === "calculating" ? <div role="status" className="flex items-center gap-1 rounded-md bg-blue-50 px-2 py-1.5 text-[10px] text-blue-700"><LoaderCircle size={12} className="animate-spin" />{chinese ? "正在分析布局" : "Analyzing layout"}</div> : null}
       {insights.length > 0 ? <div className="space-y-2" data-testid="decision-insights">{insights.map((insight) => <article key={insight.insightId} className="mr-6 rounded-lg border border-blue-100 bg-blue-50 p-2" data-insight-severity={insight.severity}><div className="flex items-center gap-1 text-[11px] font-bold text-slate-800"><Lightbulb size={12} />{insight.title}</div><p className="mt-0.5 text-[10px] leading-4 text-slate-700">{insight.description}</p></article>)}</div> : null}
       {timeline.map((entry) => {
-        if (entry.kind === "candidate" || entry.kind === "resumed-candidate") return entry.candidateId === candidateId && (activeCandidate || candidateId !== dismissedCompletionId) ? <div key={entry.entryId}><p className="mr-6 rounded-lg bg-blue-50 px-2.5 py-2 text-[11px] text-blue-900">{entry.content}</p><CandidateReview project={project} proposal={proposal} onDismissCompletion={() => setDismissedCompletionId(candidateId)} /></div> : null;
+        if (entry.kind === "candidate" || entry.kind === "resumed-candidate") return entry.candidateId === candidateId && (activeCandidate || candidateId !== dismissedCompletionId) ? <div key={entry.entryId}><p className="mr-6 rounded-lg bg-blue-50 px-2.5 py-2 text-[11px] text-blue-900">{entry.content}</p>{repeatedCandidateNote ? <p className="mr-6 rounded-lg bg-amber-50 px-2.5 py-2 text-[11px] text-amber-800" data-testid="assistant-repeated-note">{repeatedCandidateNote}</p> : null}<CandidateReview project={project} proposal={proposal} onDismissCompletion={() => setDismissedCompletionId(candidateId)} /></div> : null;
         if (entry.kind === "user") return <div key={entry.entryId} className="ml-8 rounded-lg bg-blue-600 px-2.5 py-2 text-[11px] leading-4 text-white" data-testid="assistant-user-message">{entry.content}</div>;
         if (entry.kind === "error") return <div key={entry.entryId} role="alert" className="mr-6 rounded-lg bg-rose-50 px-2.5 py-2 text-[11px] text-rose-700">{entry.content}</div>;
         if (entry.kind === "assistant" && entry.requestId === latestAssistantRequestId && assistantResponse) return <div key={entry.entryId}><AssistantResponseCard response={assistantResponse} evidence={assistantEvidenceCatalog} onPlan={() => void continuePlanning()} planning={interactionStatus === "planning"} planningLabel={planningContinuation?.ctaLabel} chinese={chinese} />{proposal && proposal.operations.length === 0 ? <CandidateReview project={project} proposal={proposal} /> : null}</div>;
@@ -376,9 +391,10 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
       {newMessageAvailable ? <button type="button" className="mx-auto -mt-8 mb-1 z-20 rounded-full bg-slate-800 px-3 py-1 text-[10px] font-bold text-white shadow" onClick={() => { const element = timelineRef.current; if (element) element.scrollTo({ top: element.scrollHeight, behavior: "smooth" }); timelineWasNearBottom.current = true; setNewMessageAvailable(false); }}>{chinese ? "↓ 新消息" : "↓ New message"}</button> : null}
 
     <div className="sticky bottom-0 z-10 shrink-0 border-t border-slate-200 bg-white p-2.5" data-testid="assistant-composer">
-      <textarea id="decision-requirement" data-testid="decision-requirement" maxLength={2000} value={proposalInput} onChange={(event) => setProposalInput(event.target.value)} placeholder={chinese ? "描述你的想法、问题或希望调整的空间，例如“中央区域有点拥挤，帮我优化一下”" : "Describe an idea, question, or desired spatial change."} className="min-h-16 w-full resize-y select-text rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs outline-none focus:border-blue-400" />
+      {studyBlocked ? <p className="mb-1.5 rounded-md bg-amber-50 px-2 py-1.5 text-[10px] font-semibold text-amber-800">{chinese ? "研究流程当前未进入AI辅助阶段。" : "The study has not entered the AI-assisted stage."}</p> : null}
+      <textarea id="decision-requirement" data-testid="decision-requirement" maxLength={2000} disabled={studyBlocked} value={proposalInput} onChange={(event) => setProposalInput(event.target.value)} placeholder={chinese ? "描述你的想法、问题或希望调整的空间，例如“中央区域有点拥挤，帮我优化一下”" : "Describe an idea, question, or desired spatial change."} className="min-h-16 w-full resize-y select-text rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs outline-none focus:border-blue-400 disabled:bg-slate-100" />
       {composerPrompts.length > 0 ? <div className="mt-1.5 grid grid-cols-1 gap-1" data-testid="assistant-local-examples">{composerPrompts.map((example) => <button key={example} type="button" onClick={() => { setProposalInput(example); document.getElementById("decision-requirement")?.focus(); }} className="truncate rounded-full border border-slate-200 bg-white px-2 py-1 text-left text-[9px] text-slate-600 hover:border-blue-300 hover:text-blue-700">{example}</button>)}</div> : null}
-      <div className="mt-1.5 flex gap-1.5"><button type="button" data-testid="decision-generate" onClick={generate} disabled={busy} className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-blue-600 px-2 py-1.5 text-[11px] font-bold text-white disabled:bg-slate-300">{busy ? <LoaderCircle size={12} className="animate-spin" /> : <Send size={12} />}{busy ? (chinese ? interactionStatus === "planning" ? "正在计算…" : "正在理解…" : interactionStatus === "planning" ? "Planning…" : "Interpreting…") : (chinese ? "发送" : "Send")}</button>{busy ? <button type="button" data-testid="decision-cancel" onClick={cancelCurrentAssistantRequest} className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700"><XCircle size={12} />{chinese ? "取消" : "Cancel"}</button> : null}</div>
+      <div className="mt-1.5 flex gap-1.5"><button type="button" data-testid="decision-generate" onClick={generate} disabled={busy || studyBlocked} className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-blue-600 px-2 py-1.5 text-[11px] font-bold text-white disabled:bg-slate-300">{busy ? <LoaderCircle size={12} className="animate-spin" /> : <Send size={12} />}{busy ? (chinese ? interactionStatus === "planning" ? "正在计算…" : "正在理解…" : interactionStatus === "planning" ? "Planning…" : "Interpreting…") : (chinese ? "发送" : "Send")}</button>{busy ? <button type="button" data-testid="decision-cancel" onClick={cancelCurrentAssistantRequest} className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700"><XCircle size={12} />{chinese ? "取消" : "Cancel"}</button> : null}</div>
     </div>
   </section>;
 }

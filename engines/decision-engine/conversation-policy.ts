@@ -22,9 +22,15 @@ export function appendConversationExchange(
 
 export function plannerOutcomeConversationSummary(proposal: DecisionProposal) {
   if (proposal.operations.length > 0) return undefined;
-  const infeasibleIssue = proposal.issues.find((issue) => issue.issueId === "no-goal-satisfying-option")
-    ?? proposal.issues.find((issue) => issue.kind === "infeasible");
-  if (!infeasibleIssue) return undefined;
+  const infeasible = proposal.issues.filter((issue) => issue.kind === "infeasible");
+  const blockedWithoutGoal = infeasible.some((issue) => issue.issueId === "no-goal-satisfying-option");
+  const specificReasons = [...new Set(
+    infeasible
+      .filter((issue) => issue.issueId !== "no-goal-satisfying-option")
+      .map((issue) => issue.message.trim())
+      .filter(Boolean)
+  )];
+  if (!blockedWithoutGoal && specificReasons.length === 0) return undefined;
   const primaryGoalLabels = [...new Set(
     proposal.groundedGoalSet?.planningCoverage
       .filter((coverage) => coverage.priority === "primary")
@@ -32,7 +38,18 @@ export function plannerOutcomeConversationSummary(proposal: DecisionProposal) {
       .filter(Boolean) ?? []
   )];
   const goals = primaryGoalLabels.length > 0 ? `主要目标：${primaryGoalLabels.join("、")}。` : "";
-  return `本地规划结果：${infeasibleIssue.message.trim()}${goals}`.slice(0, 1000);
+  const reasonText = specificReasons.length > 0 ? `原因：${specificReasons.join("；")}。` : "";
+  // When no region was named and the data-driven weak band was explored, say
+  // so instead of leaving the failure generic; then invite the user to name a
+  // preferred region as the concrete next step.
+  const exploredWeakRegion = !proposal.requestBaseline?.targetRegion && proposal.intentTargetAggregate
+    ? `已优先考察${proposal.intentTargetAggregate.label}。`
+    : "";
+  const regionHint = !proposal.requestBaseline?.targetRegion
+    && !proposal.issues.some((issue) => issue.kind === "clarification" || issue.kind === "region_unavailable")
+    ? "如果你有偏好的区域，也可以先说明最想改善的区域，我会优先在该区域寻找方案。"
+    : "";
+  return `本地规划结果：当前目标尚未形成可执行方案。${exploredWeakRegion}${reasonText}${goals}${regionHint}`.slice(0, 1000);
 }
 
 export function updateDestructiveIntentState(input: {

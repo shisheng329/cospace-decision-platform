@@ -8,6 +8,7 @@ import { useProjectWithUserSpaceUnits } from "@/features/space-units/useProjectW
 import { useStudioStore } from "./studio-store";
 import { StudioLayout } from "./StudioLayout";
 import { claimCandidatePlanningStudioSession, releaseCandidatePlanningStudioSession } from "./candidate-planning-gate";
+import { StudyRuntime } from "@/features/study/StudyRuntime";
 
 const roleOptions: Array<{ value: ParticipantRole; label: { zh: string; en: string } }> = [
   { value: "student", label: { zh: "学生", en: "Student" } },
@@ -189,6 +190,7 @@ export function StudioPage({ project, initialLayoutId }: { project: Project; ini
   return (
     <>
       <StudioLayout project={activeProject} onSave={() => setSaveOpen(true)} onRestoreDefault={restoreDefaultLayout} />
+      <StudyRuntime project={activeProject} />
       {saveOpen ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/30 p-4">
           <div className="w-full max-w-md rounded-lg bg-white p-5 shadow-panel">

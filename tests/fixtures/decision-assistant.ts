@@ -14,6 +14,7 @@ export function assistantRequestFixture(overrides: Partial<DecisionAssistantRequ
       locale: "zh",
       projectName: "D'Twin 学生社区协同决策项目",
       designName: "当前方案",
+      placementCapacity: 234,
       selection: { displayCode: "A3", name: "学习与活动空间", category: "building" },
       references: [{ displayCode: "A3", name: "学习与活动空间", category: "building" }],
       regions: [{ regionId: "central", label: "中央区域", aliases: ["中间"] }],
@@ -36,7 +37,8 @@ export function assistantRequestFixture(overrides: Partial<DecisionAssistantRequ
           aliases: ["空间效率", "拥挤"],
           valueBasis: "score",
           objectiveKind: "score-optimize",
-          planningSupport: "composite"
+          planningSupport: "composite",
+          verifiedDefinition: "空间效率维度评分。", verifiedCalculationBasis: "由下属指标加权。", precisionBoundary: "比较性评分。", definitionEvidenceId: "ev_definition_spatial-efficiency"
         },
         {
           metricId: "green-ratio",
@@ -44,7 +46,8 @@ export function assistantRequestFixture(overrides: Partial<DecisionAssistantRequ
           aliases: ["绿化率", "绿化"],
           valueBasis: "analysis",
           objectiveKind: "maximize",
-          planningSupport: "actionable"
+          planningSupport: "actionable",
+          verifiedDefinition: "场地绿化面积占比。", verifiedCalculationBasis: "按绿化覆盖面积计算。", formulaId: "green_ratio_v2", formulaVersion: "platform_v2", precisionBoundary: "确定性比较估计。", definitionEvidenceId: "ev_definition_green-ratio"
         }
       ],
       capabilityCatalog: [{ capabilityId: "layout-adjustment", label: "布局调整", description: "新增、移动、旋转和明确删除空间单元", supported: true, modes: ["analyze", "optimize", "add", "move", "rotate", "remove"] }],

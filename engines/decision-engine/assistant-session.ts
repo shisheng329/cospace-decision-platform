@@ -27,6 +27,7 @@ export type PlanningContinuation = {
 
 export type DecisionAssistantSessionResult = {
   response: AssistantDecisionResponse;
+  responseSource: "local_deterministic" | "provider";
   proposal?: DecisionProposal;
   retainedIntent?: DecisionIntent;
   planningContinuation?: PlanningContinuation;
@@ -86,6 +87,7 @@ export class DecisionAssistantSession {
   }): Promise<DecisionAssistantSessionResult> {
     const baseline = identityFrom(input.assistantRequest);
     const fastPath = routeLocalConversationTurn({ message: input.assistantRequest.message, semanticContext: input.assistantRequest.semanticContext, activeCandidate: input.activeCandidate });
+    const responseSource = fastPath.resolved ? "local_deterministic" as const : "provider" as const;
     const response = fastPath.resolved
       ? fastPath.response
       : await this.interpreter.interpret(input.assistantRequest, input.plannerRequest.signal);
@@ -97,9 +99,9 @@ export class DecisionAssistantSession {
       userMessage: input.assistantRequest.message,
       response
     });
-    if (response.type !== "intent") return { response, destructiveIntentState };
+    if (response.type !== "intent") return { response, responseSource, destructiveIntentState };
     if (response.intent.mode === "remove" && !hasConfirmedDestructiveIntent(response, destructiveIntentState)) {
-      return { response: destructiveClarification(response), destructiveIntentState };
+      return { response: destructiveClarification(response), responseSource, destructiveIntentState };
     }
     if (!response.executableRequested || response.assumptions.some((assumption) => assumption.requiresConfirmation)) {
       let preparation;
@@ -115,6 +117,7 @@ export class DecisionAssistantSession {
       const partial = actionablePrimary.length > 0 && actionablePrimary.length < primaryCoverage.length;
       return {
         response,
+        responseSource,
         retainedIntent: actionable ? response.intent : undefined,
         planningContinuation: actionable ? {
           continuationId: `planning-${preparation.goalSet.goalSetId}`,
@@ -135,7 +138,7 @@ export class DecisionAssistantSession {
       throw runtimeError(stage, `runtime_${stage}`, baseline, { cause: error });
     }
     if (!sameIdentity(baseline, input.getCurrentIdentity())) throw new DecisionAssistantStaleError();
-    return { response, proposal, destructiveIntentState };
+    return { response, responseSource, proposal, destructiveIntentState };
   }
 
   async planRetainedIntent(input: {

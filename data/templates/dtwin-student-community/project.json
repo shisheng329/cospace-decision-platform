@@ -48,7 +48,7 @@
                    }
                ],
     "projectLimits":  {
-                          "maxPlacedUnits":  80,
+                          "maxPlacedUnits":  234,
                           "enableUnitBuilder":  true,
                           "unitBuilderAllowedRoles":  [
                                                           "owner",

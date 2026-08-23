@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "node scripts/next-runtime-guard.mjs dev",
+    "dev:study": "node scripts/next-runtime-guard.mjs dev:study",
     "build": "node scripts/next-runtime-guard.mjs build",
     "start": "node scripts/next-runtime-guard.mjs start",
     "test": "npm run typecheck && npm run test:unit && npm run test:component",

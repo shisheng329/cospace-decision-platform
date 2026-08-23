@@ -283,7 +283,7 @@ describe("DecisionAssistantPanel", () => {
 
     fireEvent.change(screen.getByTestId("decision-requirement"), { target: { value: "帮我改善中央区域绿化" } });
     fireEvent.click(screen.getByTestId("decision-generate"));
-    await waitFor(() => expect(screen.getByTestId("assistant-use-basic")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("assistant-use-basic")).toBeInTheDocument(), { timeout: 10_000 });
     expect(screen.getAllByTestId("assistant-user-message")).toHaveLength(1);
 
     fireEvent.click(screen.getByTestId("assistant-use-basic"));

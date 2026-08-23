@@ -145,6 +145,53 @@ describe("decision assistant contract", () => {
     });
   });
 
+  it("accepts a verified local explanation in history before the next provider turn", () => {
+    const request = parseDecisionAssistantRequest(assistantRequestFixture({
+      recentConversation: [{
+        turnId: "turn-local-explanation",
+        role: "assistant",
+        source: "local_deterministic",
+        content: "视觉通透性由本地确定性射线分析计算。"
+      }]
+    }));
+    const messages = buildDecisionInterpreterMessages(request);
+    expect(request.recentConversation[0]).toMatchObject({ source: "local_deterministic" });
+    expect(messages[1]?.content).toContain("CoSpace verified local explanation");
+  });
+
+  it("rejects metric answers that provide no evidence reference", () => {
+    const request = assistantRequestFixture();
+    expect(() => validateAssistantDecisionSemantics({
+      type: "answer",
+      message: "当前绿化率为32%。",
+      evidenceRefs: [],
+      claims: []
+    }, request)).toThrow("Decision assistant response references unknown catalog data");
+  });
+
+  it("allows every placed object to be protected up to the current canvas capacity", () => {
+    const references = Array.from({ length: 80 }, (_, index) => ({
+      displayCode: `A${index + 1}`,
+      name: `单元${index + 1}`,
+      category: "building"
+    }));
+    const request = assistantRequestFixture({
+      semanticContext: { ...assistantRequestFixture().semanticContext, placementCapacity: 234, references }
+    });
+    const response = parseAssistantDecisionResponse({
+      type: "intent",
+      message: "保护当前全部单元。",
+      executableRequested: true,
+      evidenceRefs: [], claims: [], assumptions: [],
+      intent: {
+        mode: "optimize", goals: [{ metricId: "green-ratio", direction: "increase", priority: "primary" }],
+        regionIds: [], referencedDisplayCodes: [], protectedDisplayCodes: references.map((item) => item.displayCode),
+        forbiddenOperations: [], preferredOperations: ["move"], spaceUnitReferences: []
+      }
+    });
+    expect(() => validateAssistantDecisionSemantics(response, request)).not.toThrow();
+  });
+
   it("rejects oversized history and unknown request fields", () => {
     const request = assistantRequestFixture({ recentConversation: Array.from({ length: 12 }, (_, index) => ({ turnId: `turn-${index}`, role: index % 2 === 0 ? "user" as const : "assistant" as const, content: "x".repeat(501) })) });
     expect(() => parseDecisionAssistantRequest(request)).toThrow(DecisionAssistantValidationError);
@@ -290,6 +337,71 @@ describe("decision assistant contract", () => {
     } catch (error) {
       expect(error).toBeInstanceOf(DecisionAssistantValidationError);
       expect((error as DecisionAssistantValidationError).issues).toContain("explicit spatial anchor conflicts with model region: southwest");
+    }
+  });
+
+  it("rejects intents that collapse an explicit unit-type anchor into a generic region", () => {
+    const request = parseDecisionAssistantRequest(assistantRequestFixture({ message: "我想改善每个学习与活动空间附近的绿化" }));
+    const response = parseAssistantDecisionResponse({
+      type: "intent", message: "我将优先改善绿化。", executableRequested: true,
+      evidenceRefs: [], claims: [], assumptions: [],
+      intent: {
+        mode: "optimize",
+        goals: [{ metricId: "green-ratio", direction: "increase", priority: "primary", regionId: "central" }],
+        regionIds: ["central"],
+        referencedDisplayCodes: [],
+        protectedDisplayCodes: [],
+        forbiddenOperations: ["remove"],
+        preferredOperations: ["move"],
+        spaceUnitReferences: []
+      }
+    });
+    try {
+      validateAssistantDecisionSemantics(response, request);
+      throw new Error("expected unit-type anchor validation to fail");
+    } catch (error) {
+      expect(error).toBeInstanceOf(DecisionAssistantValidationError);
+      expect((error as DecisionAssistantValidationError).issues.join(" ")).toContain("unit-type anchor collapsed into a generic region");
+    }
+    const referenced = parseAssistantDecisionResponse({
+      type: "intent", message: "我将优先改善绿化。", executableRequested: true,
+      evidenceRefs: [], claims: [], assumptions: [],
+      intent: {
+        mode: "optimize",
+        goals: [{ metricId: "green-ratio", direction: "increase", priority: "primary" }],
+        regionIds: [],
+        referencedDisplayCodes: ["A3"],
+        protectedDisplayCodes: [],
+        forbiddenOperations: ["remove"],
+        preferredOperations: ["move"],
+        spaceUnitReferences: [{ projectCode: "A", name: "学习与活动空间" }]
+      }
+    });
+    expect(() => validateAssistantDecisionSemantics(referenced, request)).not.toThrow();
+  });
+
+  it("rejects intents that omit an explicit display code anchor", () => {
+    const request = parseDecisionAssistantRequest(assistantRequestFixture({ message: "旋转 A3" }));
+    const response = parseAssistantDecisionResponse({
+      type: "intent", message: "我将旋转目标单元。", executableRequested: true,
+      evidenceRefs: [], claims: [], assumptions: [],
+      intent: {
+        mode: "rotate",
+        goals: [],
+        regionIds: [],
+        referencedDisplayCodes: [],
+        protectedDisplayCodes: [],
+        forbiddenOperations: [],
+        preferredOperations: ["rotate"],
+        spaceUnitReferences: []
+      }
+    });
+    try {
+      validateAssistantDecisionSemantics(response, request);
+      throw new Error("expected display code anchor validation to fail");
+    } catch (error) {
+      expect(error).toBeInstanceOf(DecisionAssistantValidationError);
+      expect((error as DecisionAssistantValidationError).issues.join(" ")).toContain("explicit display code anchor omitted: A3");
     }
   });
 });

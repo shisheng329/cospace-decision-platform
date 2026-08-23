@@ -7,6 +7,7 @@ import type {
 import type { DecisionContext } from "@/domain/decision";
 import type { Project } from "@/domain/types";
 import { buildSpatialDirectionReference } from "./spatial-direction";
+import { mergeVerifiedMetricExplanation } from "./metric-explanation-catalog";
 
 const analysisLabels: Record<string, { zh: string; en: string }> = {
   "green-ratio": { zh: "绿化率", en: "Green ratio" },
@@ -96,11 +97,25 @@ export function buildDecisionAssistantSemanticContext(input: {
   });
   if (selectionReference) evidenceCatalog.push({ evidenceId: `ev_selected_${selectionReference.displayCode}`, kind: "selection", label: locale === "zh" ? "当前选中对象" : "Current selection", value: selectionReference.displayCode });
   evidenceCatalog.push({ evidenceId: "ev_constraint_max_units", kind: "constraint", label: locale === "zh" ? "最大放置数量" : "Maximum placed units", value: context.constraints.maxPlacedUnits, unit: locale === "zh" ? "个" : "units" });
+  const verifiedMetricCatalog = context.metricCatalog.map((metric) => mergeVerifiedMetricExplanation({ project, locale, metric }));
+  verifiedMetricCatalog.forEach((metric) => evidenceCatalog.push({
+    evidenceId: metric.definitionEvidenceId,
+    kind: "definition",
+    label: `${metric.label} · ${locale === "zh" ? "已验证定义" : "verified definition"}`,
+    value: metric.verifiedDefinition
+  }));
 
   return {
     locale,
     projectName: localized(project.name, locale),
     designName: input.designName,
+    // Protection is a reference constraint, not a request to add placements. Its
+    // schema bound therefore follows the whole canvas rather than the project's
+    // separate add-operation limit. Membership validation below still ensures
+    // every protected code refers to a placement that actually exists.
+    placementCapacity: context.constraints.allowedCellCount > 0
+      ? context.constraints.allowedCellCount
+      : context.grid.rows * context.grid.cols,
     selection: selectionReference,
     references,
     regions,
@@ -109,14 +124,7 @@ export function buildDecisionAssistantSemanticContext(input: {
     analysis,
     evidenceCatalog,
     capabilityCatalog: buildDecisionCapabilityCatalog(locale),
-    metricCatalog: context.metricCatalog.map((metric) => ({
-      metricId: metric.metricId,
-      label: localized(metric.businessName, locale),
-      aliases: [...metric.aliases],
-      valueBasis: metric.valueBasis,
-      objectiveKind: metric.objectiveKind,
-      planningSupport: metric.planningSupport
-    })),
+    metricCatalog: verifiedMetricCatalog,
     availableSpaceUnits: project.spaceUnits.map((unit) => ({
       projectCode: project.spaceUnitCodeRegistry.codeBySpaceUnitId[unit.id],
       name: localized(unit.name, locale),

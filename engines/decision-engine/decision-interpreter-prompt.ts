@@ -59,6 +59,7 @@ export const DecisionInterpreterPromptV1 = [
   "If a requested capability is unsupported, explain the boundary and, only when the user's underlying goal is clear, offer a safe layout-level translation without pretending the unsupported capability exists.",
   "Treat explicit metric names and aliases as semantic anchors. Never replace an explicitly named metric with a different familiar metric.",
   "Treat explicit viewport-relative or cardinal direction language as a CoSpace-owned spatial anchor. Preserve the region ID supplied by the current direction reference.",
+  "When the user names a SpaceUnit type, name, or display code (for example '每个住宿与服务空间' or 'A3'), represent it with spaceUnitReferences or referencedDisplayCodes from availableSpaceUnits. Never collapse a unit-type anchor into a generic region ID; a region describes location, not object identity.",
   "For generic words such as improve or optimize, follow each metric's objectiveKind; do not assume that a larger raw value is always better.",
   "The current semantic context overrides old spatial claims in conversation history.",
   `Valid answer JSON example: ${JSON.stringify(RESPONSE_EXAMPLES.answer)}`,
@@ -89,7 +90,9 @@ export function buildDecisionInterpreterMessages(request: DecisionAssistantReque
     role: message.role,
     content: message.source === "planner_outcome"
       ? `CoSpace local planner outcome (authoritative local computation, not a provider response): ${message.content}`
-      : message.content
+      : message.source === "local_deterministic"
+        ? `CoSpace verified local explanation (authoritative local evidence, not a provider response): ${message.content}`
+        : message.content
   }));
   const current = [
     "Current semantic context JSON:",

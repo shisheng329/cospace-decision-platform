@@ -10,6 +10,9 @@ import { useLocale } from "@/components/layout/LocaleProvider";
 import { presentCandidateOperation, presentDelta, presentGoalSatisfaction, primaryCandidateDelta } from "./candidate-presentation";
 import { useStudioStore } from "./studio-store";
 import { useRuntimeFailureStore } from "./runtime-failure-store";
+import { consumeLastCandidateTransaction, recordStudyEvent } from "@/features/study/study-store";
+import { closeCandidatePreview, openCandidatePreview } from "@/features/study/study-view-lifecycle";
+import { useStudyStore } from "@/features/study/study-store";
 
 function resultMessage(status: string, chinese: boolean) {
   if (status === "valid") return undefined;
@@ -38,6 +41,7 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
   const refreshStatus = useStudioStore((state) => state.candidateRefreshStatus);
   const refreshOptions = useStudioStore((state) => state.refreshCandidateOptionsAsync);
   const candidatePlanningGate = useStudioStore((state) => state.candidatePlanningGate);
+  const studySessionId = useStudyStore((state) => state.active?.session.sessionId);
   const [comparison, setComparison] = useState<CandidateAnalysisComparison>();
   const [busy, setBusy] = useState<string>();
   const [feedback, setFeedback] = useState<string>();
@@ -57,10 +61,38 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
   const explicitOptions = candidate?.options?.length ? candidateOptions(candidate) : [];
   const optionsNeedRefresh = Boolean(candidate && explicitOptions.some((option) => candidateOptionEvaluationState(candidate, option.optionId) === "refresh_required"));
 
+  function affectedPlacementIds(operationIds: string[]) {
+    if (!candidate) return [];
+    return [...new Set(candidate.operations.filter((item) => operationIds.includes(item.operation.id)).flatMap((item) => {
+      const operation = item.operation;
+      return operation.kind === "add" || operation.kind === "remove" ? [operation.placement.id] : [operation.before.id, operation.after.id];
+    }))];
+  }
+
+  function inspectCandidate(detailId: string, detailKind: "option" | "operation", opening: boolean) {
+    if (!candidate || !opening) return;
+    void recordStudyEvent("candidate.inspected", {
+      candidateId: candidate.id,
+      proposalId: candidate.decisionProposalSnapshot?.proposalId,
+      detailId,
+      detailKind
+    }, workingRevisionId);
+  }
+
   useEffect(() => {
     if (!active || planningLocked || !optionsNeedRefresh || refreshStatus !== "idle") return;
     void refreshOptions(project);
   }, [active, optionsNeedRefresh, planningLocked, project, refreshOptions, refreshStatus]);
+
+  useEffect(() => {
+    if (!active || !candidate) return;
+    openCandidatePreview(candidate.id, {
+      candidateId: candidate.id,
+      proposalId: candidate.decisionProposalSnapshot?.proposalId,
+      operationIds: candidate.operations.map((item) => item.operation.id)
+    }, workingRevisionId);
+    return () => { void closeCandidatePreview(candidate.id, "component_unmount"); };
+  }, [active, candidate, studySessionId, workingRevisionId]);
 
   useEffect(() => {
     let mounted = true;
@@ -76,7 +108,20 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
     try {
       const result = await acceptOne(project, operationId);
       if (result.kind === "runtime_failure") { setFailureKey(result.failureKey); setFeedback(undefined); }
-      else setFeedback(resultMessage(result.status, chinese));
+      else {
+        setFeedback(resultMessage(result.status, chinese));
+        if (result.status === "valid" && candidate) {
+          const transaction = consumeLastCandidateTransaction();
+          void recordStudyEvent("candidate.accepted", {
+            candidateId: candidate.id, proposalId: candidate.decisionProposalSnapshot?.proposalId,
+            operationIds: [operationId], affectedPlacementIds: affectedPlacementIds([operationId]),
+            layoutTransactionId: transaction?.transactionId, resultingRevisionId: transaction?.resultingRevisionId,
+            decisionLifecycleReason: "participant_clicked_accept"
+          }, transaction?.resultingRevisionId ?? useStudioStore.getState().workingRevisionId);
+        } else if (result.status === "stale_operation") {
+          void recordStudyEvent("candidate.invalidated", { candidateId: candidate?.id, operationId, status: result.status }, workingRevisionId);
+        }
+      }
     } catch {
       setFeedback(resultMessage("invalid_transaction", chinese));
     } finally {
@@ -89,7 +134,19 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
     try {
       const result = await acceptAll(project);
       if (result.kind === "runtime_failure") { setFailureKey(result.failureKey); setFeedback(undefined); }
-      else setFeedback(resultMessage(result.status, chinese));
+      else {
+        setFeedback(resultMessage(result.status, chinese));
+        if (result.status === "valid" && candidate) {
+          const operationIds = pending.map((item) => item.operation.id);
+          const transaction = consumeLastCandidateTransaction();
+          void recordStudyEvent("candidate.accepted", {
+            candidateId: candidate.id, proposalId: candidate.decisionProposalSnapshot?.proposalId,
+            operationIds, affectedPlacementIds: affectedPlacementIds(operationIds),
+            layoutTransactionId: transaction?.transactionId, resultingRevisionId: transaction?.resultingRevisionId,
+            decisionLifecycleReason: "participant_clicked_accept"
+          }, transaction?.resultingRevisionId ?? useStudioStore.getState().workingRevisionId);
+        }
+      }
     } catch {
       setFeedback(resultMessage("invalid_transaction", chinese));
     } finally {
@@ -100,7 +157,13 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
   function reject(operationId: string) {
     setBusy(operationId); setFeedback(undefined);
     try {
-      setFeedback(resultMessage(rejectOne(project, operationId), chinese));
+      const status = rejectOne(project, operationId);
+      setFeedback(resultMessage(status, chinese));
+      if (status === "valid") void recordStudyEvent("candidate.rejected", {
+        candidateId: candidate?.id, proposalId: candidate?.decisionProposalSnapshot?.proposalId,
+        operationId, affectedPlacementIds: affectedPlacementIds([operationId]),
+        decisionLifecycleReason: "participant_clicked_reject"
+      }, useStudioStore.getState().workingRevisionId);
     } catch {
       setFeedback(resultMessage("invalid_transaction", chinese));
     } finally {
@@ -111,7 +174,13 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
   function abandonRemaining() {
     setBusy("abandon"); setFeedback(undefined);
     try {
-      setFeedback(resultMessage(abandon(), chinese));
+      const pendingOperationIds = pending.map((item) => item.operation.id);
+      const status = abandon();
+      setFeedback(resultMessage(status, chinese));
+      if (status === "valid") void recordStudyEvent("candidate.abandoned", {
+        candidateId: candidate?.id, proposalId: candidate?.decisionProposalSnapshot?.proposalId,
+        operationIds: pendingOperationIds, decisionLifecycleReason: "participant_abandoned_remaining"
+      }, useStudioStore.getState().workingRevisionId);
     } catch {
       setFeedback(resultMessage("invalid_transaction", chinese));
     } finally {
@@ -124,7 +193,20 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
     try {
       const result = await acceptOption(project, optionId);
       if (result.kind === "runtime_failure") { setFailureKey(result.failureKey); setFeedback(undefined); }
-      else setFeedback(resultMessage(result.status, chinese));
+      else {
+        setFeedback(resultMessage(result.status, chinese));
+        if (result.status === "valid" && candidate) {
+          const option = explicitOptions.find((item) => item.optionId === optionId);
+          const operationIds = option?.operationIds ?? [];
+          const transaction = consumeLastCandidateTransaction();
+          void recordStudyEvent("candidate.accepted", {
+            candidateId: candidate.id, proposalId: candidate.decisionProposalSnapshot?.proposalId,
+            candidateOptionId: optionId, operationIds, affectedPlacementIds: affectedPlacementIds(operationIds),
+            layoutTransactionId: transaction?.transactionId, resultingRevisionId: transaction?.resultingRevisionId,
+            decisionLifecycleReason: "participant_clicked_accept"
+          }, transaction?.resultingRevisionId ?? useStudioStore.getState().workingRevisionId);
+        }
+      }
     } catch {
       setFeedback(resultMessage("invalid_transaction", chinese));
     } finally {
@@ -175,7 +257,7 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
           </div>
           <p className="mt-1.5 text-[10px] text-slate-600">{chinese ? `包含 ${optionOperations.length} 项调整` : `${optionOperations.length} operations`}</p>
           {pendingOption ? <button type="button" disabled={planningLocked || Boolean(busy) || !fresh} onClick={() => void adoptOption(option.optionId)} className="mt-2 w-full rounded bg-cyan-600 px-2 py-1.5 font-bold text-white disabled:bg-slate-300">{busy === option.optionId ? (chinese ? "保存中…" : "Saving…") : !fresh ? (chinese ? "等待重新计算" : "Awaiting recalculation") : (chinese ? "采用此方案" : "Adopt this option")}</button> : <p className="mt-2 rounded bg-slate-100 px-2 py-1 text-center font-bold text-slate-500">{status === "accepted" ? (chinese ? "已采用" : "Adopted") : (chinese ? "已结束" : "Closed")}</p>}
-          <button type="button" aria-expanded={detailsOpen} onClick={() => setExpanded((current) => ({ ...current, [option.optionId]: !detailsOpen }))} className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">{detailsOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}{chinese ? "查看调整" : "View operations"}</button>
+          <button type="button" aria-expanded={detailsOpen} onClick={() => { inspectCandidate(option.optionId, "option", !detailsOpen); setExpanded((current) => ({ ...current, [option.optionId]: !detailsOpen })); }} className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">{detailsOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}{chinese ? "查看调整" : "View operations"}</button>
           {detailsOpen ? <div className="mt-1.5 space-y-1 border-t border-slate-200 pt-1.5">{option.goalSatisfaction.filter((goal) => goal.priority === "secondary").map((goal) => <p key={goal.goalId} className="text-[10px] text-slate-600">{presentGoalSatisfaction(goal, locale)}</p>)}{optionOperations.map((item) => { const presentation = presentCandidateOperation(project, item.operation, locale); return <div key={item.operation.id}><p className="font-bold text-slate-700">{presentation.title}</p><p className="text-[10px] text-slate-500">{presentation.location}</p></div>; })}</div> : null}
         </article>;
       })}
@@ -207,7 +289,7 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
             <button type="button" disabled={planningLocked || Boolean(busy)} onClick={() => void accept(item.operation.id)} className="flex-1 rounded bg-cyan-600 px-2 py-1.5 font-bold text-white disabled:bg-slate-300">{busy === item.operation.id ? (chinese ? "保存中…" : "Saving…") : (chinese ? "接受此项" : "Accept")}</button>
             <button type="button" disabled={planningLocked || Boolean(busy)} onClick={() => reject(item.operation.id)} className="flex-1 rounded bg-white px-2 py-1.5 font-bold text-rose-600 ring-1 ring-rose-200 disabled:text-slate-300">{chinese ? "拒绝此项" : "Reject"}</button>
           </div>
-          <button type="button" aria-expanded={detailsOpen} onClick={() => setExpanded((current) => ({ ...current, [item.operation.id]: !detailsOpen }))} className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">{detailsOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}{chinese ? "查看详情" : "Details"}</button>
+          <button type="button" aria-expanded={detailsOpen} onClick={() => { inspectCandidate(item.operation.id, "operation", !detailsOpen); setExpanded((current) => ({ ...current, [item.operation.id]: !detailsOpen })); }} className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">{detailsOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}{chinese ? "查看详情" : "Details"}</button>
           {detailsOpen ? <div className="mt-1.5 space-y-1 border-t border-slate-200 pt-1.5 text-[10px] text-slate-600">{source?.expectedImpact ? <p>{source.expectedImpact}</p> : null}{source?.risk ? <p>{chinese ? "注意：" : "Risk: "}{source.risk}</p> : null}{comparison?.deltas.filter((delta) => delta.delta !== null).map((delta) => <p key={delta.layerId}>{chinese ? "全局 · " : "Global · "}{presentDelta(delta, locale)}</p>)}</div> : null}
         </article>;
       })}

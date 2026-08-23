@@ -36,6 +36,8 @@ import { LocalStorageAnalysisRepository, LocalStorageDesignRepository } from "@/
 import type { CoordinatedWorkingCommitResult } from "@/repositories/local-storage/LocalStorageDesignRepository";
 import { buildDecisionContext } from "@/engines/decision-engine/context";
 import { contextualPromptForTransaction, useDecisionAssistantStore } from "./decision-assistant-store";
+import { recordStudyEvent, recordStudyLayoutTransaction, recordStudyPostAiManualChange, useStudyStore } from "@/features/study/study-store";
+import { closeStudyEvidence, openStudyEvidence } from "@/features/study/study-view-lifecycle";
 import type { AnalysisAuxiliaryVisibility, PrimaryAnalysisLayer } from "@/repositories";
 import { isEvaluationLayerAvailable } from "./Layers/layer-availability";
 import { immutableProposalSnapshot, registerCandidatePlanningGateClearer, type CandidateDomainStatus, type CandidatePlanningGate, type CandidatePlanningGateLease } from "./candidate-planning-gate";
@@ -323,6 +325,10 @@ function candidateForIndependentLayoutChange(candidate: CandidateLayout | undefi
   return isActiveCandidate(candidate) ? markCandidateStaleForExternalChange(candidate) : null;
 }
 function applyHistoryStep(direction: "undo" | "redo", project: Project) {
+  if (useStudyStore.getState().transitioning) {
+    void recordStudyEvent("layout.operation_rejected", { source: "user", operation: direction, reason: "study_transition_locked" }, useStudioStore.getState().workingRevisionId);
+    return;
+  }
   const beforeState = useStudioStore.getState();
   const current = beforeState.placedUnits;
   const operationSnapshot = operationHistory.snapshot();
@@ -345,6 +351,10 @@ function applyHistoryStep(direction: "undo" | "redo", project: Project) {
     operationHistory.restore(operationSnapshot);
     legacySnapshotHistory.restore(legacySnapshot);
     useStudioStore.setState({ lastOperationStatus: "invalid_transaction" });
+    void recordStudyEvent(direction === "undo" ? "layout.undo" : "layout.redo", {
+      transactionId: operationStep.transaction.id,
+      status: "invalid_transaction"
+    }, beforeState.workingRevisionId);
     return;
   }
   const committedPlacedUnits = committed.revision.placedUnits;
@@ -366,6 +376,12 @@ function applyHistoryStep(direction: "undo" | "redo", project: Project) {
   if (operationStep.transaction.operations.some((operation) => operation.kind !== "set-locked")) {
     triggerDecisionInsight(project, current, committedPlacedUnits, { ...operationStep.transaction, id: `${operationStep.transaction.id}-${direction}` }, beforeState.workingRevisionId, committed.revision.id);
   }
+  void recordStudyEvent(direction === "undo" ? "layout.undo" : "layout.redo", {
+    transactionId: operationStep.transaction.id,
+    status: "valid",
+    placementIds: operationStep.transaction.operations.flatMap((operation) => operation.kind === "add" || operation.kind === "remove" ? [operation.placement.id] : [operation.after.id])
+  }, committed.revision.id);
+  recordStudyPostAiManualChange(`${operationStep.transaction.id}-${direction}`, operationStep.transaction.operations.flatMap((operation) => operation.kind === "add" || operation.kind === "remove" ? [operation.placement.id] : [operation.after.id]), committed.revision.id);
 }
 
 function persistWorkingRevisionAfterOperation(
@@ -438,19 +454,43 @@ function commitTransaction(
 ): LayoutOperationStatus {
   const beforeState = useStudioStore.getState();
   const before = beforeState.placedUnits;
+  if (useStudyStore.getState().transitioning) {
+    void recordStudyEvent("layout.operation_rejected", {
+      transactionId: transaction.id,
+      label: transaction.label,
+      source: transaction.source,
+      operations: transaction.operations,
+      reason: "study_transition_locked"
+    }, beforeState.workingRevisionId);
+    return "invalid_transaction";
+  }
+  void recordStudyEvent("layout.operation_attempted", {
+    transactionId: transaction.id,
+    label: transaction.label,
+    source: transaction.source,
+    operations: transaction.operations
+  }, beforeState.workingRevisionId);
   const result = applyLayoutTransaction(project, before, transaction);
   if (!result.ok) {
     useStudioStore.setState({ lastOperationStatus: result.status });
+    recordStudyLayoutTransaction(transaction, result.status, before, before, beforeState.workingRevisionId);
     return result.status;
   }
   const staleCandidate = candidateOverride ?? (transaction.source === "candidate"
     ? beforeState.candidate
     : candidateForIndependentLayoutChange(beforeState.candidate));
+  if (staleCandidate?.status === "stale" && beforeState.candidate?.status !== "stale") {
+    void recordStudyEvent("candidate.stale", {
+      candidateId: staleCandidate.id,
+      causedByTransactionId: transaction.id
+    }, beforeState.workingRevisionId);
+  }
   let committed: ReturnType<typeof persistWorkingRevisionAfterOperation>;
   try {
     committed = persistWorkingRevisionAfterOperation(project, result.placedUnits, { candidate: staleCandidate, revisionId });
   } catch {
     useStudioStore.setState({ lastOperationStatus: "invalid_transaction" });
+    recordStudyLayoutTransaction(transaction, "invalid_transaction", before, before, beforeState.workingRevisionId);
     return "invalid_transaction";
   }
   const committedPlacedUnits = committed.revision.placedUnits;
@@ -473,6 +513,7 @@ function commitTransaction(
   if (transaction.operations.some((operation) => operation.kind !== "set-locked")) {
     triggerDecisionInsight(project, before, committedPlacedUnits, transaction, beforeState.workingRevisionId, committed.revision.id);
   }
+  recordStudyLayoutTransaction(transaction, "valid", before, committedPlacedUnits, committed.revision.id);
   return "valid";
 }
 export const useStudioStore = create<StudioState>((set, get) => ({
@@ -685,7 +726,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
   undo: (project) => applyHistoryStep("undo", project),
   redo: (project) => applyHistoryStep("redo", project),
-  setViewMode: (viewMode) => set({ viewMode, rotationMode: viewMode === "2d" ? false : get().rotationMode, canvasInteractionMode: "select", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }),
+  setViewMode: (viewMode) => {
+    const previousViewMode = get().viewMode;
+    set({ viewMode, rotationMode: viewMode === "2d" ? false : get().rotationMode, canvasInteractionMode: "select", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" });
+    if (previousViewMode !== viewMode) void recordStudyEvent("view.mode_changed", { from: previousViewMode, to: viewMode }, get().workingRevisionId);
+  },
   toggleRotationMode: () => set({ rotationMode: get().viewMode === "2d" ? false : !get().rotationMode }),
   setViewportScale: (scale) => set({ viewportScale: clampScale(scale) }),
   resetViewportScale: () => set({ viewportScale: 1, viewportResetToken: get().viewportResetToken + 1 }),
@@ -704,6 +749,22 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       probeError: undefined
     });
     persistAnalysisPreferences(project);
+    if (state.activeAnalysisLayer !== layerId) {
+      if (state.activeAnalysisLayer) void closeStudyEvidence(`analysis-layer:${state.activeAnalysisLayer}`, layerId ? "layer_switched" : "ui_closed");
+      if (layerId) {
+        const result = state.environmentLayers.find((item) => item.layerId === layerId);
+        openStudyEvidence(`analysis-layer:${layerId}`, {
+          evidenceKind: "analysis_layer",
+          evidenceId: `analysis:${layerId}`,
+          layerId,
+          status: result?.status,
+          displayedMin: result?.min,
+          displayedMax: result?.max,
+          displayedUnit: result?.unit
+        }, state.workingRevisionId);
+      }
+      void recordStudyEvent("evidence.layer_changed", { from: state.activeAnalysisLayer, to: layerId }, state.workingRevisionId);
+    }
   },
   setAnalysisOpacity: (project, opacity) => {
     set({ analysisOpacity: Math.max(0.1, Math.min(0.9, opacity)) });

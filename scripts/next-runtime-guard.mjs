@@ -102,6 +102,7 @@ export function releaseNextLock(lock) {
 
 function commandFor(mode) {
   if (mode === "dev") return ["dev"];
+  if (mode === "dev:study") return ["dev", "--hostname", "127.0.0.1"];
   if (mode === "dev:cospace") return ["dev", "--turbopack", "-p", "3001"];
   if (mode === "dev:cospace:webpack") return ["dev", "-p", "3001"];
   if (mode === "build") return ["build"];

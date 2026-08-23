@@ -79,6 +79,16 @@ The system SHALL preserve unit-type, name, and display-code anchors as structure
 - **WHEN** a participant asks for a global improvement without naming a region
 - **THEN** candidate generation searches the whole canvas rather than a truncated prefix
 
+#### Scenario: Corrected direction with negated alternative
+
+- **WHEN** a participant writes "正东…而不是东南区域" (affirmative direction plus a negated one)
+- **THEN** the system anchors to the affirmative direction, treats the negated direction as forbidden, and rejects any intent that uses it
+
+#### Scenario: Named region with many equally good cells
+
+- **WHEN** every cell of a named region satisfies the goal
+- **THEN** the three materialized options are spatially spread across the region instead of clustering in one corner
+
 ### Requirement: Transparent data-driven weak-region priority
 
 When no region is named and the driving metric has spatial analysis cells, the system SHALL bias the evaluation order toward the geometric band (direction or central) where that metric currently performs worst, SHALL state that band and its measured gap in the proposal summary, and SHALL invite the participant to name a preferred region when no candidate qualifies.

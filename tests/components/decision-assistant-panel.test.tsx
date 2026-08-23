@@ -416,14 +416,16 @@ describe("DecisionAssistantPanel", () => {
     expect(screen.getByTestId("assistant-use-basic")).toBeDisabled();
   });
 
-  it("keeps an automatic DecisionInsight failure out of the conversation error area", () => {
+  it("surfaces an automatic DecisionInsight failure instead of silently hiding it", () => {
     useDecisionAssistantStore.setState({
       insightStatus: "error",
       insightError: "当前布局的反馈暂时不可用，请稍后重试。"
     });
     render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
-    expect(screen.queryByText("当前布局的反馈暂时不可用，请稍后重试。")).not.toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    const alert = screen.queryByRole("alert");
+    expect(alert).toBeInTheDocument();
+    expect(alert?.textContent).toContain("布局分析暂时未能完成");
+    expect(alert?.textContent).toContain("下一次布局调整会自动重试");
   });
 
   it("does not append a late error from a superseded request", async () => {

@@ -21,7 +21,7 @@ type EvaluationSnapshot = {
 };
 
 const semanticAliases: Record<string, string[]> = {
-  overall: ["综合评分", "总分", "overall score"],
+  overall: ["综合评分", "综合得分", "总分", "overall score"],
   "functional-rationality": ["功能合理性", "功能合理", "functional rationality"],
   "functional-coverage": ["功能覆盖率", "功能覆盖", "functional coverage"],
   "service-accessibility": ["服务可达性", "可达性", "service accessibility"],

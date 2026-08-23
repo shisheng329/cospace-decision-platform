@@ -107,8 +107,7 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
     setBusy(operationId); setFeedback(undefined);
     try {
       const result = await acceptOne(project, operationId);
-      if (result.kind === "runtime_failure") { setFailureKey(result.failureKey); setFeedback(undefined); }
-      else {
+      if (result.kind === "runtime_failure") { setFailureKey(result.failureKey); setFeedback(undefined); }      else {
         setFeedback(resultMessage(result.status, chinese));
         if (result.status === "valid" && candidate) {
           const transaction = consumeLastCandidateTransaction();
@@ -214,6 +213,14 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
     }
   }
 
+  function retryFailedAction() {
+    const context = runtimeFailure?.retryContext;
+    setFailureKey(undefined);
+    if (context?.optionId) return void adoptOption(context.optionId);
+    if (context?.operationId) return void accept(context.operationId);
+    return void acceptAvailable();
+  }
+
   const proposalBelongsToCandidate = Boolean(
     proposal && candidate?.decisionProposalSnapshot?.proposalId === proposal.proposalId
   );
@@ -261,7 +268,7 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
           {detailsOpen ? <div className="mt-1.5 space-y-1 border-t border-slate-200 pt-1.5">{option.goalSatisfaction.filter((goal) => goal.priority === "secondary").map((goal) => <p key={goal.goalId} className="text-[10px] text-slate-600">{presentGoalSatisfaction(goal, locale)}</p>)}{optionOperations.map((item) => { const presentation = presentCandidateOperation(project, item.operation, locale); return <div key={item.operation.id}><p className="font-bold text-slate-700">{presentation.title}</p><p className="text-[10px] text-slate-500">{presentation.location}</p></div>; })}</div> : null}
         </article>;
       })}
-      {runtimeFailure || feedback ? <p role="alert" data-runtime-stage={runtimeFailure?.error.stage} className="rounded bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700">{runtimeFailure?.error.safeMessage ?? feedback}</p> : null}
+      {runtimeFailure || feedback ? <p role="alert" data-runtime-stage={runtimeFailure?.error.stage} className="rounded bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700"><span>{runtimeFailure?.error.safeMessage ?? feedback}</span>{runtimeFailure?.retryContext ? <button type="button" onClick={retryFailedAction} className="ml-2 font-bold underline">{chinese ? "重试" : "Retry"}</button> : null}</p> : null}
     </div>
     <div className="sticky bottom-0 z-10 shrink-0 border-t border-slate-200 bg-white p-2 shadow-[0_-4px_12px_rgba(15,23,42,0.08)]"><button type="button" disabled={planningLocked || Boolean(busy)} onClick={abandonRemaining} className="w-full rounded bg-white px-2 py-1.5 text-[11px] font-bold text-rose-600 ring-1 ring-rose-200 disabled:text-slate-300">{chinese ? "放弃这些方案" : "Abandon options"}</button></div>
   </div>;
@@ -294,7 +301,7 @@ export function CandidateReview({ project, proposal, onDismissCompletion }: { pr
         </article>;
       })}
       {proposal?.issues.map((issue) => <p key={issue.issueId} className="rounded bg-amber-50 px-2 py-1.5 text-[10px] text-amber-800">{issue.message}</p>)}
-      {runtimeFailure || feedback ? <p role="alert" data-runtime-stage={runtimeFailure?.error.stage} className="rounded bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700">{runtimeFailure?.error.safeMessage ?? feedback}</p> : null}
+      {runtimeFailure || feedback ? <p role="alert" data-runtime-stage={runtimeFailure?.error.stage} className="rounded bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700"><span>{runtimeFailure?.error.safeMessage ?? feedback}</span>{runtimeFailure?.retryContext ? <button type="button" onClick={retryFailedAction} className="ml-2 font-bold underline">{chinese ? "重试" : "Retry"}</button> : null}</p> : null}
     </div>
     {pending.length > 0 ? <div className="sticky bottom-0 z-10 flex shrink-0 gap-1.5 border-t border-slate-200 bg-white p-2 shadow-[0_-4px_12px_rgba(15,23,42,0.08)]" data-testid="candidate-sticky-actions">
       <button type="button" disabled={planningLocked || Boolean(busy)} onClick={() => void acceptAvailable()} className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-cyan-600 px-2 py-1.5 text-[11px] font-bold text-white disabled:bg-slate-300"><Check size={12} />{busy === "all" ? (chinese ? "保存中…" : "Saving…") : (chinese ? "接受全部" : "Accept all")}</button>

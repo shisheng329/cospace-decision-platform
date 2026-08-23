@@ -555,4 +555,70 @@ describe("P2 revised Studio preference contract", () => {
     const colSpan = Math.max(...destinations.map((cell) => cell.col)) - Math.min(...destinations.map((cell) => cell.col));
     expect(Math.max(rowSpan, colSpan)).toBeGreaterThanOrEqual(2);
   });
+
+  it("offers tradeoff plans with explicit cost disclosure when nothing improves the goal safely", async () => {
+    const surfaces = Array.from({ length: 25 }, (_, index) => ({ row: Math.floor(index / 5), col: index % 5, surface: "ground", analysisEnabled: true, probeAllowed: true, visibilityTraversable: true }));
+    const build = (): DecisionContext => ({
+      projectId: "tradeoff-project", designId: "tradeoff-design", workingRevisionId: "tradeoff-revision", projectVersion: "v1",
+      placements: [{ id: "placement-source", spaceUnitId: "unit", row: 0, col: 0, rotationDeg: 0, locked: false, instanceNumber: 1, displayCode: "A1", footprint: [{ row: 0, col: 0 }] }],
+      availableSpaceUnits: [{ id: "unit", displayCode: "A", name: { zh: "单元", en: "Unit" }, category: "building", footprint: { w: 1, h: 1 }, heightM: 1, rotatable: false, metrics: { greenRatio: 0.3 }, supportedSimulationLayers: ["green-ratio"] }],
+      grid: { rows: 5, cols: 5, cellSizeM: 1, surfaceRevision: "surface", surfaces },
+      spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } },
+      allowedOperations: ["add", "move"] as DecisionContext["allowedOperations"], constraints: { maxPlacedUnits: 10, allowedCellCount: 25, lockedPlacementIds: [] }, scoringRuleVersion: "rules", simulationRuleVersion: "simulation-rules", metricCatalogRevision: "d".repeat(64),
+      metricCatalog: [{
+        metricId: "green-ratio", businessName: { zh: "绿化率", en: "Green ratio" }, aliases: ["绿化率", "绿化"],
+        metricKind: "analysis", valueBasis: "analysis", objectiveKind: "maximize", unit: "%", domain: [0, 100],
+        dependencies: [], planningSupport: "actionable",
+        operationSensitivity: { move: "region-dependent", add: "direct", rotate: "direct", remove: "direct" },
+        current: { analysisValue: 70 }
+      }],
+      analysisResults: []
+    });
+    const intent: DecisionIntent = {
+      mode: "optimize",
+      goals: [{ metricId: "green-ratio", direction: "increase", priority: "primary" }],
+      regionIds: [],
+      referencedDisplayCodes: [],
+      protectedDisplayCodes: [],
+      forbiddenOperations: ["rotate", "remove"],
+      preferredOperations: ["add", "move"],
+      spaceUnitReferences: []
+    };
+    const tradeoffContext: DecisionContext = build();
+    const tradeoffPreparation = await prepareGroundedDecisionPlanning({ intent, context: tradeoffContext, sourceRequirement: "整体提升绿化" });
+    const tradeoffProposal = await generateGroundedDecisionProposal({
+      request: {
+        requestId: "tradeoff", requestedAt: "now", signal: new AbortController().signal,
+        input: { context: tradeoffContext, normalizedRequirement: "整体提升绿化" },
+        // Every candidate improves the primary goal but drops the overall
+        // score beyond the safety margin.
+        evaluatePlan: async () => ({ valid: true, globalDeltas: { "green-ratio": 10 }, targetDeltas: {}, scoreDeltas: { "green-ratio": 2, overall: -10 }, metricObservations: {} })
+      },
+      intent,
+      sourceRequirement: "整体提升绿化",
+      preparation: tradeoffPreparation
+    });
+    expect(tradeoffProposal.candidateOptions?.length ?? 0).toBeGreaterThan(0);
+    expect(tradeoffProposal.summary).toContain("权衡");
+    expect(tradeoffProposal.summary).toContain("接受");
+    expect(tradeoffProposal.candidateOptions?.[0]?.summary).toContain("代价");
+    expect(tradeoffProposal.candidateOptions?.[0]?.summary).toContain("-10");
+
+    const failedContext: DecisionContext = build();
+    const failedPreparation = await prepareGroundedDecisionPlanning({ intent, context: failedContext, sourceRequirement: "整体提升绿化" });
+    const failedProposal = await generateGroundedDecisionProposal({
+      request: {
+        requestId: "tradeoff-failed", requestedAt: "now", signal: new AbortController().signal,
+        input: { context: failedContext, normalizedRequirement: "整体提升绿化" },
+        // Nothing improves the primary goal at all: no safe tier, no tradeoff
+        // tier, so the zero-option message stays.
+        evaluatePlan: async () => ({ valid: true, globalDeltas: { "green-ratio": -5 }, targetDeltas: {}, scoreDeltas: { "green-ratio": -1, overall: -10 }, metricObservations: {} })
+      },
+      intent,
+      sourceRequirement: "整体提升绿化",
+      preparation: failedPreparation
+    });
+    expect(failedProposal.candidateOptions?.length ?? 0).toBe(0);
+    expect(failedProposal.issues.some((issue) => issue.issueId === "no-goal-satisfying-option")).toBe(true);
+  });
 });

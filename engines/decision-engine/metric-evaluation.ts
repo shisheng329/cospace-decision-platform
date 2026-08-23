@@ -20,7 +20,15 @@ function scoreFor(context: DecisionContext, metricId: string) {
   return context.evaluation?.dimensions.flatMap((item) => item.indicators).find((item) => item.indicatorId === metricId)?.score ?? null;
 }
 
-function rawFor(context: DecisionContext, metricId: string) {
+function rawFor(context: DecisionContext, metricId: string, target?: TargetRegionSnapshot) {
+  // Region-scoped goals must observe the region, not the global indicator
+  // value; the analysis grid provides the region aggregate when the metric
+  // has a matching layer (green-ratio / sunlight / wind).
+  if (target) {
+    const layerId = analysisLayerId(metricId);
+    const layer = context.analysisResults.find((item) => item.layerId === layerId);
+    if (layer) return buildIntentTargetAggregate(context, target).layers[layerId]?.value ?? null;
+  }
   const evaluated = context.evaluation?.dimensions.flatMap((item) => item.indicators).find((item) => item.indicatorId === metricId)?.rawValue;
   if (evaluated !== undefined && evaluated !== null) return evaluated;
   return context.analysisResults.find((item) => item.layerId === analysisLayerId(metricId))?.aggregate?.value ?? null;
@@ -47,7 +55,7 @@ function opennessFor(context: DecisionContext, target?: TargetRegionSnapshot) {
 function metricValue(context: DecisionContext, metricId: string, valueBasis: DecisionMetricValueBasis, target?: TargetRegionSnapshot) {
   if (metricId === "target-open-cell-ratio") return opennessFor(context, target);
   if (valueBasis === "score") return scoreFor(context, metricId);
-  if (valueBasis === "raw") return rawFor(context, metricId);
+  if (valueBasis === "raw") return rawFor(context, metricId, target);
   return analysisFor(context, metricId, target);
 }
 

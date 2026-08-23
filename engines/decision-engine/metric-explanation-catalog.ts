@@ -2,7 +2,7 @@ import type { AssistantLocale, DecisionSemanticMetricItem } from "@/domain/decis
 import type { DecisionMetricCatalogEntry } from "@/domain/decision";
 import type { Project } from "@/domain/types";
 
-export const METRIC_EXPLANATION_CATALOG_VERSION = "metric-explanation-v1" as const;
+export const METRIC_EXPLANATION_CATALOG_VERSION = "metric-explanation-v2" as const;
 export const DECISION_SEMANTIC_CONTEXT_VERSION = "decision-semantic-context-v3" as const;
 
 function localized(value: { zh: string; en: string }, locale: AssistantLocale) {
@@ -20,8 +20,57 @@ export type MetricExplanationCatalogEntry = Omit<DecisionSemanticMetricItem, "al
   label: string;
 };
 
+/**
+ * Composite definitions for metrics the scoring rules do not describe as
+ * indicators: the overall score, each dimension, and the geometry openness
+ * metric. They describe the actual rule structure instead of the old "no
+ * verified definition" fallback.
+ */
+function syntheticEntries(project: Project, locale: AssistantLocale): MetricExplanationCatalogEntry[] {
+  const entries: MetricExplanationCatalogEntry[] = [{
+    metricId: "overall",
+    label: locale === "zh" ? "综合评分" : "Overall score",
+    verifiedDefinition: locale === "zh"
+      ? "综合评分是全部评价维度按项目评分规则加权汇总的总分，满分100分。"
+      : "The overall score is the weighted sum of all evaluation dimensions per the project scoring rules, out of 100.",
+    verifiedCalculationBasis: locale === "zh"
+      ? "由下属各维度得分按规则权重加权计算。"
+      : "Weighted aggregation of the dimension scores per the rule weights.",
+    precisionBoundary: genericPrecision(locale),
+    definitionEvidenceId: "ev_definition_overall"
+  }];
+  for (const dimension of project.scoringRuleSet.dimensions) {
+    const indicatorNames = dimension.indicators.map((indicator) => localized(indicator.name, locale)).join("、");
+    entries.push({
+      metricId: dimension.id,
+      label: localized(dimension.name, locale),
+      verifiedDefinition: locale === "zh"
+        ? `${localized(dimension.name, locale)}由 ${indicatorNames} 等指标加权汇总，满分100分。`
+        : `${localized(dimension.name, locale)} aggregates the ${indicatorNames} indicators by rule weight, out of 100.`,
+      verifiedCalculationBasis: locale === "zh"
+        ? "由下属指标得分按规则权重加权计算。"
+        : "Weighted aggregation of the subordinate indicator scores.",
+      precisionBoundary: genericPrecision(locale),
+      definitionEvidenceId: `ev_definition_${dimension.id}`
+    });
+  }
+  entries.push({
+    metricId: "target-open-cell-ratio",
+    label: locale === "zh" ? "目标区域开敞度" : "Target-area openness",
+    verifiedDefinition: locale === "zh"
+      ? "目标区域开敞度是目标区域内未被占用的网格比例（0–1），数值越高表示该区域越开敞。"
+      : "Target-area openness is the share of unoccupied cells inside the target region (0-1); higher means more open.",
+    verifiedCalculationBasis: locale === "zh"
+      ? "按目标区域空置网格数除以区域总网格数计算。"
+      : "Unoccupied cells in the target region divided by the region's total cells.",
+    precisionBoundary: genericPrecision(locale),
+    definitionEvidenceId: "ev_definition_target-open-cell-ratio"
+  });
+  return entries;
+}
+
 export function buildMetricExplanationCatalog(project: Project, locale: AssistantLocale): MetricExplanationCatalogEntry[] {
-  return project.scoringRuleSet.dimensions.flatMap((dimension) => dimension.indicators.map((indicator) => {
+  const indicators = project.scoringRuleSet.dimensions.flatMap((dimension) => dimension.indicators.map((indicator) => {
     const layer = project.simulationRuleSet.layers.find((item) => item.formulaId === indicator.formulaId || item.id === indicator.id || (indicator.id === "visual-permeability" && item.id === "visibility"));
     const boundary = layer?.description
       ? `${localized(layer.description, locale)} ${genericPrecision(locale)}`
@@ -36,7 +85,8 @@ export function buildMetricExplanationCatalog(project: Project, locale: Assistan
       precisionBoundary: boundary,
       definitionEvidenceId: `ev_definition_${indicator.id}`
     };
-  })).sort((left, right) => left.metricId.localeCompare(right.metricId));
+  }));
+  return [...indicators, ...syntheticEntries(project, locale)].sort((left, right) => left.metricId.localeCompare(right.metricId));
 }
 
 export function staticMetricExplanationCatalog(project: Project) {

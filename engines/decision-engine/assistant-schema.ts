@@ -3,7 +3,7 @@ import type {
   AssistantDecisionResponse,
   DecisionAssistantRequestEnvelope
 } from "@/domain/decision-assistant";
-import { resolveExplicitSpatialAnchor, resolveNegatedSpatialAnchorRegionIds } from "./spatial-direction";
+import { NEGATION_MARKERS, resolveExplicitSpatialAnchor, resolveNegatedSpatialAnchorRegionIds } from "./spatial-direction";
 
 const boundedText = (max: number) => z.string().trim().min(1).max(max);
 const displayCodeSchema = z.string().regex(/^[A-Z]+[1-9][0-9]*$/);
@@ -295,13 +295,25 @@ export function validateAssistantDecisionSemantics(response: AssistantDecisionRe
     });
   }
   const normalizedMessage = request.message.toLocaleLowerCase().replace(/\s+/g, "");
-  const explicitMetricIds = request.semanticContext.metricCatalog.flatMap((metric) => metric.aliases.some((alias) => {
-    const normalizedAlias = alias.toLocaleLowerCase().replace(/\s+/g, "");
-    const position = normalizedMessage.indexOf(normalizedAlias);
-    if (normalizedAlias.length < 2 || position < 0) return false;
-    const prefix = normalizedMessage.slice(Math.max(0, position - 5), position);
-    return !/(不是|并非|而非|not)$/.test(prefix);
-  }) ? [metric.metricId] : []);
+  // Explicit metric anchors: same negation vocabulary as spatial directions,
+  // and the same longest-matched-alias disambiguation used by the planner so
+  // overlapping aliases ("开敞程度" vs "开敞") do not force two goals.
+  const metricAnchorMatches = request.semanticContext.metricCatalog.flatMap((metric) => {
+    const anchors = [metric.label, ...metric.aliases];
+    return anchors.flatMap((alias) => {
+      const normalizedAlias = alias.toLocaleLowerCase().replace(/\s+/g, "");
+      const position = normalizedMessage.indexOf(normalizedAlias);
+      if (normalizedAlias.length < 2 || position < 0) return [];
+      const prefix = normalizedMessage.slice(Math.max(0, position - 8), position);
+      if (NEGATION_MARKERS.some((marker) => prefix.endsWith(marker))) return [];
+      return [{ metricId: metric.metricId, alias: normalizedAlias, composite: metric.planningSupport === "composite" }];
+    });
+  });
+  const explicitMetricIds = [...new Map(metricAnchorMatches
+    .sort((left, right) => right.alias.length - left.alias.length)
+    .filter((match, index, all) => !all.some((other, otherIndex) => otherIndex < index
+      && other.alias.includes(match.alias) && other.metricId !== match.metricId && !match.composite))
+    .map((match) => [match.metricId, match.metricId])).values()];
   if (intent && explicitMetricIds.length > 0) {
     const responseMetrics = new Set(intent.goals.map((goal) => goal.metricId));
     explicitMetricIds.forEach((metricId) => { if (!responseMetrics.has(metricId)) issues.push(`explicit metric anchor omitted: ${metricId}`); });

@@ -76,7 +76,7 @@ const cardinalAliases: Array<[CardinalDirection, string[]]> = [
   ["west", ["西侧区域", "西侧", "西边", "正西"]]
 ];
 
-const NEGATION_MARKERS = ["不是", "并非", "而非", "不要", "排除", "除外", "避免"];
+export const NEGATION_MARKERS = ["不是", "并非", "而非", "不要", "排除", "除外", "避免"];
 
 function precededByNegation(message: string, index: number) {
   const prefix = message.slice(Math.max(0, index - 8), index);

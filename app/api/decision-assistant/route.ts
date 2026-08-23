@@ -175,7 +175,7 @@ export async function POST(request: Request) {
           : error.code === "schema_invalid" || error.code === "repair_failed"
             ? "\u81ea\u7136\u8bed\u8a00\u54cd\u5e94\u683c\u5f0f\u65e0\u6548\uff0c\u8bf7\u91cd\u8bd5\u3002"
             : error.code === "semantic_invalid"
-              ? "\u81ea\u7136\u8bed\u8a00\u7ed3\u679c\u672a\u901a\u8fc7\u8bed\u4e49\u6821\u9a8c\uff0c\u8bf7\u91cd\u8bd5\u3002"
+              ? semanticInvalidMessage(error.validationIssues)
               : "\u81ea\u7136\u8bed\u8a00\u52a9\u624b\u6682\u65f6\u4e0d\u53ef\u7528\u3002";
       return jsonFailure(
         error.code,
@@ -191,8 +191,27 @@ export async function POST(request: Request) {
 }
 
 export function resetDecisionAssistantRouteStateForTests() {
-  activeRequests = 0;
-  requestTimesByClient.clear();
+  activeRequests = 0;  requestTimesByClient.clear();
   upstreamAttemptTimesByClient.clear();
   repairAttemptTimesByClient.clear();
+}
+
+export function semanticInvalidMessage(validationIssues: string[] | undefined) {
+  const issues = validationIssues ?? [];
+  if (issues.includes("unknown_metric")) {
+    return "我暂时没能在当前方案中可靠对应你提到的指标，请换用指标面板里出现的名称（如绿化率、日照条件），或直接说明想调整的区域和对象。";
+  }
+  if (issues.includes("unknown_region")) {
+    return "我暂时无法定位你提到的区域，请使用场地中的区域名称，或\u201c中央、北侧、东侧\u201d等方位说法。";
+  }
+  if (issues.includes("explicitly_negated_region") || issues.includes("explicit_spatial_anchor_conflict")) {
+    return "你消息里的方位和我理解的结果有冲突（例如\u201c正东\u201d与\u201c东南\u201d同时出现，或目标落在你明确排除的区域）。请用肯定的说法重新表达目标区域。";
+  }
+  if (issues.includes("explicit_metric_anchor_conflict")) {
+    return "这次理解没有完整保留你明确提到的指标，已自动重新理解；如果仍然失败，请换一种说法点名该指标。";
+  }
+  if (issues.includes("unknown_display_code")) {
+    return "你提到的对象代号在画布上不存在，请使用画布中的正式显示代号（例如 A1）。";
+  }
+  return "自然语言结果未通过语义校验，请重试。";
 }

@@ -9,7 +9,7 @@ function hasRegion(request: DecisionAssistantRequestEnvelope, regionId: string) 
   return request.semanticContext.regions.some((region) => region.regionId === regionId);
 }
 
-function explicitAdjustmentRequest(message: string) {
+export function explicitAdjustmentRequest(message: string) {
   return /帮我.*(优化|调整)|请.*(优化|调整)|直接.*(优化|调整)|\b(optimize|adjust)\b/i.test(message);
 }
 

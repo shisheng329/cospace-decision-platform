@@ -20,6 +20,17 @@ function localized(value: { zh: string; en: string }, locale: AssistantLocale) {
   return locale === "zh" ? value.zh : value.en;
 }
 
+/** Central unit localization so layer/legend units never leak English into replies. */
+function localizeUnit(unit: string, locale: AssistantLocale) {
+  const normalized = unit.trim().toLocaleLowerCase();
+  if (locale !== "zh") return unit;
+  if (normalized === "relative" || normalized === "relative strength") return "相对强度";
+  if (normalized === "ratio" || normalized === "visibility_ratio") return "比例";
+  if (normalized === "h" || normalized === "hours" || normalized === "hour") return "小时";
+  if (normalized === "score") return "分";
+  return unit;
+}
+
 export function buildDecisionCapabilityCatalog(locale: AssistantLocale): DecisionCapabilityCatalogItem[] {
   const chinese = locale === "zh";
   return [
@@ -67,16 +78,18 @@ export function buildDecisionAssistantSemanticContext(input: {
   const overall = context.evaluation?.overallScore === null || context.evaluation?.overallScore === undefined ? undefined : {
     label: locale === "zh" ? "综合评分" : "Overall score",
     value: context.evaluation.overallScore,
-    evidenceId: "ev_score_overall"
+    evidenceId: "ev_score_overall",
+    unit: localizeUnit("score", locale)
   };
-  if (overall) evidenceCatalog.push({ evidenceId: overall.evidenceId, kind: "score", label: overall.label, value: overall.value });
+  if (overall) evidenceCatalog.push({ evidenceId: overall.evidenceId, kind: "score", label: overall.label, value: overall.value, unit: overall.unit });
   const dimensions = (context.evaluation?.dimensions ?? []).flatMap((result) => {
     if (result.score === null) return [];
     const rule = project.scoringRuleSet.dimensions.find((dimension) => dimension.id === result.dimensionId);
     const label = rule ? localized(rule.name, locale) : result.dimensionId;
     const evidenceId = `ev_dimension_${result.dimensionId}`;
-    evidenceCatalog.push({ evidenceId, kind: "dimension", label, value: result.score });
-    return [{ metricId: result.dimensionId, label, value: result.score, evidenceId }];
+    const unit = localizeUnit("score", locale);
+    evidenceCatalog.push({ evidenceId, kind: "dimension", label, value: result.score, unit });
+    return [{ metricId: result.dimensionId, label, value: result.score, unit, evidenceId }];
   });
   const indicators = (context.evaluation?.dimensions ?? []).flatMap((dimensionResult) => dimensionResult.indicators.flatMap((result) => {
     if (result.score === null) return [];
@@ -84,13 +97,14 @@ export function buildDecisionAssistantSemanticContext(input: {
     const rule = dimension?.indicators.find((indicator) => indicator.id === result.indicatorId);
     const label = rule ? localized(rule.name, locale) : result.indicatorId;
     const evidenceId = `ev_indicator_${result.indicatorId}`;
-    evidenceCatalog.push({ evidenceId, kind: "indicator", label, value: result.score });
-    return [{ metricId: result.indicatorId, label, value: result.score, evidenceId }];
+    const unit = localizeUnit("score", locale);
+    evidenceCatalog.push({ evidenceId, kind: "indicator", label, value: result.score, unit });
+    return [{ metricId: result.indicatorId, label, value: result.score, unit, evidenceId }];
   }));
   const analysis = context.analysisResults.map((result) => {
     const label = localized(analysisLabels[result.layerId] ?? { zh: result.layerId, en: result.layerId }, locale);
     const value = result.aggregate?.value ?? null;
-    const unit = result.aggregate?.unit ?? (typeof result.summary.unit === "string" ? result.summary.unit : "");
+    const unit = localizeUnit(result.aggregate?.unit ?? (typeof result.summary.unit === "string" ? result.summary.unit : ""), locale);
     const evidenceId = `ev_analysis_${result.layerId}`;
     evidenceCatalog.push({ evidenceId, kind: "analysis", label, value, unit, status: result.status });
     return { metricId: result.layerId, label, value, unit, status: result.status, evidenceId };

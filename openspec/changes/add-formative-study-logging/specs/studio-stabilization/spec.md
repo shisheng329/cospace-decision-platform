@@ -89,6 +89,16 @@ The system SHALL preserve unit-type, name, and display-code anchors as structure
 - **WHEN** every cell of a named region satisfies the goal
 - **THEN** the three materialized options are spatially spread across the region instead of clustering in one corner
 
+#### Scenario: Improvement only at a measurable overall cost
+
+- **WHEN** the only plans that genuinely improve the primary goal drop the overall score beyond the safety margin and no safe plan exists
+- **THEN** the system offers those plans with an explicit per-option cost disclosure instead of reporting that no legal candidates exist, and the participant decides by adopting or not
+
+#### Scenario: Semantic validation failure
+
+- **WHEN** the provider's interpretation fails semantic validation
+- **THEN** the surfaced message names the concrete problem (unrecognized metric/region, negated region, display code) instead of a bare retry instruction, and an automatic fallback to the local parser is announced in the timeline
+
 ### Requirement: Transparent data-driven weak-region priority
 
 When no region is named and the driving metric has spatial analysis cells, the system SHALL bias the evaluation order toward the geometric band (direction or central) where that metric currently performs worst, SHALL state that band and its measured gap in the proposal summary, and SHALL invite the participant to name a preferred region when no candidate qualifies.

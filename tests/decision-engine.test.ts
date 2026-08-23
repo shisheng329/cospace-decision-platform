@@ -186,7 +186,7 @@ describe("decision engine", () => {
     });
     expect(changeAnswer).toMatchObject({ resolved: true, turnIntent: "explanation_question" });
     if (!changeAnswer.resolved) throw new Error("change route missing");
-    expect(changeAnswer.response.message).toContain("加权组合");
+    expect(changeAnswer.response.message).toContain("按规则权重汇总");
     expect(changeAnswer.response.message).not.toContain("72条射线");
 
     const firstDefinition = routeLocalConversationTurn({ message: "视觉通透性是怎么计算的？", semanticContext });
@@ -242,6 +242,47 @@ describe("decision engine", () => {
     expect(resolveNegatedSpatialAnchorRegionIds("提高西南区域绿化")).toEqual([]);
   });
 
+  it("routes metric definitions by the actually matched alias and blocks single-character aliases", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    const result = await buildDecisionContext({ project, placedUnits: [], workingRevisionId: "revision-match-metric" });
+    const semanticContext = buildDecisionAssistantSemanticContext({ project, context: result.context, locale: "zh" });
+    const openness = routeLocalConversationTurn({ message: "开敞程度是什么意思？", semanticContext });
+    expect(openness.resolved).toBe(true);
+    if (!openness.resolved) throw new Error("openness route missing");
+    expect(openness.response.type).toBe("answer");
+    if (openness.response.type === "answer") expect(openness.response.message).toContain("空间效率");
+    const risk = routeLocalConversationTurn({ message: "什么是风险？", semanticContext });
+    expect(risk.resolved).toBe(false);
+  });
+
+  it("answers composite metric definitions with real structure and localized units", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    const result = await buildDecisionContext({ project, placedUnits: [], workingRevisionId: "revision-composite-defs" });
+    const semanticContext = buildDecisionAssistantSemanticContext({ project, context: result.context, locale: "zh" });
+
+    const overall = routeLocalConversationTurn({ message: "综合评分是什么", semanticContext });
+    expect(overall.resolved).toBe(true);
+    if (!overall.resolved || overall.response.type !== "answer") throw new Error("overall route missing");
+    expect(overall.response.message).toContain("加权");
+    expect(overall.response.message).not.toContain("尚无已验证的详细定义");
+
+    const openness = routeLocalConversationTurn({ message: "目标区域开敞度是什么", semanticContext });
+    expect(openness.resolved).toBe(true);
+    if (!openness.resolved || openness.response.type !== "answer") throw new Error("openness route missing");
+    expect(openness.response.message).toContain("比例");
+
+    const wind = routeLocalConversationTurn({ message: "通风条件是什么", semanticContext });
+    expect(wind.resolved).toBe(true);
+    if (!wind.resolved || wind.response.type !== "answer") throw new Error("wind route missing");
+    expect(wind.response.message).toContain("通风条件");
+    expect(wind.response.message).not.toContain("relative");
+
+    const indicatorAsk = routeLocalConversationTurn({ message: "哪个指标目前最低？", semanticContext });
+    expect(indicatorAsk.resolved).toBe(true);
+    if (!indicatorAsk.resolved || indicatorAsk.response.type !== "answer") throw new Error("indicator route missing");
+    expect(indicatorAsk.response.message).toContain("指标");
+  });
+
   it("uses the shared local answer, clarification and intent contract", async () => {
     const interpreter = new LocalDecisionLanguageInterpreter();
     const signal = new AbortController().signal;
@@ -264,6 +305,21 @@ describe("decision engine", () => {
     expect(protectedLandscape).toMatchObject({
       type: "intent",
       intent: { protectedDisplayCodes: ["G1"] }
+    });
+  });
+
+  it("handles vague local requests with concrete guidance instead of generic rejections", async () => {
+    const interpreter = new LocalDecisionLanguageInterpreter();
+    const signal = new AbortController().signal;
+    await expect(interpreter.interpret(assistantRequestFixture({ message: "帮我看看" }), signal)).resolves.toMatchObject({ type: "answer" });
+    const vague = await interpreter.interpret(assistantRequestFixture({ message: "呃……" }), signal);
+    expect(vague).toMatchObject({ type: "clarification" });
+    if (vague.type === "clarification") expect(vague.message).toContain("例如");
+    await expect(interpreter.interpret(assistantRequestFixture({ message: "移动 A3 到中央区域" }), signal)).resolves.toMatchObject({ type: "intent", executableRequested: true });
+    await expect(interpreter.interpret(assistantRequestFixture({ message: "提高绿化率" }), signal)).resolves.toMatchObject({
+      type: "intent",
+      executableRequested: true,
+      intent: { mode: "optimize", goals: [expect.objectContaining({ metricId: "green-ratio" })] }
     });
   });
 });

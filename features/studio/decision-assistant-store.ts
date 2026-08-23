@@ -158,6 +158,7 @@ type AssistantState = {
   requestAssistant: (input: ProposalRequestInput, recovery?: AssistantRecoveryRequest) => Promise<DecisionAssistantSessionResult | undefined>;
   recoverFailedAssistant: (input: ProposalRequestInput, mode: "remote" | "local") => Promise<DecisionAssistantSessionResult | undefined>;
   planRetainedIntent: (input: ProposalRequestInput) => Promise<DecisionProposal | undefined>;
+  regenerateRetainedFromCurrent: (input: ProposalRequestInput) => Promise<DecisionProposal | undefined>;
   requestInsight: (project: Project, input: InsightRequestInput) => Promise<void>;
   clearInsights: () => void;
 };
@@ -372,7 +373,8 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       activeRequestIdentity: undefined,
       proposal: undefined,
       proposalStatus: "idle",
-      proposalError: undefined
+      proposalError: undefined,
+      repeatedCandidateNote: undefined
     });
   },
   appendCandidateReference: (candidateId, resumed = false, content) => {
@@ -407,7 +409,8 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       planningContinuation: undefined,
       planningContinuationBaseline: undefined,
       continuationFailureKey: undefined,
-      destructiveIntentState: undefined
+      destructiveIntentState: undefined,
+      repeatedCandidateNote: undefined
     });
   },
   invalidateForLayoutChange: () => {
@@ -465,7 +468,8 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       failedTurn: staleSnapshot,
       timeline,
       modelUnavailable: false,
-      destructiveIntentState: undefined
+      destructiveIntentState: undefined,
+      repeatedCandidateNote: undefined
     });
   },
   clearInsights: () => {
@@ -605,7 +609,11 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       } catch (error) {
         throw classifyRuntimeError(error, { requestId, turnId }, "context_build");
       }
-      if (controller.signal.aborted || (input.isCurrent && !input.isCurrent())) return undefined;
+      // A superseded (not aborted) request must fail loudly through the stale
+      // path instead of returning silently: the UI was left spinning with no
+      // error and no recovery button.
+      if (controller.signal.aborted) return undefined;
+      if (input.isCurrent && !input.isCurrent()) throw new DecisionAssistantStaleError();
       const semanticContext = buildDecisionAssistantSemanticContext({
         project: input.project,
         context: bundle.context,
@@ -799,6 +807,17 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         recoveryState: stale ? "stale" : "failed"
       });
       if (!recovery && recoveryActionsForFailure(failedSnapshot).includes("local_fallback")) {
+        set({
+          timeline: appendTimeline(get().timeline, {
+            entryId: `${requestId}-local-fallback-note`,
+            kind: "error",
+            role: "system",
+            content: "远端自然语言理解暂时不可用，已自动切换为基础解析模式继续处理。",
+            createdAt: new Date().toISOString(),
+            turnId,
+            requestId
+          })
+        });
         return get().requestAssistant(input, { mode: "local", snapshot: failedSnapshot });
       }
       return undefined;
@@ -897,12 +916,86 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         proposalStatus: "error",
         interactionStatus: "error",
         proposalError: undefined,
-        continuationFailureKey: failure.failureKey,
+        continuationFailureKey: failure.failureKey
+        // The retained intent/continuation stay available so the panel can
+        // offer "基于最新方案重新生成" instead of leaving the user with a
+        // message and no button.
+      });
+      return undefined;
+    }
+  },
+  regenerateRetainedFromCurrent: async (input) => {
+    const state = get();
+    const continuation = state.planningContinuation;
+    const retained = state.retainedIntent;
+    if ((!continuation || !state.planningContinuationBaseline) && (!retained || !state.retainedIntentBaseline || !state.retainedIntentRequirement)) {
+      set({ interactionStatus: "error", proposalStatus: "error", proposalError: "当前没有可继续生成的调整目标。" });
+      return undefined;
+    }
+    proposalController?.abort();
+    proposalController = new AbortController();
+    const controller = proposalController;
+    const identity = continuation?.continuationId ?? state.retainedIntentBaseline!.requestId;
+    useRuntimeFailureStore.getState().clear("continuation", identity);
+    set({ interactionStatus: "planning", proposalStatus: "calculating", proposalError: undefined, proposal: undefined, continuationFailureKey: undefined });
+    let stage: "context_build" | "planning" = "context_build";
+    try {
+      const bundle = await buildDecisionContext({
+        project: input.project,
+        placedUnits: input.placedUnits,
+        workingRevisionId: input.workingRevisionId,
+        designId: input.designId,
+        selectedPlacementId: input.selectedPlacementId,
+        selectedSpaceUnitId: input.selectedSpaceUnitId,
+        analysisState: input.analysisState,
+        signal: controller.signal
+      });
+      const baseline: DecisionAssistantRequestIdentity = {
+        projectId: input.project.id,
+        designId: input.designId,
+        workingRevisionId: input.workingRevisionId,
+        contextFingerprint: bundle.contextFingerprint,
+        requestId: nextRequestId("regenerate-request", proposalSequence++)
+      };
+      activeAssistantIdentity = baseline;
+      const getCurrentIdentity = () => controller.signal.aborted
+        || activeAssistantIdentity?.requestId !== baseline.requestId
+        || (input.isCurrent && !input.isCurrent())
+        ? undefined
+        : activeAssistantIdentity;
+      const plannerRequest = createPlannerRequest(input, bundle, baseline.requestId, new Date().toISOString(), controller);
+      stage = "planning";
+      const proposal = continuation
+        ? await assistantSession.planContinuation({ continuation, plannerRequest, baseline, getCurrentIdentity })
+        : await assistantSession.planRetainedIntent({ intent: retained!, sourceRequirement: state.retainedIntentRequirement!, plannerRequest, baseline, getCurrentIdentity });
+      set({
+        proposal,
+        proposalStatus: "ready",
+        proposalError: undefined,
+        repeatedCandidateNote: deriveRepeatedCandidateNote(proposal),
+        interactionStatus: "ready",
         retainedIntent: undefined,
         retainedIntentBaseline: undefined,
         retainedIntentRequirement: undefined,
         planningContinuation: undefined,
-        planningContinuationBaseline: undefined
+        planningContinuationBaseline: undefined,
+        continuationFailureKey: undefined
+      });
+      return proposal;
+    } catch (error) {
+      if (isAbortError(error)) return undefined;
+      const stale = error instanceof DecisionAssistantStaleError;
+      const classified = stale
+        ? runtimeError("stale", "stale_context", { requestId: identity, turnId: identity }, { recoverability: "regenerate_current", cause: error })
+        : classifyRuntimeError(error, { requestId: identity, turnId: identity }, stage);
+      const failure = recordRuntimeFailure("continuation", identity, classified);
+      reportDecisionRuntimeFailure("proposal", classified);
+      set({
+        proposal: undefined,
+        proposalStatus: "error",
+        interactionStatus: "error",
+        proposalError: undefined,
+        continuationFailureKey: failure.failureKey
       });
       return undefined;
     }
@@ -967,7 +1060,8 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       if (isAbortError(error)) return;
       if (get().insightRequestId !== requestId) return;
       reportDecisionRuntimeFailure("insight", error);
-      set({ insightStatus: "idle", insightError: undefined });
+      const classified = classifyRuntimeError(error, { requestId, turnId: requestId }, "planning");
+      set({ insightStatus: "error", insightError: classified.safeMessage });
     }
   }
 }));

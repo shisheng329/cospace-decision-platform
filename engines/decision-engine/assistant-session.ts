@@ -86,7 +86,7 @@ export class DecisionAssistantSession {
     getCurrentIdentity: () => DecisionAssistantRequestIdentity | undefined;
   }): Promise<DecisionAssistantSessionResult> {
     const baseline = identityFrom(input.assistantRequest);
-    const fastPath = routeLocalConversationTurn({ message: input.assistantRequest.message, semanticContext: input.assistantRequest.semanticContext, activeCandidate: input.activeCandidate });
+    const fastPath = routeLocalConversationTurn({ message: input.assistantRequest.message, semanticContext: input.assistantRequest.semanticContext, activeCandidate: input.activeCandidate, contextFingerprint: input.assistantRequest.contextFingerprint });
     const responseSource = fastPath.resolved ? "local_deterministic" as const : "provider" as const;
     const response = fastPath.resolved
       ? fastPath.response

@@ -68,7 +68,8 @@ export class DecisionAssistantServiceError extends Error {
     readonly attempt?: number,
     readonly durationMs?: number,
     readonly rateLimitSource?: "provider",
-    readonly retryAfterMs?: number
+    readonly retryAfterMs?: number,
+    readonly validationIssues?: string[]
   ) {
     super(message);
     this.name = "DecisionAssistantServiceError";
@@ -136,6 +137,7 @@ function diagnosticIssueCategories(error: unknown) {
     if (issue.startsWith("unknown displayCode")) return "unknown_display_code";
     if (issue.startsWith("explicit metric anchor")) return "explicit_metric_anchor_conflict";
     if (issue.startsWith("explicit spatial anchor")) return "explicit_spatial_anchor_conflict";
+    if (issue.startsWith("explicitly negated region")) return "explicitly_negated_region";
     if (issue.startsWith("unsupported intent mode")) return "unsupported_intent_mode";
     return "schema_constraint";
   }))].slice(0, 12);
@@ -306,7 +308,10 @@ async function interpretWithProfile(request: DecisionAssistantRequestEnvelope, p
     lastValidationError instanceof Error ? lastValidationError.message : "Decision assistant returned an invalid response",
     undefined,
     2,
-    now() - startedAt
+    now() - startedAt,
+    undefined,
+    undefined,
+    diagnosticIssueCategories(lastValidationError)
   );
 }
 

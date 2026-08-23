@@ -241,7 +241,7 @@ describe("generalized decision grounding", () => {
     expect(tolerated).toMatchObject({ recommendationEligible: true, hasTradeoff: true });
   });
 
-  it("does not expose a CandidateOption that exceeds the grounded overall-score safety limit", async () => {
+  it("exposes goal-improving options beyond the overall-score safety limit as transparent tradeoffs", async () => {
     const context: DecisionContext = decisionContextFixture({ placements: [] });
     const request: DecisionRequestEnvelope = {
       requestId: "unsafe-plan-request",
@@ -262,7 +262,11 @@ describe("generalized decision grounding", () => {
       { metricId: "green-ratio", direction: "increase", priority: "primary" },
       { maxOverallScoreDecrease: 3 }
     ), "提高绿化率，但综合评分不要明显下降");
-    expect(proposal.candidateOptions).toEqual([]);
-    expect(proposal.issues.some((issue) => issue.issueId === "no-goal-satisfying-option")).toBe(true);
+    // The safety line no longer hides genuine primary-goal improvements: they
+    // are offered with an explicit cost disclosure and the user decides.
+    expect(proposal.candidateOptions?.length ?? 0).toBeGreaterThan(0);
+    expect(proposal.summary).toContain("权衡");
+    expect(proposal.candidateOptions?.[0]?.summary).toContain("代价");
+    expect(proposal.issues.some((issue) => issue.issueId === "no-goal-satisfying-option")).toBe(false);
   });
 });

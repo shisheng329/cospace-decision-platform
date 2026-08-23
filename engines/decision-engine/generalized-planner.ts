@@ -44,6 +44,7 @@ type EvaluatedPlan = StrategyCandidate & {
   safetySatisfied: boolean;
   preferenceScore: number;
   recommendationEligible: boolean;
+  primaryImproves: boolean;
   hasTradeoff: boolean;
 };
 
@@ -352,6 +353,9 @@ function evaluatedPlan(candidate: StrategyCandidate, evaluation: PlanEvaluation,
     safetySatisfied: (evaluation.scoreDeltas?.overall ?? 0) >= -(goalSet.maxOverallScoreDecrease ?? 3),
     preferenceScore: candidate.operations.filter((operation) => goalSet.preferredOperations.includes(operation.kind as "add" | "move" | "rotate" | "remove")).length,
     recommendationEligible: policy.recommendationEligible,
+    // The primary goal genuinely improves even when the overall score falls
+    // beyond the safety margin; these plans form the tradeoff tier.
+    primaryImproves: (primary.length === 0 || policy.primaryUtility > EPSILON) && !policy.violatesTolerance,
     hasTradeoff: policy.hasTradeoff
   };
 }
@@ -364,6 +368,15 @@ function comparePlans(left: EvaluatedPlan, right: EvaluatedPlan) {
     || right.secondaryScore - left.secondaryScore
     || right.overallDelta - left.overallDelta
     || right.preferenceScore - left.preferenceScore
+    || left.stableKey.localeCompare(right.stableKey);
+}
+
+// Tradeoff plans improve the primary goal most while hurting the overall
+// score least; the disclosure text carries the actual cost.
+function compareTradeoffPlans(left: EvaluatedPlan, right: EvaluatedPlan) {
+  return right.primaryScore - left.primaryScore
+    || right.overallDelta - left.overallDelta
+    || right.secondaryScore - left.secondaryScore
     || left.stableKey.localeCompare(right.stableKey);
 }
 
@@ -414,9 +427,25 @@ function semanticAlternativeKey(plan: EvaluatedPlan) {
   return `${operation.kind}:${operation.before.id}`;
 }
 
+/**
+ * Distinctness key for the evaluation early-exit. move/rotate keep their
+ * alternative key; add/remove plans (which never had one) get a destination
+ * key so add-only requests can stop early instead of exhausting the whole
+ * evaluation budget.
+ */
+function evaluationDistinctKey(plan: EvaluatedPlan) {
+  const alternative = semanticAlternativeKey(plan);
+  if (alternative) return alternative;
+  return plan.operations.map((operation) => {
+    if (operation.kind === "add") return `add:${operation.placement.spaceUnitId}:${operation.placement.row}:${operation.placement.col}`;
+    if (operation.kind === "remove") return `remove:${operation.placement.id}`;
+    return operation.kind;
+  }).join("+");
+}
+
 const FULL_SEARCH_POOL_LIMIT = 480;
 const EVALUATION_COUNT_BUDGET = 24;
-const EARLY_EXIT_MIN_EVALUATIONS = 6;
+const EARLY_EXIT_MIN_EVALUATIONS = 12;
 const PLANNING_EVALUATION_BUDGET_MS = 12_000;
 
 function preRankSearchCandidates(
@@ -479,7 +508,24 @@ function separatedFromSelected(plan: EvaluatedPlan, selected: EvaluatedPlan[], s
     Math.abs(destination.row - selectedCell.row) + Math.abs(destination.col - selectedCell.col) >= separation));
 }
 
-function materializeOptions(plans: EvaluatedPlan[], evaluationRevisionId: string, evaluationContextFingerprint: string) {
+function planCostText(plan: EvaluatedPlan, context: DecisionContext) {
+  const goalIds = new Set(plan.satisfaction.map((item) => item.metricId));
+  const drops = Object.entries(plan.evaluation.scoreDeltas ?? {})
+    .filter(([metricId, delta]) => metricId !== "overall" && !goalIds.has(metricId) && typeof delta === "number" && delta < -EPSILON)
+    .sort((left, right) => (left[1] as number) - (right[1] as number))
+    .slice(0, 2)
+    .map(([metricId, delta]) => `${metricCatalogEntry(context.metricCatalog, metricId)?.businessName.zh ?? metricId} ${Number((delta as number).toFixed(1))} 分`);
+  const overall = Number(plan.overallDelta.toFixed(1));
+  return `满足当前主要目标，但需要付出代价：综合评分预计 ${overall >= 0 ? "+" : ""}${overall} 分${drops.length > 0 ? `（${drops.join("、")}）` : ""}。接受这些代价即可采纳，不接受可不采纳。`;
+}
+
+function materializeOptions(
+  plans: EvaluatedPlan[],
+  evaluationRevisionId: string,
+  evaluationContextFingerprint: string,
+  context: DecisionContext,
+  tradeoff = false
+) {
   // Prefer genuinely distinct alternatives first so three options do not all
   // rotate the same unit; repetition remains possible when nothing else
   // satisfies the request.
@@ -531,7 +577,9 @@ function materializeOptions(plans: EvaluatedPlan[], evaluationRevisionId: string
       evaluationContextFingerprint,
       goalSatisfaction: plan.satisfaction,
       overallScoreDelta: plan.evaluation.scoreDeltas?.overall ?? null,
-      summary: plan.primarySatisfied ? "满足当前主要目标。" : "在当前约束下最接近主要目标。"
+      summary: tradeoff
+        ? planCostText(plan, context)
+        : plan.primarySatisfied ? "满足当前主要目标。" : "在当前约束下最接近主要目标。"
     };
   });
   return { operations, options };
@@ -594,6 +642,7 @@ export async function generateGroundedDecisionProposal(input: {
   }
 
   let materialized = { operations: [] as ProposedOperation[], options: [] as CandidateOption[] };
+  let tradeoff = false;
   // Data-driven weak-region bias for requests that did not name a region and
   // are not explicit removals: it only re-orders the evaluation budget and is
   // reported transparently in the summary, never as a hard anchor.
@@ -631,7 +680,7 @@ export async function generateGroundedDecisionProposal(input: {
       const plan = evaluatedPlan(candidate, evaluation, goalSet, context);
       singles.push(plan);
       if (plan.recommendationEligible) {
-        const key = semanticAlternativeKey(plan);
+        const key = evaluationDistinctKey(plan);
         if (key) distinctEligibleKeys.add(key);
       }
       // Keep the common case fast: once a few genuinely distinct eligible
@@ -663,7 +712,16 @@ export async function generateGroundedDecisionProposal(input: {
       }
       ranked = pairs.filter((plan) => plan.recommendationEligible).sort(comparePlans);
     }
-    materialized = materializeOptions(ranked.sort(comparePlans), context.workingRevisionId, contextFingerprint);
+    // Tradeoff tier: when no plan satisfies the goal inside the safety margin,
+    // plans that genuinely improve the primary goal at a measurable overall
+    // cost are offered transparently instead of a misleading "no legal
+    // candidates" message. The user decides by accepting or not.
+    if (ranked.length === 0) {
+      const tradeoffSingles = singles.filter((plan) => !plan.recommendationEligible && plan.primaryImproves).sort(compareTradeoffPlans);
+      ranked = tradeoffSingles;
+      tradeoff = ranked.length > 0;
+    }
+    materialized = materializeOptions(ranked.sort(comparePlans), context.workingRevisionId, contextFingerprint, context, tradeoff);
     if (materialized.options.length === 0) {
       const message = "当前合法候选没有真实改善全部主要目标。";
       unresolvedConstraints.push(message);
@@ -687,6 +745,9 @@ export async function generateGroundedDecisionProposal(input: {
   const proposalId = `decision-proposal-${(await sha256Fingerprint(proposalBody)).slice(0, 20)}`;
   const weakRegionReason = weakRegion?.reason;
   const weakRegionAggregate = weakRegion && !targetResolution.aggregate ? buildIntentTargetAggregate(context, weakRegion.snapshot) : undefined;
+  const tradeoffOverallDrop = tradeoff && materialized.options.length > 0
+    ? Math.min(...materialized.options.map((option) => option.overallScoreDelta ?? 0))
+    : null;
   const proposal: DecisionProposal = {
     proposalId,
     projectId: context.projectId,
@@ -696,9 +757,15 @@ export async function generateGroundedDecisionProposal(input: {
     baseContextFingerprint: contextFingerprint,
     userRequirement: sourceRequirement,
     summary: materialized.options.length > 0
-      ? `已生成 ${materialized.options.length} 个可比较方案。${weakRegionReason ? ` ${weakRegionReason}` : ""}`
+      ? tradeoff
+        ? `已生成 ${materialized.options.length} 个需要权衡的方案：能改善主要目标，但会降低其他指标分数（综合评分最多预计下降 ${Number(Math.abs(tradeoffOverallDrop ?? 0).toFixed(1))} 分），接受代价可采纳，不接受可不采纳。${weakRegionReason ? ` ${weakRegionReason}` : ""}`
+        : `已生成 ${materialized.options.length} 个可比较方案。${weakRegionReason ? ` ${weakRegionReason}` : ""}`
       : `当前目标尚未形成可执行方案。${weakRegionReason ? ` ${weakRegionReason}` : ""}`,
-    rationale: materialized.options.length > 0 ? "方案按主要目标、次要目标、安全影响和稳定顺序排列。" : unresolvedConstraints[0] ?? "当前目标仅支持分析说明。",
+    rationale: materialized.options.length > 0
+      ? tradeoff
+        ? "方案按主要目标改善幅度与代价从低到高排列；采纳即表示接受所列代价。"
+        : "方案按主要目标、次要目标、安全影响和稳定顺序排列。"
+      : unresolvedConstraints[0] ?? "当前目标仅支持分析说明。",
     expectedImpacts: materialized.operations.map((operation) => operation.expectedImpact),
     warnings: [],
     assumptions: [...goalSet.assumptions],

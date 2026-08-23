@@ -441,6 +441,75 @@ describe("decision assistant contract", () => {
     expect(() => validateAssistantDecisionSemantics(corrected, request)).not.toThrow();
   });
 
+  it("treats negated metric mentions as forbidden instead of required anchors", () => {
+    const request = parseDecisionAssistantRequest(assistantRequestFixture({ message: "帮我优化空间效率，但不要绿化" }));
+    const response = parseAssistantDecisionResponse({
+      type: "intent", message: "我将优先改善空间效率。", executableRequested: true,
+      evidenceRefs: [], claims: [], assumptions: [],
+      intent: {
+        mode: "optimize",
+        goals: [{ metricId: "spatial-efficiency", direction: "increase", priority: "primary" }],
+        regionIds: [],
+        referencedDisplayCodes: [],
+        protectedDisplayCodes: [],
+        forbiddenOperations: ["remove"],
+        preferredOperations: ["move"],
+        spaceUnitReferences: []
+      }
+    });
+    expect(() => validateAssistantDecisionSemantics(response, request)).not.toThrow();
+  });
+
+  it("disambiguates overlapping metric aliases with the longest matched anchor", () => {
+    const base = assistantRequestFixture();
+    const request = parseDecisionAssistantRequest({
+      ...base,
+      message: "提高开敞程度",
+      semanticContext: {
+        ...base.semanticContext,
+        metricCatalog: [
+          ...base.semanticContext.metricCatalog.map((metric) => metric.metricId === "spatial-efficiency"
+            ? { ...metric, aliases: [...metric.aliases, "开敞程度"] }
+            : metric),
+          {
+            metricId: "target-open-cell-ratio", label: "目标区域开敞度", aliases: ["开敞度", "开敞", "拥挤"],
+            valueBasis: "geometry", objectiveKind: "maximize", planningSupport: "actionable",
+            verifiedDefinition: "目标区域未被占用的网格比例。", verifiedCalculationBasis: "按目标区域空置网格计算。",
+            precisionBoundary: "确定性比较估计。", definitionEvidenceId: "ev_definition_target-open-cell-ratio"
+          }
+        ]
+      }
+    });
+    const compositeOnly = parseAssistantDecisionResponse({
+      type: "intent", message: "我将优先改善开敞程度。", executableRequested: true,
+      evidenceRefs: [], claims: [], assumptions: [],
+      intent: {
+        mode: "optimize",
+        goals: [{ metricId: "spatial-efficiency", direction: "increase", priority: "primary" }],
+        regionIds: [], referencedDisplayCodes: [], protectedDisplayCodes: [],
+        forbiddenOperations: ["remove"], preferredOperations: ["move"], spaceUnitReferences: []
+      }
+    });
+    expect(() => validateAssistantDecisionSemantics(compositeOnly, request)).not.toThrow();
+    const actionableOnly = parseAssistantDecisionResponse({
+      type: "intent", message: "我将优先改善目标区域开敞度。", executableRequested: true,
+      evidenceRefs: [], claims: [], assumptions: [],
+      intent: {
+        mode: "optimize",
+        goals: [{ metricId: "target-open-cell-ratio", direction: "increase", priority: "primary" }],
+        regionIds: [], referencedDisplayCodes: [], protectedDisplayCodes: [],
+        forbiddenOperations: ["remove"], preferredOperations: ["move"], spaceUnitReferences: []
+      }
+    });
+    try {
+      validateAssistantDecisionSemantics(actionableOnly, request);
+      throw new Error("expected the longest alias anchor to be required");
+    } catch (error) {
+      expect(error).toBeInstanceOf(DecisionAssistantValidationError);
+      expect((error as DecisionAssistantValidationError).issues.join(" ")).toContain("explicit metric anchor omitted: spatial-efficiency");
+    }
+  });
+
   it("rejects intents that omit an explicit display code anchor", () => {
     const request = parseDecisionAssistantRequest(assistantRequestFixture({ message: "旋转 A3" }));
     const response = parseAssistantDecisionResponse({

@@ -600,7 +600,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     });
     scheduleEvaluation(project, placedUnits);
   },
-  setVersionContext: (activeLayoutId, workingRevisionId, placedUnits, nextInstanceNumberBySpaceUnitId) => set({ activeLayoutId, workingRevisionId, candidatePlanningGate: undefined, candidateRefreshRequestId: undefined, candidateRefreshStatus: "idle", ...(placedUnits ? { placedUnits } : {}), ...(nextInstanceNumberBySpaceUnitId ? { nextInstanceNumberBySpaceUnitId } : {}) }),
+  setVersionContext: (activeLayoutId, workingRevisionId, placedUnits, nextInstanceNumberBySpaceUnitId) => {
+    // Switching design/revision supersedes any in-flight assistant request;
+    // without invalidation the assistant panel stays busy with no error.
+    useDecisionAssistantStore.getState().invalidateForLayoutChange();
+    set({ activeLayoutId, workingRevisionId, candidatePlanningGate: undefined, candidateRefreshRequestId: undefined, candidateRefreshStatus: "idle", ...(placedUnits ? { placedUnits } : {}), ...(nextInstanceNumberBySpaceUnitId ? { nextInstanceNumberBySpaceUnitId } : {}) });
+  },
   ensureWorkingRevision: (project): string | undefined => {
     if (get().workingRevisionId) return get().workingRevisionId;
     try {

@@ -7,6 +7,7 @@ import type {
 } from "@/domain/decision-assistant";
 import type { DecisionLanguageInterpreter } from "./language-interpreter";
 import { isNegatedMention } from "./spatial-direction";
+import { explicitAdjustmentRequest } from "./semantic-policy";
 
 function normalized(value: string) {
   return value.toLocaleLowerCase().replace(/\s+/g, "");
@@ -48,7 +49,7 @@ function matchingGoals(request: DecisionAssistantRequestEnvelope, regionId?: str
   const message = normalized(request.message);
   return request.semanticContext.metricCatalog.flatMap((metric) => {
     const anchors = [metric.metricId, metric.label, ...metric.aliases];
-    return anchors.some((anchor) => normalized(anchor).length >= 2 && message.includes(normalized(anchor)))
+    return anchors.some((anchor) => normalized(anchor).length >= 2 && message.includes(normalized(anchor)) && !isNegatedMention(request.message, anchor))
       ? [{ metricId: metric.metricId, direction: goalDirection(request.message), priority: "primary" as const, ...(regionId ? { regionId } : {}) }]
       : [];
   });
@@ -120,13 +121,25 @@ export class LocalDecisionLanguageInterpreter implements DecisionLanguageInterpr
     const mode = requestedMode(request.message);
     const regions = matchingRegions(request);
     const goals = matchingGoals(request, regions.length === 1 ? regions[0]?.regionId : undefined);
-    const analysisQuestion = includesAny(value, ["分析", "检查", "问题", "怎么样", "如何", "合理吗", "多少", "当前", "现状", "最大问题"]);
+    const analysisQuestion = includesAny(value, ["分析", "检查", "问题", "怎么样", "如何", "合理吗", "多少", "当前", "现状", "最大问题", "看看", "评估", "能不能", "可以吗"]);
     if (!mode && analysisQuestion) return analysisAnswer(request);
 
     if (!mode) {
+      // A short message right after a clarification is probably an attempt to
+      // answer it; ask for the complete sentence instead of looping the same
+      // generic clarification.
+      const lastAssistant = [...(request.recentConversation ?? [])].reverse().find((entry) => entry.role === "assistant");
+      if (lastAssistant && normalized(value).length <= 10 && /(请说明|请先选择|请提供|还不能可靠判断)/.test(lastAssistant.content)) {
+        return {
+          type: "clarification",
+          message: "你像是在回应我上一轮的问题。请把动作和对象说完整，例如“把 A1 移到北侧”或“提高中央区域绿化”。",
+          missingFields: ["goalOrQuestion"],
+          assumptions: []
+        };
+      }
       return {
         type: "clarification",
-        message: "我还不能可靠判断你要分析什么或调整什么。请说明指标、区域，或使用画布中的对象显示代号。",
+        message: buildContextualClarification(request),
         missingFields: ["goalOrQuestion"],
         assumptions: []
       };
@@ -187,11 +200,25 @@ export class LocalDecisionLanguageInterpreter implements DecisionLanguageInterpr
     return {
       type: "intent",
       message: "已按当前项目中的真实指标、区域和对象理解这次请求。",
-      executableRequested: true,
+      // Explicit commands are adjustments by definition; optimize phrasing
+      // counts when it names a concrete goal or explicitly asks to act now.
+      executableRequested: mode === "move" || mode === "rotate" || mode === "remove"
+        || (mode === "optimize" && goals.length > 0)
+        || (mode !== "analyze" && explicitAdjustmentRequest(request.message)),
       evidenceRefs: [],
       claims: [],
       assumptions: [],
       intent
     };
   }
+}
+
+function buildContextualClarification(request: DecisionAssistantRequestEnvelope) {
+  const weakest = [...request.semanticContext.evaluation.dimensions].sort((left, right) => left.value - right.value)[0];
+  const exampleCode = request.semanticContext.references[0]?.displayCode ?? request.semanticContext.selection?.displayCode;
+  const examples = [
+    weakest ? `“${weakest.label}有点低，帮我优化”` : "“提高中央区域绿化”",
+    exampleCode ? `“把 ${exampleCode} 移到北侧”` : ""
+  ].filter(Boolean).join("，或");
+  return `我还不能可靠判断你要分析什么或调整什么。你可以直接说目标或操作，例如${examples}。`;
 }

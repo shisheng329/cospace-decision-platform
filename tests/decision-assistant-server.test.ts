@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { POST, resetDecisionAssistantRouteStateForTests, sameOrigin } from "@/app/api/decision-assistant/route";
+import { POST, resetDecisionAssistantRouteStateForTests, sameOrigin, semanticInvalidMessage } from "@/app/api/decision-assistant/route";
 import { DecisionAssistantServiceError, interpretDecisionRequest, OpenAICompatibleDecisionProvider } from "@/app/api/decision-assistant/deepseek-server";
 import { DecisionAssistantSession } from "@/engines/decision-engine/assistant-session";
 import { buildDecisionInterpreterMessages } from "@/engines/decision-engine/decision-interpreter-prompt";
@@ -167,6 +167,17 @@ describe("DeepSeek decision interpreter", () => {
 });
 
 describe("decision assistant route", () => {
+  it("turns semantic validation diagnostics into actionable user messages", () => {
+    expect(semanticInvalidMessage(["unknown_metric"])).toContain("指标");
+    expect(semanticInvalidMessage(["unknown_region"])).toContain("区域");
+    expect(semanticInvalidMessage(["explicitly_negated_region"])).toContain("排除");
+    expect(semanticInvalidMessage(["explicit_spatial_anchor_conflict"])).toContain("正东");
+    expect(semanticInvalidMessage(["explicit_metric_anchor_conflict"])).toContain("指标");
+    expect(semanticInvalidMessage(["unknown_display_code"])).toContain("A1");
+    expect(semanticInvalidMessage(["schema_constraint"])).toBe("自然语言结果未通过语义校验，请重试。");
+    expect(semanticInvalidMessage(undefined)).toBe("自然语言结果未通过语义校验，请重试。");
+  });
+
   it("uses the browser-facing Host header for same-origin checks", () => {
     expect(sameOrigin(new Request("http://localhost:3000/api/decision-assistant", {
       headers: { Host: "127.0.0.1:3000", Origin: "http://127.0.0.1:3000" }

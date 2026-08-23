@@ -6,6 +6,7 @@ import type {
   DecisionIntentMode
 } from "@/domain/decision-assistant";
 import type { DecisionLanguageInterpreter } from "./language-interpreter";
+import { isNegatedMention } from "./spatial-direction";
 
 function normalized(value: string) {
   return value.toLocaleLowerCase().replace(/\s+/g, "");
@@ -40,7 +41,7 @@ function goalDirection(message: string) {
 function matchingRegions(request: DecisionAssistantRequestEnvelope) {
   const message = normalized(request.message);
   return request.semanticContext.regions.filter((region) => [region.regionId, region.label, ...region.aliases]
-    .some((alias) => alias.length >= 2 && message.includes(normalized(alias))));
+    .some((alias) => alias.length >= 2 && message.includes(normalized(alias)) && !isNegatedMention(request.message, alias)));
 }
 
 function matchingGoals(request: DecisionAssistantRequestEnvelope, regionId?: string): DecisionIntentGoal[] {

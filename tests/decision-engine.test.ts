@@ -10,6 +10,7 @@ import { LocalDecisionLanguageInterpreter } from "@/engines/decision-engine/loca
 import { assistantRequestFixture } from "./fixtures/decision-assistant";
 import { decisionContextFixture as context } from "./fixtures/decision-context";
 import { routeLocalConversationTurn } from "@/engines/decision-engine/conversation-router";
+import { resolveExplicitSpatialAnchor, resolveNegatedSpatialAnchorRegionIds } from "@/engines/decision-engine/spatial-direction";
 import { parseDecisionAssistantRequest } from "@/engines/decision-engine/assistant-schema";
 
 describe("decision engine", () => {
@@ -229,6 +230,16 @@ describe("decision engine", () => {
     vi.stubGlobal("crypto", { subtle: undefined });
     await expect(fingerprintDecisionContext(context())).rejects.toThrow("DECISION_FINGERPRINT_UNAVAILABLE");
     vi.unstubAllGlobals();
+  });
+
+  it("anchors affirmative directions and ignores negated direction mentions", () => {
+    expect(resolveExplicitSpatialAnchor("我要提高正东方向区域的公共空间比例。而不是东南区域")?.regionId).toBe("east");
+    expect(resolveExplicitSpatialAnchor("我说的是正东区域不是东南区域")?.regionId).toBe("east");
+    expect(resolveExplicitSpatialAnchor("提高西南区域绿化")?.regionId).toBe("southwest");
+    expect(resolveExplicitSpatialAnchor("不要东南区域，其他地方都行")).toBeUndefined();
+    expect(resolveNegatedSpatialAnchorRegionIds("我要提高正东方向区域的公共空间比例。而不是东南区域")).toEqual(["southeast"]);
+    expect(resolveNegatedSpatialAnchorRegionIds("我说的是正东区域不是东南区域")).toEqual(["southeast"]);
+    expect(resolveNegatedSpatialAnchorRegionIds("提高西南区域绿化")).toEqual([]);
   });
 
   it("uses the shared local answer, clarification and intent contract", async () => {

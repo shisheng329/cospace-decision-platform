@@ -490,4 +490,69 @@ describe("P2 revised Studio preference contract", () => {
     const recommendedCol = recommendedOperation?.kind === "move" ? recommendedOperation.after.col : recommendedOperation?.kind === "add" ? recommendedOperation.placement.col : -1;
     expect(recommendedCol).toBeGreaterThanOrEqual(3);
   });
+
+  it("spreads options across a named region instead of clustering in one corner", async () => {
+    const surfaces = Array.from({ length: 25 }, (_, index) => ({ row: Math.floor(index / 5), col: index % 5, surface: "ground", analysisEnabled: true, probeAllowed: true, visibilityTraversable: true }));
+    const context: DecisionContext = {
+      projectId: "spread-project", designId: "spread-design", workingRevisionId: "spread-revision", projectVersion: "v1",
+      placements: [{ id: "placement-source", spaceUnitId: "unit", row: 0, col: 0, rotationDeg: 0, locked: false, instanceNumber: 1, displayCode: "A1", footprint: [{ row: 0, col: 0 }] }],
+      availableSpaceUnits: [{ id: "unit", displayCode: "A", name: { zh: "单元", en: "Unit" }, category: "building", footprint: { w: 1, h: 1 }, heightM: 1, rotatable: false, metrics: { greenRatio: 0.3 }, supportedSimulationLayers: ["green-ratio"] }],
+      grid: { rows: 5, cols: 5, cellSizeM: 1, surfaceRevision: "surface", surfaces },
+      spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } },
+      allowedOperations: ["add", "move"], constraints: { maxPlacedUnits: 10, allowedCellCount: 25, lockedPlacementIds: [] }, scoringRuleVersion: "rules", simulationRuleVersion: "simulation-rules", metricCatalogRevision: "d".repeat(64),
+      metricCatalog: [{
+        metricId: "green-ratio", businessName: { zh: "绿化率", en: "Green ratio" }, aliases: ["绿化率", "绿化"],
+        metricKind: "analysis", valueBasis: "analysis", objectiveKind: "maximize", unit: "%", domain: [0, 100],
+        dependencies: [], planningSupport: "actionable",
+        operationSensitivity: { move: "region-dependent", add: "direct", rotate: "direct", remove: "direct" },
+        current: { analysisValue: 70 }
+      }],
+      analysisResults: []
+    };
+    const intent: DecisionIntent = {
+      mode: "optimize",
+      goals: [{ metricId: "green-ratio", direction: "increase", priority: "primary", regionId: "east" }],
+      regionIds: ["east"],
+      referencedDisplayCodes: [],
+      protectedDisplayCodes: [],
+      forbiddenOperations: ["rotate", "remove"],
+      preferredOperations: ["add", "move"],
+      spaceUnitReferences: []
+    };
+    const preparation = await prepareGroundedDecisionPlanning({ intent, context, sourceRequirement: "提高东侧区域绿化" });
+    const proposal = await generateGroundedDecisionProposal({
+      request: {
+        requestId: "spread", requestedAt: "now", signal: new AbortController().signal,
+        input: { context, normalizedRequirement: "提高东侧区域绿化" },
+        // Every east-band cell is equally good, so without spatial spreading
+        // the top three options would all sit in the top-right 2x2 corner.
+        evaluatePlan: async (operations) => {
+          const operation = operations[0];
+          const col = operation?.kind === "move" ? operation.after.col : operation?.kind === "add" ? operation.placement.col : undefined;
+          if (typeof col !== "number" || col < 3) return { valid: false, globalDeltas: { "green-ratio": null }, targetDeltas: {}, scoreDeltas: { "green-ratio": null, overall: null }, metricObservations: {} };
+          return { valid: true, globalDeltas: { "green-ratio": 10 }, targetDeltas: {}, scoreDeltas: { "green-ratio": 2, overall: 1 }, metricObservations: {} };
+        }
+      },
+      intent,
+      sourceRequirement: "提高东侧区域绿化",
+      preparation
+    });
+    expect(proposal.candidateOptions?.length ?? 0).toBe(3);
+    const destinations = proposal.operations.map((proposed) => {
+      const operation = proposed.operation;
+      if (operation.kind === "add") return { row: operation.placement.row, col: operation.placement.col };
+      if (operation.kind === "move") return { row: operation.after.row, col: operation.after.col };
+      return { row: -1, col: -1 };
+    });
+    expect(destinations).toHaveLength(3);
+    for (const left of destinations) {
+      for (const right of destinations) {
+        if (left === right) continue;
+        expect(Math.abs(left.row - right.row) + Math.abs(left.col - right.col)).toBeGreaterThanOrEqual(2);
+      }
+    }
+    const rowSpan = Math.max(...destinations.map((cell) => cell.row)) - Math.min(...destinations.map((cell) => cell.row));
+    const colSpan = Math.max(...destinations.map((cell) => cell.col)) - Math.min(...destinations.map((cell) => cell.col));
+    expect(Math.max(rowSpan, colSpan)).toBeGreaterThanOrEqual(2);
+  });
 });

@@ -459,18 +459,48 @@ function preRankSearchCandidates(
   return [...candidates].sort((left, right) => rank(right) - rank(left) || left.stableKey.localeCompare(right.stableKey));
 }
 
+const MIN_OPTION_SEPARATION = 3;
+
+function operationDestinations(plan: EvaluatedPlan) {
+  return plan.operations.flatMap((operation) => {
+    if (operation.kind === "add") return [{ row: operation.placement.row, col: operation.placement.col }];
+    if (operation.kind === "move") return [{ row: operation.after.row, col: operation.after.col }];
+    if (operation.kind === "rotate") return [{ row: operation.before.row, col: operation.before.col }];
+    return [];
+  });
+}
+
+function separatedFromSelected(plan: EvaluatedPlan, selected: EvaluatedPlan[], separation: number) {
+  const destinations = operationDestinations(plan);
+  if (destinations.length === 0) return true;
+  const selectedDestinations = selected.flatMap(operationDestinations);
+  if (selectedDestinations.length === 0) return true;
+  return destinations.every((destination) => selectedDestinations.every((selectedCell) =>
+    Math.abs(destination.row - selectedCell.row) + Math.abs(destination.col - selectedCell.col) >= separation));
+}
+
 function materializeOptions(plans: EvaluatedPlan[], evaluationRevisionId: string, evaluationContextFingerprint: string) {
   // Prefer genuinely distinct alternatives first so three options do not all
   // rotate the same unit; repetition remains possible when nothing else
   // satisfies the request.
   const selected: EvaluatedPlan[] = [];
   const usedKeys = new Set<string>();
-  for (const plan of plans) {
-    if (selected.length >= 3) break;
-    const key = semanticAlternativeKey(plan);
-    if (key && usedKeys.has(key)) continue;
-    selected.push(plan);
-    if (key) usedKeys.add(key);
+  // Spread later options spatially so three options do not cluster in one
+  // corner of a named region; the recommended option stays the top-ranked
+  // plan. The separation threshold relaxes until three options exist, and
+  // repetition remains possible only when nothing else satisfies the request.
+  let separation = MIN_OPTION_SEPARATION;
+  while (selected.length < 3 && separation > 0) {
+    for (const plan of plans) {
+      if (selected.length >= 3) break;
+      if (selected.includes(plan)) continue;
+      const key = semanticAlternativeKey(plan);
+      if (key && usedKeys.has(key)) continue;
+      if (selected.length > 0 && !separatedFromSelected(plan, selected, separation)) continue;
+      selected.push(plan);
+      if (key) usedKeys.add(key);
+    }
+    separation -= 1;
   }
   for (const plan of plans) {
     if (selected.length >= 3) break;

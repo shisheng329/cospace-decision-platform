@@ -3,7 +3,7 @@ import type {
   AssistantDecisionResponse,
   DecisionAssistantRequestEnvelope
 } from "@/domain/decision-assistant";
-import { resolveExplicitSpatialAnchor } from "./spatial-direction";
+import { resolveExplicitSpatialAnchor, resolveNegatedSpatialAnchorRegionIds } from "./spatial-direction";
 
 const boundedText = (max: number) => z.string().trim().min(1).max(max);
 const displayCodeSchema = z.string().regex(/^[A-Z]+[1-9][0-9]*$/);
@@ -343,6 +343,16 @@ export function validateAssistantDecisionSemantics(response: AssistantDecisionRe
     if (!responseRegions.has(explicitSpatialAnchor.regionId)) {
       issues.push(`explicit spatial anchor conflicts with model region: ${explicitSpatialAnchor.regionId}`);
     }
+  }
+  const negatedRegions = resolveNegatedSpatialAnchorRegionIds(request.message);
+  if (intent && negatedRegions.length > 0) {
+    const responseRegions = new Set([
+      ...intent.regionIds,
+      ...intent.goals.flatMap((goal) => goal.regionId ? [goal.regionId] : [])
+    ]);
+    negatedRegions.forEach((regionId) => {
+      if (responseRegions.has(regionId)) issues.push(`explicitly negated region used: ${regionId}`);
+    });
   }
   if (issues.length > 0) throw new DecisionAssistantSemanticValidationError("Decision assistant response references unknown catalog data", [...new Set(issues)].slice(0, 12));
   return response;

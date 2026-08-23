@@ -59,6 +59,7 @@ export const DecisionInterpreterPromptV1 = [
   "If a requested capability is unsupported, explain the boundary and, only when the user's underlying goal is clear, offer a safe layout-level translation without pretending the unsupported capability exists.",
   "Treat explicit metric names and aliases as semantic anchors. Never replace an explicitly named metric with a different familiar metric.",
   "Treat explicit viewport-relative or cardinal direction language as a CoSpace-owned spatial anchor. Preserve the region ID supplied by the current direction reference.",
+  "Direction words inside negations (不是/并非/而非/不要/排除/除外/避免, for example '…而不是东南区域') name FORBIDDEN regions; never anchor the goal there. Anchor to the affirmative direction in the message instead. 正东/正南/正西/正北 mean east/south/west/north exactly.",
   "When the user names a SpaceUnit type, name, or display code (for example '每个住宿与服务空间' or 'A3'), represent it with spaceUnitReferences or referencedDisplayCodes from availableSpaceUnits. Never collapse a unit-type anchor into a generic region ID; a region describes location, not object identity.",
   "For generic words such as improve or optimize, follow each metric's objectiveKind; do not assume that a larger raw value is always better.",
   "The current semantic context overrides old spatial claims in conversation history.",

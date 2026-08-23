@@ -380,6 +380,67 @@ describe("decision assistant contract", () => {
     expect(() => validateAssistantDecisionSemantics(referenced, request)).not.toThrow();
   });
 
+  it("rejects intents that anchor to a region the user explicitly negated", () => {
+    const base = assistantRequestFixture();
+    const request = parseDecisionAssistantRequest({
+      ...base,
+      message: "我要提高正东方向区域的公共空间比例。而不是东南区域",
+      semanticContext: {
+        ...base.semanticContext,
+        regions: [
+          ...base.semanticContext.regions,
+          { regionId: "east", label: "东侧", aliases: ["东侧", "正东"] },
+          { regionId: "southeast", label: "东南侧", aliases: ["东南"] }
+        ],
+        metricCatalog: [
+          ...base.semanticContext.metricCatalog,
+          {
+            metricId: "public-open-space-ratio", label: "公共开放空间比例", aliases: ["公共空间", "开放空间"],
+            valueBasis: "analysis", objectiveKind: "maximize", planningSupport: "actionable",
+            verifiedDefinition: "公共开放空间占比。", verifiedCalculationBasis: "按开放网格计算。",
+            precisionBoundary: "确定性比较估计。", definitionEvidenceId: "ev_definition_public-open-space-ratio"
+          }
+        ]
+      }
+    });
+    const response = parseAssistantDecisionResponse({
+      type: "intent", message: "我将提高东南区域的公共空间比例。", executableRequested: true,
+      evidenceRefs: [], claims: [], assumptions: [],
+      intent: {
+        mode: "optimize",
+        goals: [{ metricId: "public-open-space-ratio", direction: "increase", priority: "primary", regionId: "southeast" }],
+        regionIds: ["southeast"],
+        referencedDisplayCodes: [],
+        protectedDisplayCodes: [],
+        forbiddenOperations: ["remove"],
+        preferredOperations: ["add"],
+        spaceUnitReferences: []
+      }
+    });
+    try {
+      validateAssistantDecisionSemantics(response, request);
+      throw new Error("expected negated-region validation to fail");
+    } catch (error) {
+      expect(error).toBeInstanceOf(DecisionAssistantValidationError);
+      expect((error as DecisionAssistantValidationError).issues.join(" ")).toContain("explicitly negated region used: southeast");
+    }
+    const corrected = parseAssistantDecisionResponse({
+      type: "intent", message: "我将提高正东区域的公共空间比例。", executableRequested: true,
+      evidenceRefs: [], claims: [], assumptions: [],
+      intent: {
+        mode: "optimize",
+        goals: [{ metricId: "public-open-space-ratio", direction: "increase", priority: "primary", regionId: "east" }],
+        regionIds: ["east"],
+        referencedDisplayCodes: [],
+        protectedDisplayCodes: [],
+        forbiddenOperations: ["remove"],
+        preferredOperations: ["add"],
+        spaceUnitReferences: []
+      }
+    });
+    expect(() => validateAssistantDecisionSemantics(corrected, request)).not.toThrow();
+  });
+
   it("rejects intents that omit an explicit display code anchor", () => {
     const request = parseDecisionAssistantRequest(assistantRequestFixture({ message: "旋转 A3" }));
     const response = parseAssistantDecisionResponse({

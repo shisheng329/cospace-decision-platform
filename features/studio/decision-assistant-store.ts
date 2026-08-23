@@ -174,14 +174,32 @@ let activeAssistantRequestId: string | undefined;
 let activeAssistantTurn: Omit<FailedAssistantTurn, "failureKey" | "runtimeError" | "recoveryState"> | undefined;
 const terminalAssistantRequestIds = new Set<string>();
 
-let lastMaterializedOptionIds: string[] = [];
+let lastMaterializedOptionShapes: string[] = [];
+
+function optionShapes(proposal: DecisionProposal): string[] {
+  const option = proposal.candidateOptions?.[0];
+  if (!option) return [];
+  const byId = new Map(proposal.operations.map((proposed) => [proposed.operation.id, proposed.operation]));
+  return option.operationIds.map((id) => {
+    const operation = byId.get(id);
+    if (!operation) return `id:${id}`;
+    if (operation.kind === "add") return `add:${operation.placement.spaceUnitId}:${operation.placement.row}:${operation.placement.col}:${operation.placement.rotationDeg}`;
+    if (operation.kind === "remove") return `remove:${operation.placement.id}`;
+    if (operation.kind === "move") return `move:${operation.before.id}:${operation.after.row}:${operation.after.col}:${operation.after.rotationDeg}`;
+    if (operation.kind === "rotate") return `rotate:${operation.before.id}:${operation.after.rotationDeg}`;
+    return `set-locked:${operation.before.id}`;
+  }).sort();
+}
 
 export function deriveRepeatedCandidateNote(proposal: DecisionProposal | undefined): string | undefined {
   if (!proposal || (proposal.candidateOptions?.length ?? 0) === 0) return undefined;
-  const recommendedIds = proposal.candidateOptions?.[0]?.operationIds ?? [];
-  const previous = lastMaterializedOptionIds;
-  lastMaterializedOptionIds = [...recommendedIds];
-  if (previous.length > 0 && previous.length === recommendedIds.length && previous.every((id, index) => id === recommendedIds[index])) {
+  // Compare canonical operation shapes rather than generated operation IDs:
+  // proposals for different requests re-hash IDs, so identical physical
+  // operations were never recognized as repetitions.
+  const recommendedShapes = optionShapes(proposal);
+  const previous = lastMaterializedOptionShapes;
+  lastMaterializedOptionShapes = [...recommendedShapes];
+  if (previous.length > 0 && previous.length === recommendedShapes.length && previous.every((shape, index) => shape === recommendedShapes[index])) {
     return "与上一次方案相同：该操作在现行约束下仍为最优，你仍可查看或采用。";
   }
   return undefined;

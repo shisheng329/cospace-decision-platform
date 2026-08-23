@@ -666,4 +666,33 @@ describe("P2 candidate review contracts", () => {
     expect(deriveRepeatedCandidateNote(proposalWith(["operation-a"]))).toContain("与上一次方案相同");
     expect(deriveRepeatedCandidateNote(proposalWith(["operation-b"]))).toBeUndefined();
   });
+
+  it("recognizes physically identical options across proposals despite re-hashed operation ids", async () => {
+    const { deriveRepeatedCandidateNote } = await import("@/features/studio/decision-assistant-store");
+    const makeProposal = (operationId: string, row: number): DecisionProposal => ({
+      proposalId: `proposal-${operationId}`,
+      projectId: "project-study", designId: "design-study", baseRevisionId: "revision", baseLayoutFingerprint: "a".repeat(64), baseContextFingerprint: "b".repeat(64),
+      userRequirement: "改善绿化", summary: "已生成方案。", rationale: "r", expectedImpacts: [], warnings: [], assumptions: [],
+      unresolvedConstraints: [], issues: [],
+      operations: [{
+        operation: { id: operationId, kind: "add", placement: { id: `decision-placement-${operationId}`, spaceUnitId: "landscape-1", row, col: 3, rotationDeg: 0 } } as LayoutOperation,
+        reason: "新增景观以改善当前主要目标。", expectedImpact: "本地评分会重新计算。", risk: "占用网格。", evidence: [], assumptions: []
+      }],
+      groundedGoalSet: {
+        goalSetId: "grounded-test", primaryGoals: [], secondaryGoals: [], hardConstraints: [], softConstraints: [],
+        protectedDisplayCodes: [], allowedOperations: ["add"], preferredOperations: ["add"], forbiddenOperations: [],
+        planningCoverage: [], assumptions: [], maxOverallScoreDecrease: 3, coverageCompleteness: "legacy-limited",
+        sourceRequirement: "改善绿化", metricCatalogRevision: "c".repeat(64)
+      },
+      candidateOptions: [{
+        optionId: "option-1", title: "方案 A", operationIds: [operationId], rank: 1, recommended: true,
+        evaluationRevisionId: "revision", evaluationContextFingerprint: "c".repeat(64),
+        goalSatisfaction: [], overallScoreDelta: 1, summary: "满足当前主要目标。"
+      }],
+      schemaVersion: "1.3.0", requestBaseline: { contextFingerprint: "b".repeat(64), layoutFingerprint: "a".repeat(64), analysisSummary: [] }
+    });
+    expect(deriveRepeatedCandidateNote(makeProposal("op-a1", 5))).toBeUndefined();
+    expect(deriveRepeatedCandidateNote(makeProposal("op-b2", 5))).toContain("与上一次方案相同");
+    expect(deriveRepeatedCandidateNote(makeProposal("op-c3", 6))).toBeUndefined();
+  });
 });

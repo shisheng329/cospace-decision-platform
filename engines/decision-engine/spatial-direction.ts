@@ -70,11 +70,18 @@ const cardinalAliases: Array<[CardinalDirection, string[]]> = [
   ["northwest", ["西北区域", "西北侧", "西北"]],
   ["southeast", ["东南区域", "东南侧", "东南"]],
   ["southwest", ["西南区域", "西南侧", "西南"]],
-  ["north", ["北侧区域", "北侧", "北边"]],
-  ["south", ["南侧区域", "南侧", "南边"]],
-  ["east", ["东侧区域", "东侧", "东边"]],
-  ["west", ["西侧区域", "西侧", "西边"]]
+  ["north", ["北侧区域", "北侧", "北边", "正北"]],
+  ["south", ["南侧区域", "南侧", "南边", "正南"]],
+  ["east", ["东侧区域", "东侧", "东边", "正东"]],
+  ["west", ["西侧区域", "西侧", "西边", "正西"]]
 ];
+
+const NEGATION_MARKERS = ["不是", "并非", "而非", "不要", "排除", "除外", "避免"];
+
+function precededByNegation(message: string, index: number) {
+  const prefix = message.slice(Math.max(0, index - 8), index);
+  return NEGATION_MARKERS.some((marker) => prefix.endsWith(marker));
+}
 
 export function normalizeNorthAngleDeg(value = 0) {
   const normalized = value % 360;
@@ -100,17 +107,44 @@ export function buildSpatialDirectionReference(northAngleDeg = 0): SpatialDirect
 export function resolveExplicitSpatialAnchor(message: string, northAngleDeg = 0): ExplicitSpatialAnchor | undefined {
   const normalized = message.trim().toLocaleLowerCase();
   for (const [direction, aliases] of viewportAliases) {
-    const matchedText = aliases.find((alias) => normalized.includes(alias));
-    if (matchedText) {
-      const cardinalDirection = viewportDirectionToCardinal(direction, northAngleDeg);
-      return { source: "viewport-relative", matchedText, viewportDirection: direction, cardinalDirection, regionId: cardinalDirection };
+    for (const alias of aliases) {
+      const index = normalized.indexOf(alias);
+      if (index >= 0 && !precededByNegation(normalized, index)) {
+        const cardinalDirection = viewportDirectionToCardinal(direction, northAngleDeg);
+        return { source: "viewport-relative", matchedText: alias, viewportDirection: direction, cardinalDirection, regionId: cardinalDirection };
+      }
     }
   }
   for (const [direction, aliases] of cardinalAliases) {
-    const matchedText = aliases.find((alias) => normalized.includes(alias));
-    if (matchedText) return { source: "cardinal", matchedText, cardinalDirection: direction, regionId: direction };
+    for (const alias of aliases) {
+      const index = normalized.indexOf(alias);
+      // "…而不是东南区域" excludes the diagonal direction; only affirmative
+      // mentions anchor the target region.
+      if (index >= 0 && !precededByNegation(normalized, index)) {
+        return { source: "cardinal", matchedText: alias, cardinalDirection: direction, regionId: direction };
+      }
+    }
   }
   return undefined;
+}
+
+/** Region IDs the message explicitly excludes (negated direction mentions). */
+export function resolveNegatedSpatialAnchorRegionIds(message: string): CardinalDirection[] {
+  const normalized = message.trim().toLocaleLowerCase();
+  const negated: CardinalDirection[] = [];
+  for (const [direction, aliases] of cardinalAliases) {
+    if (aliases.some((alias) => {
+      const index = normalized.indexOf(alias);
+      return index >= 0 && precededByNegation(normalized, index);
+    })) negated.push(direction);
+  }
+  return negated;
+}
+
+/** Whether the first occurrence of `alias` in `message` is negated. */
+export function isNegatedMention(message: string, alias: string) {
+  const index = message.trim().toLocaleLowerCase().indexOf(alias.trim().toLocaleLowerCase());
+  return index >= 0 && precededByNegation(message.trim().toLocaleLowerCase(), index);
 }
 
 export function cardinalDirectionLabel(direction: CardinalDirection, locale: "zh" | "en" = "zh") {

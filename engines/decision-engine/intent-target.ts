@@ -174,7 +174,9 @@ export function selectWeakRegionForMetric(
   direction: "increase" | "decrease" | "preserve" | "assess",
   metricLabel?: string
 ): WeakRegionBias | undefined {
-  const analysis = context.analysisResults.find((result) => result.layerId === metricId);
+  // The visibility analysis layer serves the "visual-permeability" metric.
+  const layerId = metricId === "visual-permeability" ? "visibility" : metricId;
+  const analysis = context.analysisResults.find((result) => result.layerId === layerId);
   if (!analysis || (analysis.cells?.length ?? 0) === 0) return undefined;
   const surfaces = stableCells(context.grid.surfaces.filter((cell) => cell.surface !== "outside").map(({ row, col }) => ({ row, col })));
   if (surfaces.length === 0) return undefined;

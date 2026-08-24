@@ -1,11 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
-import type { DecisionContext } from "@/domain/decision";
+import type { DecisionContext, TargetRegionSnapshot } from "@/domain/decision";
+import type { DecisionIntent } from "@/domain/decision-assistant";
+import type { LayoutOperation } from "@/domain/layout";
+import type { PlacedSpaceUnit } from "@/domain/types";
 import { LocalDecisionProvider } from "@/engines/decision-engine/local-provider";
 import { classifyLocalDecisionIntent } from "@/engines/decision-engine/intent-classifier";
 import { canonicalSerialize, fingerprintDecisionContext } from "@/engines/decision-engine/fingerprint";
 import { JsonProjectRepository } from "@/repositories";
 import { buildDecisionContext } from "@/engines/decision-engine/context";
 import { buildDecisionAssistantSemanticContext } from "@/engines/decision-engine/semantic-context";
+import { resolveIntentTarget, buildIntentTargetAggregate } from "@/engines/decision-engine/intent-target";
+import { decisionMetricObservations, decisionScoreDeltas } from "@/engines/decision-engine/metric-evaluation";
+import { generateGroundedDecisionProposal, prepareGroundedDecisionPlanning } from "@/engines/decision-engine/generalized-planner";
+import { applyLayoutTransaction, createLayoutTransaction } from "@/engines/layout-operation-engine";
 import { LocalDecisionLanguageInterpreter } from "@/engines/decision-engine/local-language-interpreter";
 import { assistantRequestFixture } from "./fixtures/decision-assistant";
 import { decisionContextFixture as context } from "./fixtures/decision-context";
@@ -241,6 +248,72 @@ describe("decision engine", () => {
     expect(resolveNegatedSpatialAnchorRegionIds("我说的是正东区域不是东南区域")).toEqual(["southeast"]);
     expect(resolveNegatedSpatialAnchorRegionIds("提高西南区域绿化")).toEqual([]);
   });
+
+  it("measures region-scoped visual permeability from the real visibility layer", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    const building: PlacedSpaceUnit = { id: "p-central", spaceUnitId: "arch-study-knowledge", row: 6, col: 8, rotationDeg: 0, instanceNumber: 1 };
+    const bundle = await buildDecisionContext({ project, placedUnits: [building], workingRevisionId: "vp-region" });
+    const visibilityLayer = bundle.context.analysisResults.find((result) => result.layerId === "visibility");
+    expect(visibilityLayer).toBeDefined();
+    expect((visibilityLayer?.cells?.length ?? 0)).toBeGreaterThan(0);
+    const target = resolveIntentTarget(bundle.context, "中央区域");
+    expect(target.cells.length).toBeGreaterThan(0);
+    if (!target.region) throw new Error("central target missing");
+    const applied = applyLayoutTransaction(project, [building], createLayoutTransaction("vp-diag", [{ id: "op-remove", kind: "remove", placement: building } as LayoutOperation], "candidate"));
+    expect(applied.ok).toBe(true);
+    const projected = await buildDecisionContext({ project, placedUnits: applied.placedUnits, workingRevisionId: "vp-region:after" });
+    const observations = decisionMetricObservations(bundle.context, projected.context, target.region);
+    expect(observations["visual-permeability"]?.delta).toBeGreaterThan(0);
+    // The definition answer should now show the ratio with a real unit, not a
+    // naked 0-100 score.
+    const semanticContext = buildDecisionAssistantSemanticContext({ project, context: bundle.context, locale: "zh" });
+    const definition = routeLocalConversationTurn({ message: "视觉通透性是什么", semanticContext });
+    expect(definition.resolved).toBe(true);
+    if (!definition.resolved || definition.response.type !== "answer") throw new Error("vp definition route missing");
+    expect(definition.response.message).toContain("比例");
+  });
+
+  it("forms real options for central visual permeability through the full evaluation chain", async () => {
+    const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
+    const placedUnits: PlacedSpaceUnit[] = [
+      { id: "b1", spaceUnitId: "arch-study-knowledge", row: 5, col: 8, rotationDeg: 0, instanceNumber: 1 },
+      { id: "b2", spaceUnitId: "arch-life-leisure", row: 6, col: 7, rotationDeg: 0, instanceNumber: 1 },
+      { id: "b3", spaceUnitId: "arch-business-catering", row: 6, col: 9, rotationDeg: 0, instanceNumber: 1 }
+    ];
+    const bundle = await buildDecisionContext({ project, placedUnits, workingRevisionId: "vp-plan" });
+    const base = bundle.context;
+    const intent: DecisionIntent = {
+      mode: "optimize",
+      goals: [{ metricId: "visual-permeability", direction: "increase", priority: "primary", regionId: "central" }],
+      regionIds: ["central"],
+      referencedDisplayCodes: [], protectedDisplayCodes: [], forbiddenOperations: ["remove"], preferredOperations: ["move", "add"], spaceUnitReferences: []
+    };
+    const preparation = await prepareGroundedDecisionPlanning({ intent, context: base, sourceRequirement: "帮我形成调整方案，来提高视觉通透性" });
+    const evaluate = async (operations: LayoutOperation[], target?: import("@/domain/decision").TargetRegionSnapshot) => {
+      const applied = applyLayoutTransaction(project, placedUnits, createLayoutTransaction("Eval", operations, "candidate"));
+      if (!applied.ok) return { valid: false, globalDeltas: {}, targetDeltas: {}, scoreDeltas: {}, metricObservations: {} };
+      const projected = await buildDecisionContext({ project, placedUnits: applied.placedUnits, workingRevisionId: "vp-plan:eval" });
+      const currentByLayer = new Map(base.analysisResults.map((result) => [result.layerId, result.aggregate?.value ?? null]));
+      const globalDeltas = Object.fromEntries(projected.context.analysisResults.map((result) => {
+        const before = currentByLayer.get(result.layerId) ?? null;
+        const after = result.aggregate?.value ?? null;
+        return [result.layerId, before !== null && after !== null ? after - before : null];
+      }));
+      const targetDeltas = target ? (() => {
+        const bt = buildIntentTargetAggregate(base, target);
+        const at = buildIntentTargetAggregate(projected.context, target);
+        const ids = new Set([...Object.keys(bt.layers), ...Object.keys(at.layers)]);
+        return Object.fromEntries([...ids].map((id) => [id, (at.layers[id]?.value ?? null) !== null && (bt.layers[id]?.value ?? null) !== null ? (at.layers[id]!.value! - bt.layers[id]!.value!) : null]));
+      })() : {};
+      return { valid: true, globalDeltas, targetDeltas, scoreDeltas: decisionScoreDeltas(base, projected.context), metricObservations: decisionMetricObservations(base, projected.context, target) };
+    };
+    const proposal = await generateGroundedDecisionProposal({
+      request: { requestId: "vp-plan", requestedAt: "now", signal: new AbortController().signal, input: { context: base, normalizedRequirement: "帮我形成调整方案，来提高视觉通透性" }, evaluatePlan: evaluate },
+      intent, sourceRequirement: "帮我形成调整方案，来提高视觉通透性", preparation
+    });
+    expect(proposal.candidateOptions?.length ?? 0).toBeGreaterThan(0);
+    expect(proposal.operations.every((proposed) => proposed.operation.kind === "move")).toBe(true);
+  }, 120000);
 
   it("routes metric definitions by the actually matched alias and blocks single-character aliases", async () => {
     const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");

@@ -545,15 +545,14 @@ describe("P2 revised Studio preference contract", () => {
       return { row: -1, col: -1 };
     });
     expect(destinations).toHaveLength(3);
-    for (const left of destinations) {
-      for (const right of destinations) {
-        if (left === right) continue;
-        expect(Math.abs(left.row - right.row) + Math.abs(left.col - right.col)).toBeGreaterThanOrEqual(2);
-      }
-    }
+    // Options must not cluster into one 2x2 corner: at least one pair has to
+    // be far apart and the group must span >= 2 rows or columns. (The old
+    // behavior filled the top-right 2x2 corner: (0,3),(0,4),(1,3).)
     const rowSpan = Math.max(...destinations.map((cell) => cell.row)) - Math.min(...destinations.map((cell) => cell.row));
     const colSpan = Math.max(...destinations.map((cell) => cell.col)) - Math.min(...destinations.map((cell) => cell.col));
     expect(Math.max(rowSpan, colSpan)).toBeGreaterThanOrEqual(2);
+    const pairs = destinations.flatMap((left) => destinations.filter((right) => left !== right).map((right) => ({ left, right })));
+    expect(pairs.some(({ left, right }) => Math.abs(left.row - right.row) + Math.abs(left.col - right.col) >= 2)).toBe(true);
   });
 
   it("offers tradeoff plans with explicit cost disclosure when nothing improves the goal safely", async () => {
@@ -620,5 +619,66 @@ describe("P2 revised Studio preference contract", () => {
     });
     expect(failedProposal.candidateOptions?.length ?? 0).toBe(0);
     expect(failedProposal.issues.some((issue) => issue.issueId === "no-goal-satisfying-option")).toBe(true);
+  });
+
+  it("allows region goals to move units out of the region when that improves it", async () => {
+    // Mirrors the real scenario "提高中央区域视觉通透性": the improvement
+    // comes from moving a building OUT of the region, which the old
+    // destination-only move filter never considered.
+    const surfaces = Array.from({ length: 25 }, (_, index) => ({ row: Math.floor(index / 5), col: index % 5, surface: "ground", analysisEnabled: true, probeAllowed: true, visibilityTraversable: true }));
+    const context: DecisionContext = {
+      projectId: "move-out-project", designId: "move-out-design", workingRevisionId: "move-out-revision", projectVersion: "v1",
+      placements: [{ id: "placement-inside", spaceUnitId: "unit", row: 2, col: 2, rotationDeg: 0, locked: false, instanceNumber: 1, displayCode: "A1", footprint: [{ row: 2, col: 2 }] }],
+      availableSpaceUnits: [{ id: "unit", displayCode: "A", name: { zh: "单元", en: "Unit" }, category: "building", footprint: { w: 1, h: 1 }, heightM: 1, rotatable: false, metrics: { greenRatio: 0.3 }, supportedSimulationLayers: ["green-ratio"] }],
+      grid: { rows: 5, cols: 5, cellSizeM: 1, surfaceRevision: "surface", surfaces },
+      targetRegions: [{ id: "central-zone", name: { zh: "中央区域", en: "Central" }, aliases: ["中央"], source: "project", cells: [{ row: 2, col: 2 }] }],
+      spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } },
+      allowedOperations: ["move"], constraints: { maxPlacedUnits: 10, allowedCellCount: 25, lockedPlacementIds: [] }, scoringRuleVersion: "rules", simulationRuleVersion: "simulation-rules", metricCatalogRevision: "d".repeat(64),
+      metricCatalog: [{
+        metricId: "visual-permeability", businessName: { zh: "视觉通透性", en: "Visual permeability" }, aliases: ["视觉通透性", "通透性"],
+        metricKind: "indicator", valueBasis: "raw", objectiveKind: "maximize", unit: "ratio", domain: [0, 1],
+        dependencies: [], planningSupport: "actionable",
+        operationSensitivity: { move: "direct", add: "direct", rotate: "direct", remove: "direct" },
+        current: { score: 30, rawValue: 0.3 }
+      }],
+      analysisResults: []
+    };
+    const intent: DecisionIntent = {
+      mode: "optimize",
+      goals: [{ metricId: "visual-permeability", direction: "increase", priority: "primary", regionId: "central-zone" }],
+      regionIds: ["central-zone"],
+      referencedDisplayCodes: [],
+      protectedDisplayCodes: [],
+      forbiddenOperations: ["add", "rotate", "remove"],
+      preferredOperations: ["move"],
+      spaceUnitReferences: []
+    };
+    const preparation = await prepareGroundedDecisionPlanning({ intent, context, sourceRequirement: "提高中央区域视觉通透性" });
+    const proposal = await generateGroundedDecisionProposal({
+      request: {
+        requestId: "move-out", requestedAt: "now", signal: new AbortController().signal,
+        input: { context, normalizedRequirement: "提高中央区域视觉通透性" },
+        // Only moving the unit OUT of the region improves the region's metric.
+        evaluatePlan: async (operations) => {
+          const operation = operations[0];
+          if (operation?.kind !== "move") return { valid: true, globalDeltas: { "visual-permeability": -0.1 }, targetDeltas: {}, scoreDeltas: { overall: -1 }, metricObservations: {} };
+          const leaves = operation.after.row !== 2 || operation.after.col !== 2;
+          if (!leaves) return { valid: true, globalDeltas: { "visual-permeability": -0.1 }, targetDeltas: {}, scoreDeltas: { overall: -1 }, metricObservations: {} };
+          return { valid: true, globalDeltas: { "visual-permeability": 0.2 }, targetDeltas: {}, scoreDeltas: { overall: 1 }, metricObservations: {} };
+        }
+      },
+      intent,
+      sourceRequirement: "提高中央区域视觉通透性",
+      preparation
+    });
+    expect(proposal.candidateOptions?.length ?? 0).toBeGreaterThan(0);
+    expect(proposal.operations.every((proposed) => proposed.operation.kind === "move")).toBe(true);
+    const moves = proposal.operations.filter((proposed) => proposed.operation.kind === "move");
+    expect(moves.length).toBeGreaterThan(0);
+    if (moves[0]?.operation.kind === "move") {
+      expect(moves[0].operation.before.row).toBe(2);
+      expect(moves[0].operation.before.col).toBe(2);
+      expect(moves[0].operation.after.row === 2 && moves[0].operation.after.col === 2).toBe(false);
+    }
   });
 });

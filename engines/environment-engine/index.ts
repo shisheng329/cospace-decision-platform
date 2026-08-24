@@ -406,6 +406,16 @@ function windLayer(options: { status: IndicatorStatus; cells: VectorGridResult["
     unit: "relative", legend: { zh: "相对风强与流向", en: "Relative wind magnitude and flow direction" }, cells: options.cells, warnings: options.warnings
   };
 }
+function visibilityLayer(options: { status: IndicatorStatus; cells: Array<GridCellRef & { value: number }>; warnings: string[] }): ScalarGridResult {
+  return {
+    kind: "scalar-grid", layerId: "visibility", formulaId: "visual_permeability_v2", formulaVersion: "platform_v2", status: options.status, estimated: options.status === "estimated",
+    provenance: { source: "platform_v2", method: "isovist_ray_sampling_per_viewpoint", precision: { zh: "基于每个视点72条等视域射线的确定性通透性估计。", en: "Deterministic visibility estimate from 72 isovist rays per viewpoint." }, deterministic: true },
+    min: options.cells.length ? Math.min(...options.cells.map((cell) => cell.value)) : null,
+    max: options.cells.length ? Math.max(...options.cells.map((cell) => cell.value)) : null,
+    unit: "ratio", legend: { zh: "视觉通透性", en: "Visual permeability" }, cells: options.cells, warnings: options.warnings
+  };
+}
+
 export function evaluateEnvironment(context: EvaluationContext, parameters: ScoringParameterResolver): EnvironmentalEvaluationResult {
   const outdoorCells = resolveOutdoorAnalysisCells(context);
   const layerCells = resolveLayerAnalysisCells(context);
@@ -415,12 +425,14 @@ export function evaluateEnvironment(context: EvaluationContext, parameters: Scor
   const visibility = evaluateVisibility(context, parameters, outdoorCells);
   const layerSunlight = evaluateSunlight(context, parameters, layerCells);
   const layerWind = evaluateWind(context, parameters, layerCells);
+  const layerVisibility = evaluateVisibility(context, parameters, layerCells);
   return {
     indicators: { sunlight_v2: sunlight.indicator, wind_v2: wind.indicator, visual_permeability_v2: visibility.indicator },
     layers: [
       greenLayer(greenCells),
       sunlightLayer({ status: sunlight.indicator.status, cells: layerSunlight.cells, warnings: layerSunlight.indicator.warnings }),
-      windLayer({ status: wind.indicator.status, cells: layerWind.cells, warnings: layerWind.indicator.warnings })
+      windLayer({ status: wind.indicator.status, cells: layerWind.cells, warnings: layerWind.indicator.warnings }),
+      visibilityLayer({ status: visibility.indicator.status, cells: layerVisibility.cells, warnings: visibility.indicator.warnings })
     ],
     outdoorCells
   };

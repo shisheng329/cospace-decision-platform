@@ -17,7 +17,7 @@ describe("platform_v2 scoring and evaluation layers", () => {
     expect(bundle.evaluationResult.formulaVersion).toBe("platform_v2");
     expect(bundle.evaluationResult.dimensions).toHaveLength(5);
     expect(bundle.evaluationResult.dimensions.flatMap((dimension) => dimension.indicators)).toHaveLength(12);
-    expect(bundle.environmentLayers).toHaveLength(3);
+    expect(bundle.environmentLayers).toHaveLength(4);
   });
 
   it("returns deterministic results for the same placed layout", async () => {

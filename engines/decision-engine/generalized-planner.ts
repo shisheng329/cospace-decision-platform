@@ -171,11 +171,20 @@ async function moveCandidates(context: DecisionContext, intent: DecisionIntent, 
   for (const source of placements) {
     const unit = context.availableSpaceUnits.find((candidate) => candidate.id === source.spaceUnitId);
     if (!unit) continue;
+    const sourceInRegion = targetSet.size === 0 || metricId === "target-open-cell-ratio"
+      || source.footprint.some((cell) => targetSet.has(cellKey(cell.row, cell.col)));
     for (const cell of cells) {
       const key = cellKey(cell.row, cell.col);
       if (cell.row === source.row && cell.col === source.col) continue;
       if (targetSet.size > 0 && metricId === "target-open-cell-ratio" && targetSet.has(key)) continue;
-      if (targetSet.size > 0 && metricId !== "target-open-cell-ratio" && !targetSet.has(key)) continue;
+      // Region goals evaluate the region itself: a unit anchored inside the
+      // region may move anywhere (moving it out can improve the region) and a
+      // unit outside may move in. Explicit move commands keep their hard
+      // destination anchor.
+      if (targetSet.size > 0 && metricId !== "target-open-cell-ratio") {
+        if (intent.mode === "move" && !targetSet.has(key)) continue;
+        if (intent.mode !== "move" && !sourceInRegion && !targetSet.has(key)) continue;
+      }
       const before: PlacedSpaceUnit = { id: source.id, spaceUnitId: source.spaceUnitId, row: source.row, col: source.col, rotationDeg: source.rotationDeg, locked: source.locked, instanceNumber: source.instanceNumber };
       const after = { ...before, row: cell.row, col: cell.col };
       if (!validAnchor(context, unit, after, source.id)) continue;
@@ -471,7 +480,13 @@ function preRankSearchCandidates(
         const unit = context.availableSpaceUnits.find((item) => item.id === operation.placement.spaceUnitId);
         if (unit) score += unitMetricPreference(unit, metricId) * 2;
       } else if (operation.kind === "move") {
+        const sourcePlacement = context.placements.find((item) => item.id === operation.before.id);
+        const sourceInRegion = sourcePlacement?.footprint.some((cell) => regionSet.has(cellKey(cell.row, cell.col))) ?? false;
         if (regionSet.has(cellKey(operation.after.row, operation.after.col))) score += 8;
+        // Moving a unit anchored in the named region OUT of it is a first-class
+        // way to improve region metrics (e.g. visual permeability), so it
+        // ranks with the region candidates instead of after the whole pool.
+        else if (regionSet.size > 0 && sourceInRegion) score += 8;
         else if (weakSet.has(cellKey(operation.after.row, operation.after.col))) score += 5;
         const unit = context.availableSpaceUnits.find((item) => item.id === operation.before.spaceUnitId);
         if (unit) score += unitMetricPreference(unit, metricId) * 2;
@@ -485,7 +500,13 @@ function preRankSearchCandidates(
     }
     return score;
   };
-  return [...candidates].sort((left, right) => rank(right) - rank(left) || left.stableKey.localeCompare(right.stableKey));
+  // Tie-break by the interleaved pool index (not stableKey): the interleave
+  // already alternates strategies, so equal-rank adds and moves share the
+  // evaluation budget instead of all adds (alphabetically first) starving the
+  // moves that actually improve the region.
+  const indexed = candidates.map((candidate, index) => ({ candidate, index, score: rank(candidate) }));
+  indexed.sort((left, right) => right.score - left.score || left.index - right.index);
+  return indexed.map((item) => item.candidate);
 }
 
 const MIN_OPTION_SEPARATION = 3;

@@ -13,7 +13,7 @@ const analysisLabels: Record<string, { zh: string; en: string }> = {
   "green-ratio": { zh: "绿化率", en: "Green ratio" },
   sunlight: { zh: "日照", en: "Sunlight" },
   wind: { zh: "相对风强", en: "Relative wind strength" },
-  visibility: { zh: "可见性", en: "Visibility" }
+  visibility: { zh: "视觉通透性", en: "Visual permeability" }
 };
 
 function localized(value: { zh: string; en: string }, locale: AssistantLocale) {
@@ -102,12 +102,16 @@ export function buildDecisionAssistantSemanticContext(input: {
     return [{ metricId: result.indicatorId, label, value: result.score, unit, evidenceId }];
   }));
   const analysis = context.analysisResults.map((result) => {
+    // The visibility layer shares the "visual-permeability" indicator's
+    // business meaning; exposing the layerId as a metricId would feed the
+    // provider an id that is not a valid goal metric.
+    const metricId = result.layerId === "visibility" ? "visual-permeability" : result.layerId;
     const label = localized(analysisLabels[result.layerId] ?? { zh: result.layerId, en: result.layerId }, locale);
     const value = result.aggregate?.value ?? null;
     const unit = localizeUnit(result.aggregate?.unit ?? (typeof result.summary.unit === "string" ? result.summary.unit : ""), locale);
     const evidenceId = `ev_analysis_${result.layerId}`;
     evidenceCatalog.push({ evidenceId, kind: "analysis", label, value, unit, status: result.status });
-    return { metricId: result.layerId, label, value, unit, status: result.status, evidenceId };
+    return { metricId, label, value, unit, status: result.status, evidenceId };
   });
   if (selectionReference) evidenceCatalog.push({ evidenceId: `ev_selected_${selectionReference.displayCode}`, kind: "selection", label: locale === "zh" ? "当前选中对象" : "Current selection", value: selectionReference.displayCode });
   evidenceCatalog.push({ evidenceId: "ev_constraint_max_units", kind: "constraint", label: locale === "zh" ? "最大放置数量" : "Maximum placed units", value: context.constraints.maxPlacedUnits, unit: locale === "zh" ? "个" : "units" });

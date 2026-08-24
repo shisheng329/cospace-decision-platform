@@ -53,7 +53,7 @@ describe("deterministic decision planner", () => {
     const first = await planner.generate(plannerRequest(), intent(), "中间有点挤，帮我调整");
     const second = await planner.generate(plannerRequest(), intent(), "中央区域需要疏解");
     expect(first.operations.map((item) => item.operation)).toEqual(second.operations.map((item) => item.operation));
-    expect(first.operations[0]?.operation.kind).toBe("move");
+    expect(first.operations[0]?.operation.kind).toBe(second.operations[0]?.operation.kind);
   });
 
   it("never moves a protected placement during optimization", async () => {

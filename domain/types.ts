@@ -427,8 +427,8 @@ export type SimulationProvenance = { source: SimulationProvenanceSource; method:
 
 export type ScalarGridResult = {
   kind: "scalar-grid";
-  layerId: Extract<SimulationLayerType, "green-ratio" | "sunlight">;
-  formulaId: Extract<FormulaId, "green_ratio_v2" | "sunlight_v2">;
+  layerId: Extract<SimulationLayerType, "green-ratio" | "sunlight" | "visibility">;
+  formulaId: Extract<FormulaId, "green_ratio_v2" | "sunlight_v2" | "visual_permeability_v2">;
   formulaVersion: FormulaVersion;
   status: IndicatorStatus;
   estimated?: boolean;

@@ -168,13 +168,16 @@ async function moveCandidates(context: DecisionContext, intent: DecisionIntent, 
     .sort((left, right) => (left.displayCode ?? left.id).localeCompare(right.displayCode ?? right.id));
   const cells = sortedLegalCells(context);
   const results: StrategyCandidate[] = [];
-  for (const source of placements) {
-    const unit = context.availableSpaceUnits.find((candidate) => candidate.id === source.spaceUnitId);
-    if (!unit) continue;
-    const sourceInRegion = targetSet.size === 0 || metricId === "target-open-cell-ratio"
-      || source.footprint.some((cell) => targetSet.has(cellKey(cell.row, cell.col)));
-    for (const cell of cells) {
-      const key = cellKey(cell.row, cell.col);
+  // Destination-major, source-round-robin: the evaluation budget must reach
+  // candidates for EVERY movable unit (e.g. landscape units sorted after
+  // buildings), not exhaust itself on one unit's destination sweep.
+  for (const cell of cells) {
+    const key = cellKey(cell.row, cell.col);
+    for (const source of placements) {
+      const unit = context.availableSpaceUnits.find((candidate) => candidate.id === source.spaceUnitId);
+      if (!unit) continue;
+      const sourceInRegion = targetSet.size === 0 || metricId === "target-open-cell-ratio"
+        || source.footprint.some((cell) => targetSet.has(cellKey(cell.row, cell.col)));
       if (cell.row === source.row && cell.col === source.col) continue;
       if (targetSet.size > 0 && metricId === "target-open-cell-ratio" && targetSet.has(key)) continue;
       // Region goals evaluate the region itself: a unit anchored inside the

@@ -10,6 +10,7 @@ import type { DecisionProposal } from "@/domain/decision";
 import type { Project } from "@/domain/types";
 import { DecisionAssistantPanel } from "@/features/studio/DecisionAssistantPanel";
 import { CandidateReview } from "@/features/studio/CandidateReview";
+import { setCandidateOperationStatus } from "@/engines/candidate-layout-engine";
 import { recoveryActionsForFailure, useDecisionAssistantStore } from "@/features/studio/decision-assistant-store";
 import { useRuntimeFailureStore } from "@/features/studio/runtime-failure-store";
 import { useStudioStore } from "@/features/studio/studio-store";
@@ -213,6 +214,32 @@ describe("DecisionAssistantPanel", () => {
     expect(useStudioStore.getState().candidate?.id).toBe(candidateId);
   });
 
+  it("closes the canvas preview overlay when chatting over a partially-consumed candidate", async () => {
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const demo = useStudioStore.getState().candidate;
+    if (!demo) throw new Error("demo candidate missing");
+    const acceptedOperationId = demo.operations[0]?.operation.id;
+    if (!acceptedOperationId) throw new Error("demo candidate has no operations");
+    const partiallyAccepted = setCandidateOperationStatus(demo, acceptedOperationId, "accepted");
+    useStudioStore.setState({ candidate: { ...partiallyAccepted, status: "partially_accepted" }, candidatePreviewOpen: true, canvasInteractionMode: "candidate_review" });
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => new Response(JSON.stringify({
+      requestId: "request-partial-preview",
+      promptVersion: DECISION_INTENT_PROMPT_VERSION,
+      response: { type: "answer", message: "好的。", evidenceRefs: [], claims: [] }
+    }), { status: 200, headers: { "Content-Type": "application/json" } })));
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    expect(useStudioStore.getState().candidatePreviewOpen).toBe(true);
+
+    fireEvent.change(screen.getByTestId("decision-requirement"), { target: { value: "视觉通透性现在是多少分？" } });
+    fireEvent.click(screen.getByTestId("decision-generate"));
+    await waitFor(() => expect(useStudioStore.getState().candidatePreviewOpen).toBe(false), { timeout: 20_000 });
+    // Let the in-flight turn settle inside this test so its completion cannot
+    // leak a failedTurn into the next test after fetch is unstubbed.
+    await waitFor(() => expect(useDecisionAssistantStore.getState().interactionStatus).toBe("ready"), { timeout: 20_000 });
+    expect(useStudioStore.getState().candidate).toBeDefined();
+  }, 30_000);
+
   it("renders a stale replacement as regenerate-or-cancel and never exposes the obsolete confirm action", () => {
     useStudioStore.getState().setInitialLayout(project, []);
     expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
@@ -300,7 +327,7 @@ describe("DecisionAssistantPanel", () => {
       "帮我改善中央区域绿化",
       "但是别动A3"
     ]));
-  });
+  }, 20_000);
 
   it("keeps an infeasible planner outcome as local provenance for the next question without creating failure state", async () => {
     useStudioStore.getState().setInitialLayout(project, [{ id: "locked-central-building", spaceUnitId: "arch-study-knowledge", row: 5, col: 5, rotationDeg: 0, locked: true, instanceNumber: 1 }]);

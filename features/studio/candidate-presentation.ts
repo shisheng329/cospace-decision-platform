@@ -1,6 +1,7 @@
 import type { CandidateAnalysisComparison, DecisionAnalysisDelta, GoalSatisfaction } from "@/domain/decision";
 import type { LayoutOperation } from "@/domain/layout";
 import type { PlacedSpaceUnit, Project } from "@/domain/types";
+import { displayGoalObservation } from "@/engines/decision-engine/metric-evaluation";
 import { getPlacementDisplayCode } from "@/engines/placement-code-engine";
 
 type Locale = "zh" | "en";
@@ -72,18 +73,24 @@ export function primaryCandidateDelta(comparison: CandidateAnalysisComparison | 
     ?? source.find((delta) => delta.delta !== null);
 }
 
-function goalValue(goal: GoalSatisfaction, value: number | null, locale: Locale, delta = false) {
+function goalValue(value: number | null, unit: string, locale: Locale, delta = false) {
   if (value === null) return "--";
-  const ratio = /(^|_)ratio$|ratio|percentage/i.test(goal.unit);
+  const ratio = /(^|_)ratio$|ratio|percentage/i.test(unit);
   const normalized = ratio && Math.abs(value) <= 1 ? value * 100 : value;
-  const number = Number(normalized.toFixed(ratio ? 1 : 2));
-  const sign = delta && number > 0 ? "+" : "";
+  const number = normalized.toFixed(1);
+  const sign = delta && normalized > 0 ? "+" : "";
   if (ratio) return `${sign}${number}%`;
-  if (/hours?/i.test(goal.unit)) return locale === "zh" ? `${sign}${number} 小时` : `${sign}${number} hours`;
-  if (/score/i.test(goal.unit) || goal.valueBasis === "score") return locale === "zh" ? `${sign}${number} 分` : `${sign}${number} pts`;
+  if (unit === "分") return locale === "zh" ? `${sign}${number} 分` : `${sign}${number} pts`;
+  if (/hours?/i.test(unit)) return locale === "zh" ? `${sign}${number} 小时` : `${sign}${number} hours`;
+  if (/score/i.test(unit)) return locale === "zh" ? `${sign}${number} 分` : `${sign}${number} pts`;
   return `${sign}${number}`;
 }
 
 export function presentGoalSatisfaction(goal: GoalSatisfaction, locale: Locale) {
-  return `${goal.label}：${goalValue(goal, goal.before, locale)} → ${goalValue(goal, goal.after, locale)}（${goalValue(goal, goal.delta, locale, true)}）`;
+  // Score-backed ratio indicators (visual-permeability) are converted to the
+  // official 0-100 分 scale so the card agrees with the scoring dashboard;
+  // other metrics keep their own units (green-ratio %, hours, …).
+  const display = displayGoalObservation(goal);
+  const scope = goal.scope === "region" ? (locale === "zh" ? "（区域）" : " (region)") : "";
+  return `${goal.label}${scope}：${goalValue(display.before, display.unit, locale)} → ${goalValue(display.after, display.unit, locale)}（${goalValue(display.delta, display.unit, locale, true)}）`;
 }

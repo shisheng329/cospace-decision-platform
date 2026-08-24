@@ -1,7 +1,13 @@
-import type { AssistantDecisionResponse, AssistantTurnIntent, DecisionAssistantSemanticContext } from "@/domain/decision-assistant";
+import type { AssistantDecisionResponse, AssistantLocale, AssistantTurnIntent, DecisionAssistantSemanticContext } from "@/domain/decision-assistant";
 import { buildCapabilityAnswer, isCapabilityQuestion } from "./semantic-context";
 
 export type LocalCandidateConversationSummary = {
+  /**
+   * True when the candidate exists but is no longer pending (accepted,
+   * completed, or superseded): its stored option values reflect the layout
+   * snapshot at generation time, not the current layout.
+   */
+  stale?: boolean;
   options: Array<{
     optionId: string;
     title: string;
@@ -9,6 +15,29 @@ export type LocalCandidateConversationSummary = {
     primaryGoalLabels: string[];
     overallScoreDelta: number | null;
     observations?: Array<{ metricId: string; label: string; before: number | null; after: number | null; delta: number | null; unit: string }>;
+  }>;
+};
+
+/**
+ * In-memory record of the most recently committed layout transaction,
+ * captured when the insight flow computes its before/after analysis. Used by
+ * the local change-question route to answer "比移动前提高了多少" precisely.
+ */
+export type AssistantLayoutChangeRecord = {
+  changeId: string;
+  transactionId: string;
+  transactionLabel: string;
+  appliedAt: string;
+  sourceRevisionId: string;
+  sourceContextFingerprint: string;
+  overall: { before: number | null; after: number | null; delta: number | null; unit: string };
+  metricChanges: Array<{
+    metricId: string;
+    label: string;
+    before: number | null;
+    after: number | null;
+    delta: number | null;
+    unit: string;
   }>;
 };
 
@@ -65,6 +94,13 @@ function matchMetric(message: string, context: DecisionAssistantSemanticContext)
 }
 
 function visibleEvidenceFor(metricId: string, context: DecisionAssistantSemanticContext) {
+  // Visual permeability is scored on the official 0-100 indicator scale, so
+  // assistant answers must quote the indicator score, never the raw 0-1
+  // analysis ratio (which would contradict the scoring dashboard).
+  if (metricId === "visual-permeability") {
+    const indicator = context.evidenceCatalog.find((item) => item.evidenceId === `ev_indicator_${metricId}` && typeof item.value === "number");
+    if (indicator) return indicator;
+  }
   // Prefer the analysis evidence with its real unit (e.g. 绿化率 35 %) over
   // the 0-100 indicator score when both exist.
   const analysisId = metricId === "visual-permeability" ? "visibility" : metricId;
@@ -164,16 +200,201 @@ function candidateDecisionExplanation(input: {
     const value = visibleEvidenceFor(item.metricId, input.semanticContext);
     return [metric?.definitionEvidenceId, value?.evidenceId].filter((id): id is string => Boolean(id));
   });
+  const staleNote = input.activeCandidate.stale
+    ? (input.semanticContext.locale === "zh" ? "该方案的数值基于生成时的布局快照，当前布局可能已变化。" : "These values reflect the layout snapshot when the option was generated; the layout may have changed since.")
+    : "";
   return {
     resolved: true,
     turnIntent: "explanation_question",
     response: {
       type: "answer",
       message: input.semanticContext.locale === "zh"
-        ? `${option.title} 的排序来自本地确定性计算：它优先满足${goalText}，再比较次要目标和安全影响；${scoreText}。重新计算后观察到：${observationText}。这些数值反映相关变化，但无法据此断定唯一原因。候选方案保持不变，你可以继续查看或采用。`
-        : `${option.title} is ranked by CoSpace's deterministic local calculation. Recomputed observations: ${observationText}. These values show associated changes but do not establish a single cause. The Candidate remains unchanged for review.`,
+        ? `${option.title} 的排序来自本地确定性计算：它优先满足${goalText}，再比较次要目标和安全影响；${scoreText}。重新计算后观察到：${observationText}。这些数值反映相关变化，但无法据此断定唯一原因。${staleNote}`
+        : `${option.title} is ranked by CoSpace's deterministic local calculation. Recomputed observations: ${observationText}. These values show associated changes but do not establish a single cause. ${staleNote}`,
       evidenceRefs: [...new Set(evidenceRefs)],
       claims: [...new Set(evidenceRefs)].map((evidenceId) => ({ evidenceId, claimType: "supports" as const }))
+    }
+  };
+}
+
+function localizeOperationLabel(label: string, locale: AssistantLocale) {
+  const zh = locale === "zh";
+  if (/add/i.test(label)) return zh ? "新增空间单元" : "adding a space unit";
+  if (/move/i.test(label)) return zh ? "移动空间单元" : "moving a space unit";
+  if (/rotate/i.test(label)) return zh ? "旋转空间单元" : "rotating a space unit";
+  if (/remove/i.test(label)) return zh ? "删除空间单元" : "removing a space unit";
+  if (/undo/i.test(label)) return zh ? "撤销" : "undo";
+  if (/redo/i.test(label)) return zh ? "重做" : "redo";
+  if (/lock/i.test(label)) return zh ? "锁定/解锁空间单元" : "locking/unlocking a space unit";
+  return label || (zh ? "最近一次调整" : "the latest adjustment");
+}
+
+function signedNumber(value: number | null) {
+  if (value === null) return "--";
+  const number = Number(value.toFixed(2));
+  return `${number >= 0 ? "+" : ""}${number}`;
+}
+
+function usableChange<T extends { before: number | null; after: number | null }>(change: T): change is T & { before: number; after: number } {
+  return change.before !== null && change.after !== null;
+}
+
+function currentMetricValue(metricId: string, context: DecisionAssistantSemanticContext) {
+  if (metricId === "overall") {
+    const overall = context.evaluation.overall;
+    return overall ? { value: overall.value, unit: overall.unit ?? "分" } : undefined;
+  }
+  const metric = context.metricCatalog.find((item) => item.metricId === metricId);
+  const evidence = metric ? visibleEvidenceFor(metric.metricId, context) : undefined;
+  if (!evidence || typeof evidence.value !== "number") return undefined;
+  return { value: evidence.value, unit: evidence.unit ?? "" };
+}
+
+/**
+ * Quantity-change questions such as "视觉通透性比移动前提高了多少分？" are
+ * answered locally from the retained before/after record of the most recent
+ * committed layout transaction. Without a record the assistant answers
+ * honestly instead of delegating to a model that cannot know the answer.
+ */
+function layoutChangeResponse(message: string, context: DecisionAssistantSemanticContext, lastLayoutChange?: AssistantLayoutChangeRecord) {
+  if (definitionAsk.test(message) || /(为什么|为何|原因)/i.test(message)) return undefined;
+  // Candidate-option questions ("方案 A 的…提高了多少") are answered from the
+  // option's own observations by candidateChangeResponse.
+  if (/方案\s*[A-Za-z]|[A-Za-z]\s*方案|候选/i.test(message)) return undefined;
+  const asksQuantity = /(多少|几分|几个点|多大|怎么样|如何)/i.test(message);
+  if (!asksQuantity) return undefined;
+  const hasChangeVerb = /(提高|提升|降低|下降|改善|优化|变化|变了)/i.test(message);
+  const hasOperationContext = /(移动|调整|旋转|新增|删除|移除|撤销|恢复|动了|操作|之前|以后|前后)/i.test(message);
+  // Hypothetical future questions ("能提高多少") are planning questions, not
+  // change questions; they must not hijack this route.
+  if (/(能|可以|会)\s*(提高|提升|改善|优化)/i.test(message) && !hasOperationContext) return undefined;
+  if (!hasChangeVerb) return undefined;
+  const metric = matchMetric(message, context);
+  if (!metric && !hasOperationContext) return undefined;
+
+  const chinese = context.locale === "zh";
+  const metricLabel = metric?.label;
+  if (!lastLayoutChange) {
+    const current = metric ? currentMetricValue(metric.metricId, context) : undefined;
+    const currentText = metric && current
+      ? chinese
+        ? `${metricLabel} 当前为 ${Number(current.value.toFixed(2))}${current.unit ? ` ${current.unit}` : ""}。`
+        : `${metricLabel} is currently ${Number(current.value.toFixed(2))}${current.unit ? ` ${current.unit}` : ""}. `
+      : "";
+    const messageText = chinese
+      ? `${currentText}我暂时没有保留最近一次调整前的对比快照，无法给出前后差值；从现在起，每次调整后我都会记录前后对比，你完成下一步调整后再问我"提高了多少"即可。`
+      : `${currentText}I do not yet have a snapshot from before the latest adjustment, so I cannot report the exact before/after change. From now on I record a comparison after every adjustment — ask me again after your next change.`;
+    const evidenceRefs = metric ? [metric.definitionEvidenceId] : [];
+    return {
+      type: "answer" as const,
+      message: messageText,
+      evidenceRefs,
+      claims: evidenceRefs.map((evidenceId) => ({ evidenceId, claimType: "supports" as const }))
+    };
+  }
+
+  const label = localizeOperationLabel(lastLayoutChange.transactionLabel, context.locale);
+  const overall = lastLayoutChange.overall;
+  const overallText = chinese
+    ? `综合评分 ${overall.before === null ? "--" : Number(overall.before.toFixed(2))} → ${overall.after === null ? "--" : Number(overall.after.toFixed(2))}（${signedNumber(overall.delta)} 分）`
+    : `Overall score ${overall.before === null ? "--" : Number(overall.before.toFixed(2))} → ${overall.after === null ? "--" : Number(overall.after.toFixed(2))} (${signedNumber(overall.delta)} pts)`;
+  const changes = lastLayoutChange.metricChanges
+    .filter((change) => usableChange(change) && Math.abs(change.delta ?? 0) > 0)
+    .sort((left, right) => Math.abs(right.delta ?? 0) - Math.abs(left.delta ?? 0));
+  let messageText: string;
+  if (metric) {
+    const change = lastLayoutChange.metricChanges.find((item) => item.metricId === metric.metricId);
+    if (change && usableChange(change)) {
+      messageText = chinese
+        ? `最近一次调整（${label}）后：${metricLabel} ${Number(change.before.toFixed(2))} → ${Number(change.after.toFixed(2))}（${signedNumber(change.delta)} ${change.unit || "分"}），${overallText}。`
+        : `After the latest adjustment (${label}): ${metricLabel} ${Number(change.before.toFixed(2))} → ${Number(change.after.toFixed(2))} (${signedNumber(change.delta)} ${change.unit || "pts"}), ${overallText}.`;
+    } else {
+      const current = currentMetricValue(metric.metricId, context);
+      messageText = chinese
+        ? `最近一次调整（${label}）中，${metricLabel} 没有可用变化数据${current ? `；当前为 ${Number(current.value.toFixed(2))}${current.unit ? ` ${current.unit}` : ""}` : ""}。${overallText}。`
+        : `${metricLabel} has no usable change data for the latest adjustment (${label})${current ? `; currently ${Number(current.value.toFixed(2))}${current.unit ? ` ${current.unit}` : ""}` : ""}. ${overallText}.`;
+    }
+  } else {
+    const top = changes.filter(usableChange).slice(0, 3).map((change) => chinese
+      ? `${change.label} ${Number(change.before.toFixed(2))} → ${Number(change.after.toFixed(2))}（${signedNumber(change.delta)} ${change.unit || "分"}）`
+      : `${change.label} ${Number(change.before.toFixed(2))} → ${Number(change.after.toFixed(2))} (${signedNumber(change.delta)} ${change.unit || "pts"})`);
+    const changeText = top.length > 0 ? (chinese ? `主要指标变化：${top.join("、")}。` : `Main metric changes: ${top.join(", ")}.`) : "";
+    messageText = chinese
+      ? `最近一次调整（${label}）后：${overallText}。${changeText}`
+      : `After the latest adjustment (${label}): ${overallText}. ${changeText}`;
+  }
+  const evidenceRefs = metric ? [metric.definitionEvidenceId] : [];
+  return {
+    type: "answer" as const,
+    message: messageText,
+    evidenceRefs,
+    claims: evidenceRefs.map((evidenceId) => ({ evidenceId, claimType: "supports" as const }))
+  };
+}
+
+/**
+ * Quantity-change questions about a candidate option ("方案 B 的视觉通透性
+ * 提高了多少") are answered from the option's own goal-satisfaction data.
+ */
+function candidateChangeResponse(input: {
+  message: string;
+  semanticContext: DecisionAssistantSemanticContext;
+  activeCandidate?: LocalCandidateConversationSummary;
+}): LocalConversationRoute | undefined {
+  if (!input.activeCandidate) return undefined;
+  if (/(为什么|为何|解释)/i.test(input.message)) return undefined;
+  if (!/(提高|提升|降低|下降|改善|变化).*(多少|几分|几个点|怎么样)/i.test(input.message)) return undefined;
+  const letterMatch = input.message.match(/方案\s*([A-Za-z])/i);
+  const requestedLetter = letterMatch?.[1]?.toLocaleUpperCase();
+  const option = requestedLetter
+    ? input.activeCandidate.options.find((candidate) => candidate.title.replace(/\s+/g, "").toLocaleUpperCase() === `方案${requestedLetter}`)
+      ?? input.activeCandidate.options.find((candidate) => candidate.title.toLocaleUpperCase().includes(` ${requestedLetter}`))
+    : input.activeCandidate.options.find((candidate) => candidate.recommended);
+  if (!option) return undefined;
+  const metric = matchMetric(input.message, input.semanticContext);
+  const observations = option.observations ?? [];
+  const relevant = metric ? observations.filter((item) => item.metricId === metric.metricId) : observations.filter((item) => item.before !== null && item.after !== null);
+  const chinese = input.semanticContext.locale === "zh";
+  const staleNote = input.activeCandidate.stale
+    ? (chinese ? "该方案的数值基于生成时的布局快照，当前布局可能已变化。" : "These values reflect the layout snapshot when the option was generated; the layout may have changed since.")
+    : "";
+  if (relevant.length === 0) {
+    const overallText = option.overallScoreDelta === null ? "" : chinese
+      ? `该方案的综合评分变化为 ${signedNumber(option.overallScoreDelta)} 分。`
+      : `The option's overall score change is ${signedNumber(option.overallScoreDelta)} pts.`;
+    return {
+      resolved: true,
+      turnIntent: "explanation_question",
+      response: {
+        type: "answer",
+        message: chinese
+          ? `${option.title} 没有${metric ? `针对${metric.label}的` : "可用的"}指标变化数据。${overallText}数值来自本地确定性重算。`
+          : `${option.title} has no usable metric change data${metric ? ` for ${metric.label}` : ""}. ${overallText}These values come from deterministic local recomputation.`,
+        evidenceRefs: [],
+        claims: []
+      }
+    };
+  }
+  const lines = relevant.map((item) => chinese
+    ? `${item.label}：${item.before === null ? "--" : Number(item.before.toFixed(2))} → ${item.after === null ? "--" : Number(item.after.toFixed(2))}（${signedNumber(item.delta)} ${item.unit || "分"}）`
+    : `${item.label}: ${item.before === null ? "--" : Number(item.before.toFixed(2))} → ${item.after === null ? "--" : Number(item.after.toFixed(2))} (${signedNumber(item.delta)} ${item.unit || "pts"})`);
+  const overallText = option.overallScoreDelta === null ? "" : chinese
+    ? `；综合评分变化 ${signedNumber(option.overallScoreDelta)} 分`
+    : `; overall score change ${signedNumber(option.overallScoreDelta)} pts`;
+  const evidenceRefs = relevant.flatMap((item) => {
+    const candidate = input.semanticContext.metricCatalog.find((entry) => entry.metricId === item.metricId);
+    return candidate ? [candidate.definitionEvidenceId] : [];
+  });
+  return {
+    resolved: true,
+    turnIntent: "explanation_question",
+    response: {
+      type: "answer",
+      message: chinese
+        ? `${option.title} 的指标变化（本地确定性重算）：${lines.join("；")}${overallText}。${staleNote}`
+        : `${option.title} metric changes (deterministic local recomputation): ${lines.join("; ")}${overallText}. ${staleNote}`,
+      evidenceRefs,
+      claims: evidenceRefs.map((evidenceId) => ({ evidenceId, claimType: "supports" as const }))
     }
   };
 }
@@ -183,12 +404,19 @@ export function routeLocalConversationTurn(input: {
   semanticContext: DecisionAssistantSemanticContext;
   activeCandidate?: LocalCandidateConversationSummary;
   contextFingerprint?: string;
+  lastLayoutChange?: AssistantLayoutChangeRecord;
 }): LocalConversationRoute {
   const candidateAnswer = candidateDecisionExplanation(input);
   if (candidateAnswer) return candidateAnswer;
   const changeAnswer = evaluationChangeResponse(input.message, input.semanticContext);
   if (changeAnswer) {
     return { resolved: true, turnIntent: "explanation_question", response: changeAnswer };
+  }
+  const candidateChangeAnswer = candidateChangeResponse(input);
+  if (candidateChangeAnswer) return candidateChangeAnswer;
+  const layoutChangeAnswer = layoutChangeResponse(input.message, input.semanticContext, input.lastLayoutChange);
+  if (layoutChangeAnswer) {
+    return { resolved: true, turnIntent: "explanation_question", response: layoutChangeAnswer };
   }
   const groundedMetricAnswer = metricExplanationResponse(input.message, input.semanticContext, input.contextFingerprint);
   if (groundedMetricAnswer) {

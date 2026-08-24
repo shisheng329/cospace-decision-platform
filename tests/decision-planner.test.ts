@@ -113,7 +113,9 @@ describe("conversation and semantic policy", () => {
     expect(summary).toContain("本地规划结果");
     expect(summary).toContain("开敞");
     expect(summary?.length).toBeLessThanOrEqual(1000);
-    expect(plannerOutcomeConversationSummary({ ...proposal, issues: [] })).toBeUndefined();
+    // Zero-operation proposals without recorded issues must still explain the
+    // outcome instead of leaving the provider message alone.
+    expect(plannerOutcomeConversationSummary({ ...proposal, issues: [] })).toContain("本地规划结果");
   });
 
   it("builds capability answers locally from the real catalog", () => {

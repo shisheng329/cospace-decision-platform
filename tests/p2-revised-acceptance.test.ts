@@ -314,19 +314,19 @@ describe("P2 revised Studio preference contract", () => {
     Object.defineProperty(globalThis, "window", { configurable: true, value: previous });
   });
 
-  it("anchors region-scoped rotations to units inside the requested region", async () => {
-    const surfaces = Array.from({ length: 25 }, (_, index) => ({ row: Math.floor(index / 5), col: index % 5, surface: "ground", analysisEnabled: true, probeAllowed: true, visibilityTraversable: true }));
+  it("anchors region-scoped rotations to units in or near the requested region, excluding distant ones", async () => {
+    const surfaces = Array.from({ length: 13 * 18 }, (_, index) => ({ row: Math.floor(index / 18), col: index % 18, surface: "ground", analysisEnabled: true, probeAllowed: true, visibilityTraversable: true }));
     const context: DecisionContext = {
       projectId: "region-rotate-project", designId: "region-rotate-design", workingRevisionId: "region-rotate-revision", projectVersion: "v1",
       placements: [
-        { id: "placement-inside", spaceUnitId: "unit", row: 4, col: 0, rotationDeg: 0, locked: false, instanceNumber: 1, displayCode: "A1", footprint: [{ row: 4, col: 0 }] },
-        { id: "placement-outside", spaceUnitId: "unit", row: 0, col: 0, rotationDeg: 0, locked: false, instanceNumber: 2, displayCode: "A2", footprint: [{ row: 0, col: 0 }] }
+        { id: "placement-inside", spaceUnitId: "unit", row: 12, col: 0, rotationDeg: 0, locked: false, instanceNumber: 1, displayCode: "A1", footprint: [{ row: 12, col: 0 }] },
+        { id: "placement-outside", spaceUnitId: "unit", row: 0, col: 17, rotationDeg: 0, locked: false, instanceNumber: 2, displayCode: "A2", footprint: [{ row: 0, col: 17 }] }
       ],
       availableSpaceUnits: [{ id: "unit", displayCode: "A", name: { zh: "单元", en: "Unit" }, category: "building", footprint: { w: 1, h: 1 }, heightM: 1, rotatable: true, metrics: { greenRatio: 0.3 }, supportedSimulationLayers: ["green-ratio"] }],
-      grid: { rows: 5, cols: 5, cellSizeM: 1, surfaceRevision: "surface", surfaces },
-      targetRegions: [{ id: "southwest", name: { zh: "西南区域", en: "Southwest" }, aliases: ["西南"], source: "project", cells: [{ row: 4, col: 0 }, { row: 4, col: 1 }] }],
+      grid: { rows: 13, cols: 18, cellSizeM: 1, surfaceRevision: "surface", surfaces },
+      targetRegions: [{ id: "southwest", name: { zh: "西南区域", en: "Southwest" }, aliases: ["西南"], source: "project", cells: [{ row: 12, col: 0 }, { row: 12, col: 1 }] }],
       spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } },
-      allowedOperations: ["rotate"], constraints: { maxPlacedUnits: 10, allowedCellCount: 25, lockedPlacementIds: [] }, scoringRuleVersion: "rules", simulationRuleVersion: "simulation-rules", metricCatalogRevision: "c".repeat(64),
+      allowedOperations: ["rotate"], constraints: { maxPlacedUnits: 10, allowedCellCount: 13 * 18, lockedPlacementIds: [] }, scoringRuleVersion: "rules", simulationRuleVersion: "simulation-rules", metricCatalogRevision: "c".repeat(64),
       metricCatalog: [{
         metricId: "green-ratio", businessName: { zh: "绿化率", en: "Green ratio" }, aliases: ["绿化率", "绿化"],
         metricKind: "analysis", valueBasis: "analysis", objectiveKind: "maximize", unit: "%", domain: [0, 100],
@@ -679,6 +679,64 @@ describe("P2 revised Studio preference contract", () => {
       expect(moves[0].operation.before.row).toBe(2);
       expect(moves[0].operation.before.col).toBe(2);
       expect(moves[0].operation.after.row === 2 && moves[0].operation.after.col === 2).toBe(false);
+    }
+  });
+
+  it("lets obstructing units OUTSIDE a region relocate away to improve it", async () => {
+    // The user's real case: the sightline into the south region is blocked by
+    // a building standing NORTH of it. Neither source nor destination touches
+    // the region, yet moving the blocker away is the improvement.
+    const surfaces = Array.from({ length: 64 }, (_, index) => ({ row: Math.floor(index / 8), col: index % 8, surface: "ground", analysisEnabled: true, probeAllowed: true, visibilityTraversable: true }));
+    const context: DecisionContext = {
+      projectId: "outside-blocker-project", designId: "outside-blocker-design", workingRevisionId: "outside-blocker-revision", projectVersion: "v1",
+      placements: [{ id: "blocker", spaceUnitId: "unit", row: 2, col: 3, rotationDeg: 0, locked: false, instanceNumber: 1, displayCode: "A1", footprint: [{ row: 2, col: 3 }] }],
+      availableSpaceUnits: [{ id: "unit", displayCode: "A", name: { zh: "单元", en: "Unit" }, category: "building", footprint: { w: 1, h: 1 }, heightM: 1, rotatable: false, metrics: { greenRatio: 0.3 }, supportedSimulationLayers: ["green-ratio"] }],
+      grid: { rows: 8, cols: 8, cellSizeM: 1, surfaceRevision: "surface", surfaces },
+      targetRegions: [{ id: "south", name: { zh: "南侧区域", en: "South" }, aliases: ["南侧"], source: "project", cells: Array.from({ length: 8 }, (_, col) => ({ row: 7, col })) }],
+      spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } },
+      allowedOperations: ["move"], constraints: { maxPlacedUnits: 10, allowedCellCount: 64, lockedPlacementIds: [] }, scoringRuleVersion: "rules", simulationRuleVersion: "simulation-rules", metricCatalogRevision: "d".repeat(64),
+      metricCatalog: [{
+        metricId: "visual-permeability", businessName: { zh: "视觉通透性", en: "Visual permeability" }, aliases: ["视觉通透性", "通透性"],
+        metricKind: "indicator", valueBasis: "raw", objectiveKind: "maximize", unit: "ratio", domain: [0, 1],
+        dependencies: [], planningSupport: "actionable",
+        operationSensitivity: { move: "direct", add: "direct", rotate: "direct", remove: "direct" },
+        current: { score: 30, rawValue: 0.3 }
+      }],
+      analysisResults: []
+    };
+    const intent: DecisionIntent = {
+      mode: "optimize",
+      goals: [{ metricId: "visual-permeability", direction: "increase", priority: "primary", regionId: "south" }],
+      regionIds: ["south"],
+      referencedDisplayCodes: [], protectedDisplayCodes: [], forbiddenOperations: ["add", "rotate", "remove"], preferredOperations: ["move"], spaceUnitReferences: []
+    };
+    const preparation = await prepareGroundedDecisionPlanning({ intent, context, sourceRequirement: "帮我优化正南方中间区域的视觉通透性" });
+    const proposal = await generateGroundedDecisionProposal({
+      request: {
+        requestId: "outside-blocker", requestedAt: "now", signal: new AbortController().signal,
+        input: { context, normalizedRequirement: "帮我优化正南方中间区域的视觉通透性" },
+        // Moving the blocker to the far north-east corner improves the region;
+        // moving it anywhere near the region does not.
+        evaluatePlan: async (operations) => {
+          const operation = operations[0];
+          if (operation?.kind !== "move") return { valid: true, globalDeltas: { "visual-permeability": -0.1 }, targetDeltas: {}, scoreDeltas: { overall: -1 }, metricObservations: {} };
+          // Moving the blocker far away (north rows) improves the region;
+          // keeping it near the south region does not.
+          const helps = operation.after.row <= 2;
+          if (!helps) return { valid: true, globalDeltas: { "visual-permeability": -0.1 }, targetDeltas: {}, scoreDeltas: { overall: -1 }, metricObservations: {} };
+          return { valid: true, globalDeltas: { "visual-permeability": 0.2 }, targetDeltas: {}, scoreDeltas: { overall: 1 }, metricObservations: {} };
+        }
+      },
+      intent,
+      sourceRequirement: "帮我优化正南方中间区域的视觉通透性",
+      preparation
+    });
+    expect(proposal.candidateOptions?.length ?? 0).toBeGreaterThan(0);
+    const moves = proposal.operations.filter((proposed) => proposed.operation.kind === "move");
+    expect(moves.length).toBeGreaterThan(0);
+    if (moves[0]?.operation.kind === "move") {
+      expect(moves[0].operation.before.id).toBe("blocker");
+      expect(moves[0].operation.after.row).toBeLessThanOrEqual(2);
     }
   });
 });

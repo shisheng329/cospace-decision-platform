@@ -46,7 +46,12 @@ export function StudyRuntime({ project }: { project: Project }) {
         responseType: entry.providerResponse?.type,
         responseSource: entry.source,
         evidenceRefs: entry.providerResponse && "evidenceRefs" in entry.providerResponse ? entry.providerResponse.evidenceRefs : [],
-        interpretedGoals: entry.providerResponse?.type === "intent" ? entry.providerResponse.intent.goals : []
+        interpretedGoals: entry.providerResponse?.type === "intent" ? entry.providerResponse.intent.goals : [],
+        intentOperations: entry.providerResponse?.type === "intent" ? {
+          mode: entry.providerResponse.intent.mode,
+          forbiddenOperations: entry.providerResponse.intent.forbiddenOperations,
+          preferredOperations: entry.providerResponse.intent.preferredOperations
+        } : undefined
       }, useStudioStore.getState().workingRevisionId);
       if (entry.kind === "assistant" && entry.source === "planner_outcome") void recordStudyEvent("assistant.plan_outcome", {
         turnId: entry.turnId, requestId: entry.requestId, message: entry.content, candidateCount: 0

@@ -7,7 +7,7 @@ import type {
 import type { DecisionProposal, DecisionRequestEnvelope, GroundedGoalSet } from "@/domain/decision";
 import { DeterministicDecisionPlanner } from "./local-provider";
 import type { DecisionLanguageInterpreter } from "./language-interpreter";
-import { routeLocalConversationTurn, type LocalCandidateConversationSummary } from "./conversation-router";
+import { routeLocalConversationTurn, type AssistantLayoutChangeRecord, type LocalCandidateConversationSummary } from "./conversation-router";
 import { hasConfirmedDestructiveIntent, updateDestructiveIntentState } from "./conversation-policy";
 import { decisionScoreDeltas } from "./metric-evaluation";
 import type { DecisionFeasibility } from "./goal-grounder";
@@ -71,6 +71,46 @@ function destructiveClarification(response: Extract<AssistantDecisionResponse, {
   };
 }
 
+/**
+ * When a non-executable intent is understood but the pre-planning check finds
+ * no actionable strategy, the provider's optimistic acknowledgement must not
+ * stand alone. Return a local deterministic answer with the concrete
+ * feasibility reasons and the next step instead.
+ */
+function notActionablePlanningAnswer(input: {
+  response: Extract<AssistantDecisionResponse, { type: "intent" }>;
+  goalSet: GroundedGoalSet;
+  feasibility: DecisionFeasibility;
+  locale: "zh" | "en";
+}): AssistantDecisionResponse {
+  const { goalSet, feasibility, locale } = input;
+  const zh = locale === "zh";
+  const goalLabels = [...new Set(
+    goalSet.planningCoverage
+      .filter((coverage) => coverage.priority === "primary" && coverage.label.trim())
+      .map((coverage) => coverage.label.trim())
+  )];
+  const goals = goalLabels.length > 0
+    ? zh ? `我理解你想改善：${goalLabels.join("、")}。` : `I understand you want to improve: ${goalLabels.join(", ")}. `
+    : "";
+  const reasons = feasibility.issues.map((issue) => issue.trim()).filter(Boolean);
+  const reasonText = reasons.length > 0
+    ? zh ? `但当前无法形成可执行方案：${reasons.join("；")}。` : `However, no executable plan can be formed: ${reasons.join("; ")}. `
+    : zh ? "但当前布局约束下没有可安全执行的调整。 " : "However, no safe adjustment is possible under the current constraints. ";
+  const alternativeText = feasibility.alternatives.length > 0
+    ? zh ? `${feasibility.alternatives.join(" ")}` : `${feasibility.alternatives.join(" ")}`
+    : "";
+  const nextStep = zh
+    ? "请说明你想优先改善的区域，或换一种目标表述，我会重新评估并给出方案。"
+    : "Name the region you want to improve first, or rephrase the goal, and I will re-evaluate and produce a plan.";
+  return {
+    type: "answer",
+    message: `${goals}${reasonText}${alternativeText}${nextStep}`.slice(0, 1000),
+    evidenceRefs: [],
+    claims: []
+  };
+}
+
 export class DecisionAssistantSession {
   constructor(
     private readonly interpreter: DecisionLanguageInterpreter,
@@ -83,10 +123,11 @@ export class DecisionAssistantSession {
     userTurnId: string;
     previousDestructiveIntentState?: DestructiveIntentState;
     activeCandidate?: LocalCandidateConversationSummary;
+    lastLayoutChange?: AssistantLayoutChangeRecord;
     getCurrentIdentity: () => DecisionAssistantRequestIdentity | undefined;
   }): Promise<DecisionAssistantSessionResult> {
     const baseline = identityFrom(input.assistantRequest);
-    const fastPath = routeLocalConversationTurn({ message: input.assistantRequest.message, semanticContext: input.assistantRequest.semanticContext, activeCandidate: input.activeCandidate, contextFingerprint: input.assistantRequest.contextFingerprint });
+    const fastPath = routeLocalConversationTurn({ message: input.assistantRequest.message, semanticContext: input.assistantRequest.semanticContext, activeCandidate: input.activeCandidate, contextFingerprint: input.assistantRequest.contextFingerprint, lastLayoutChange: input.lastLayoutChange });
     const responseSource = fastPath.resolved ? "local_deterministic" as const : "provider" as const;
     const response = fastPath.resolved
       ? fastPath.response
@@ -114,6 +155,18 @@ export class DecisionAssistantSession {
       const primaryCoverage = preparation.goalSet.planningCoverage.filter((item) => item.priority === "primary");
       const actionablePrimary = primaryCoverage.filter((item) => item.support === "drives-planning");
       const actionable = preparation.feasibility.feasible && (primaryCoverage.length === 0 || actionablePrimary.length > 0);
+      if (!actionable) {
+        return {
+          response: notActionablePlanningAnswer({
+            response,
+            goalSet: preparation.goalSet,
+            feasibility: preparation.feasibility,
+            locale: input.assistantRequest.semanticContext.locale
+          }),
+          responseSource: "local_deterministic" as const,
+          destructiveIntentState
+        };
+      }
       const partial = actionablePrimary.length > 0 && actionablePrimary.length < primaryCoverage.length;
       return {
         response,

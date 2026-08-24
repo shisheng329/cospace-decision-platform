@@ -1,4 +1,4 @@
-export const DECISION_INTENT_PROMPT_VERSION = "decision-intent-v1" as const;
+export const DECISION_INTENT_PROMPT_VERSION = "decision-intent-v2" as const;
 
 export type AssistantLocale = "zh" | "en";
 export type DecisionIntentMode = "analyze" | "optimize" | "add" | "move" | "rotate" | "remove";

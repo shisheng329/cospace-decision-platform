@@ -264,13 +264,14 @@ describe("decision engine", () => {
     const projected = await buildDecisionContext({ project, placedUnits: applied.placedUnits, workingRevisionId: "vp-region:after" });
     const observations = decisionMetricObservations(bundle.context, projected.context, target.region);
     expect(observations["visual-permeability"]?.delta).toBeGreaterThan(0);
-    // The definition answer should now show the ratio with a real unit, not a
-    // naked 0-100 score.
+    // The definition answer must quote the official 0-100 indicator score
+    // (分), never the raw 0-1 analysis ratio, so it agrees with the scoring
+    // dashboard.
     const semanticContext = buildDecisionAssistantSemanticContext({ project, context: bundle.context, locale: "zh" });
     const definition = routeLocalConversationTurn({ message: "视觉通透性是什么", semanticContext });
     expect(definition.resolved).toBe(true);
     if (!definition.resolved || definition.response.type !== "answer") throw new Error("vp definition route missing");
-    expect(definition.response.message).toContain("比例");
+    expect(definition.response.message).toContain("分");
   });
 
   it("forms real options for central visual permeability through the full evaluation chain", async () => {

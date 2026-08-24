@@ -27,12 +27,18 @@ function explicitRawDirection(source: string, aliases: string[]) {
   return undefined;
 }
 
-function valueBasis(entry: DecisionMetricCatalogEntry, source: string) {
+function valueBasis(entry: DecisionMetricCatalogEntry, source: string, regionId?: string) {
   const rawDirection = explicitRawDirection(source, entry.aliases);
   const explicitlyNamesRawQuantity = /比例|比率|率\b|小时|时长|强度|风强|风速|ratio|rate|hours?|duration|strength|speed/i.test(source);
   const rawDirectionAllowed = entry.objectiveKind !== "score-optimize" && entry.objectiveKind !== "within-range"
     || explicitlyNamesRawQuantity;
   if (rawDirection && rawDirectionAllowed && entry.current.rawValue !== undefined) return { valueBasis: "raw" as const, direction: rawDirection };
+  // Region-scoped goals must evaluate the region, and the only region-aware
+  // path for indicator metrics is the raw analysis value; a global 0-100
+  // score cannot tell whether the REGION improved.
+  if (regionId && entry.metricKind === "indicator" && entry.current.rawValue !== undefined && entry.current.rawValue !== null) {
+    return { valueBasis: "raw" as const, direction: rawDirection ?? "increase" as const };
+  }
   if (entry.metricKind === "analysis") return { valueBasis: "analysis" as const, direction: "increase" as const };
   if (entry.metricKind === "geometry") return { valueBasis: "geometry" as const, direction: "increase" as const };
   return { valueBasis: "score" as const, direction: "increase" as const };
@@ -53,7 +59,7 @@ function groundedGoal(input: {
   fallbackDirection: GroundedDecisionGoal["direction"];
   goalId: string;
 }): GroundedDecisionGoal {
-  const basis = valueBasis(input.entry, input.source);
+  const basis = valueBasis(input.entry, input.source, input.regionId);
   const direction = input.fallbackDirection === "preserve" || input.fallbackDirection === "assess"
     ? input.fallbackDirection
     : basis.direction;

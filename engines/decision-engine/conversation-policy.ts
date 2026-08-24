@@ -22,15 +22,15 @@ export function appendConversationExchange(
 
 export function plannerOutcomeConversationSummary(proposal: DecisionProposal) {
   if (proposal.operations.length > 0) return undefined;
-  const infeasible = proposal.issues.filter((issue) => issue.kind === "infeasible");
-  const blockedWithoutGoal = infeasible.some((issue) => issue.issueId === "no-goal-satisfying-option");
+  // A zero-operation proposal must never leave the conversation with only the
+  // provider's optimistic acknowledgement: always state the local outcome and
+  // the concrete reasons (infeasible, constraint, or clarification).
   const specificReasons = [...new Set(
-    infeasible
+    proposal.issues
       .filter((issue) => issue.issueId !== "no-goal-satisfying-option")
       .map((issue) => issue.message.trim())
       .filter(Boolean)
   )];
-  if (!blockedWithoutGoal && specificReasons.length === 0) return undefined;
   const primaryGoalLabels = [...new Set(
     proposal.groundedGoalSet?.planningCoverage
       .filter((coverage) => coverage.priority === "primary")
@@ -38,7 +38,7 @@ export function plannerOutcomeConversationSummary(proposal: DecisionProposal) {
       .filter(Boolean) ?? []
   )];
   const goals = primaryGoalLabels.length > 0 ? `主要目标：${primaryGoalLabels.join("、")}。` : "";
-  const reasonText = specificReasons.length > 0 ? `原因：${specificReasons.join("；")}。` : "";
+  const reasonText = specificReasons.length > 0 ? `原因：${specificReasons.join("；")}。` : "当前约束下没有找到可安全执行的调整。";
   // When no region was named and the data-driven weak band was explored, say
   // so instead of leaving the failure generic; then invite the user to name a
   // preferred region as the concrete next step.

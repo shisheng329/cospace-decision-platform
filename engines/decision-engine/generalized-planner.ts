@@ -115,6 +115,18 @@ function targetKeys(target?: TargetRegionSnapshot) {
   return new Set((target?.cells ?? []).map((cell) => cellKey(cell.row, cell.col)));
 }
 
+function regionDistance(footprint: Array<{ row: number; col: number }>, regionSet: Set<string>) {
+  let minimum = Number.POSITIVE_INFINITY;
+  for (const cell of footprint) {
+    for (const keyValue of regionSet) {
+      const [row, col] = keyValue.split(":").map(Number);
+      const distance = Math.abs(cell.row - row) + Math.abs(cell.col - col);
+      if (distance < minimum) minimum = distance;
+    }
+  }
+  return minimum;
+}
+
 function displayCode(context: DecisionContext, placement: DecisionContext["placements"][number]) {
   return placement.displayCode ?? "目标单元";
 }
@@ -176,18 +188,16 @@ async function moveCandidates(context: DecisionContext, intent: DecisionIntent, 
     for (const source of placements) {
       const unit = context.availableSpaceUnits.find((candidate) => candidate.id === source.spaceUnitId);
       if (!unit) continue;
-      const sourceInRegion = targetSet.size === 0 || metricId === "target-open-cell-ratio"
-        || source.footprint.some((cell) => targetSet.has(cellKey(cell.row, cell.col)));
       if (cell.row === source.row && cell.col === source.col) continue;
       if (targetSet.size > 0 && metricId === "target-open-cell-ratio" && targetSet.has(key)) continue;
-      // Region goals evaluate the region itself: a unit anchored inside the
-      // region may move anywhere (moving it out can improve the region) and a
-      // unit outside may move in. Explicit move commands keep their hard
-      // destination anchor.
-      if (targetSet.size > 0 && metricId !== "target-open-cell-ratio") {
-        if (intent.mode === "move" && !targetSet.has(key)) continue;
-        if (intent.mode !== "move" && !sourceInRegion && !targetSet.has(key)) continue;
-      }
+      // Region goals evaluate the region itself. For optimization goals every
+      // unit may move anywhere: the improvement may come from moving a unit
+      // out of the region, into it, or from relocating an obstructing unit
+      // that stands OUTSIDE the region (e.g. a building blocking south-facing
+      // sightlines from the north). Ranking by region proximity keeps the
+      // evaluation budget on the plausible candidates. Explicit move commands
+      // keep their hard destination anchor.
+      if (targetSet.size > 0 && metricId !== "target-open-cell-ratio" && intent.mode === "move" && !targetSet.has(key)) continue;
       const before: PlacedSpaceUnit = { id: source.id, spaceUnitId: source.spaceUnitId, row: source.row, col: source.col, rotationDeg: source.rotationDeg, locked: source.locked, instanceNumber: source.instanceNumber };
       const after = { ...before, row: cell.row, col: cell.col };
       if (!validAnchor(context, unit, after, source.id)) continue;
@@ -219,10 +229,12 @@ async function rotateCandidates(context: DecisionContext, intent: DecisionIntent
   for (const source of context.placements
     .filter((placement) => !placement.locked && (!placement.displayCode || !protectedCodes.has(placement.displayCode)))
     .filter((placement) => !explicitCode || placement.displayCode === explicitCode)
-    // Region-scoped goals must only rotate units anchored inside the region.
-    // Rotating an unrelated unit elsewhere reads as the assistant ignoring the
-    // user's spatial intent even when the numbers improve.
-    .filter((placement) => targetSet.size === 0 || placement.footprint.some((cell) => targetSet.has(cellKey(cell.row, cell.col))))
+    // Region-scoped goals rotate units anchored in the region or standing
+    // close to it (an orientation change of a nearby blocker can matter for
+    // visibility/sunlight); distant unrelated units stay excluded.
+    .filter((placement) => targetSet.size === 0
+      || placement.footprint.some((cell) => targetSet.has(cellKey(cell.row, cell.col)))
+      || regionDistance(placement.footprint, targetSet) <= 9)
     .sort((left, right) => (left.displayCode ?? left.id).localeCompare(right.displayCode ?? right.id))) {
     const unit = context.availableSpaceUnits.find((candidate) => candidate.id === source.spaceUnitId);
     if (!unit?.rotatable) continue;
@@ -285,11 +297,20 @@ export function evaluateGoalSatisfaction(goalSet: GroundedGoalSet, context: Deci
     const legacyMetricDelta = goal.scope === "region"
       ? evaluation.targetDeltas?.[goal.metricId] ?? evaluation.globalDeltas?.[goal.metricId]
       : evaluation.globalDeltas?.[goal.metricId];
+    // Region-scoped goals must observe the region. targetDeltas are keyed by
+    // analysis layer ids; the visibility layer serves visual-permeability.
+    const regionLayerDelta = goal.scope === "region"
+      ? evaluation.targetDeltas?.[goal.metricId]
+        ?? evaluation.targetDeltas?.[goal.metricId === "visual-permeability" ? "visibility" : goal.metricId]
+        ?? null
+      : null;
     const delta = useObservation
       ? observation?.delta ?? null
-      : goal.valueBasis === "score"
-        ? scoreDelta
-        : legacyMetricDelta ?? scoreDelta;
+      : regionLayerDelta !== null && regionLayerDelta !== undefined
+        ? regionLayerDelta
+        : goal.valueBasis === "score"
+          ? scoreDelta
+          : legacyMetricDelta ?? scoreDelta;
     const after = useObservation ? observation?.after ?? null : before !== null && delta !== null ? before + delta : null;
     const signed = goal.direction === "decrease" ? (delta === null ? null : -delta) : delta;
     const tolerance = goal.tolerance ?? (goal.valueBasis === "score" ? 3 : 0);
@@ -459,11 +480,16 @@ const FULL_SEARCH_POOL_LIMIT = 480;
 const EVALUATION_COUNT_BUDGET = 24;
 const EARLY_EXIT_MIN_EVALUATIONS = 12;
 const PLANNING_EVALUATION_BUDGET_MS = 12_000;
+// When nothing improving has been found yet, keep searching a while longer
+// before reporting "no legal candidates": a slow machine may otherwise burn
+// the whole soft budget on the first few ranked candidates.
+const HARD_PLANNING_EVALUATION_BUDGET_MS = 22_000;
 
 function preRankSearchCandidates(
   candidates: StrategyCandidate[],
   context: DecisionContext,
   goalSet: GroundedGoalSet,
+  intent: DecisionIntent,
   target?: TargetRegionSnapshot,
   weakRegion?: WeakRegionBias
 ): StrategyCandidate[] {
@@ -474,6 +500,22 @@ function preRankSearchCandidates(
   const weakSet = regionSet.size === 0
     ? new Set((weakRegion?.snapshot.cells ?? []).map((cell) => cellKey(cell.row, cell.col)))
     : new Set<string>();
+  const regionCells = [...regionSet].map((keyValue) => {
+    const [row, col] = keyValue.split(":").map(Number);
+    return { row, col };
+  });
+  const distanceToRegion = (cells: Array<{ row: number; col: number }>) => {
+    if (regionCells.length === 0) return Number.POSITIVE_INFINITY;
+    let minimum = Number.POSITIVE_INFINITY;
+    for (const cell of cells) {
+      for (const regionCell of regionCells) {
+        const distance = Math.abs(cell.row - regionCell.row) + Math.abs(cell.col - regionCell.col);
+        if (distance < minimum) minimum = distance;
+      }
+    }
+    return minimum;
+  };
+  const proximityBonus = (distance: number) => distance <= 0 ? 8 : distance <= 2 ? 7 : distance <= 5 ? 6 : distance <= 9 ? 5 : 4;
   const rank = (candidate: StrategyCandidate) => {
     let score = 0;
     for (const operation of candidate.operations) {
@@ -484,21 +526,32 @@ function preRankSearchCandidates(
         if (unit) score += unitMetricPreference(unit, metricId) * 2;
       } else if (operation.kind === "move") {
         const sourcePlacement = context.placements.find((item) => item.id === operation.before.id);
-        const sourceInRegion = sourcePlacement?.footprint.some((cell) => regionSet.has(cellKey(cell.row, cell.col))) ?? false;
-        if (regionSet.has(cellKey(operation.after.row, operation.after.col))) score += 8;
-        // Moving a unit anchored in the named region OUT of it is a first-class
-        // way to improve region metrics (e.g. visual permeability), so it
-        // ranks with the region candidates instead of after the whole pool.
-        else if (regionSet.size > 0 && sourceInRegion) score += 8;
-        else if (weakSet.has(cellKey(operation.after.row, operation.after.col))) score += 5;
+        const destinationCell = { row: operation.after.row, col: operation.after.col };
+        if (regionSet.size > 0 && intent.mode === "move") {
+          if (regionSet.has(cellKey(operation.after.row, operation.after.col))) score += 8;
+        } else if (regionSet.size > 0) {
+          // Optimize goals: rank by the smaller of the source's and the
+          // destination's distance to the region, so obstructing units just
+          // outside the region are evaluated before distant ones.
+          const sourceDistance = sourcePlacement ? distanceToRegion(sourcePlacement.footprint) : Number.POSITIVE_INFINITY;
+          const destinationDistance = regionSet.has(cellKey(operation.after.row, operation.after.col)) ? 0 : distanceToRegion([destinationCell]);
+          score += proximityBonus(Math.min(sourceDistance, destinationDistance));
+        } else if (weakSet.has(cellKey(operation.after.row, operation.after.col))) {
+          score += 5;
+        }
         const unit = context.availableSpaceUnits.find((item) => item.id === operation.before.spaceUnitId);
         if (unit) score += unitMetricPreference(unit, metricId) * 2;
       } else if (operation.kind === "rotate") {
         const unit = context.availableSpaceUnits.find((item) => item.id === operation.before.spaceUnitId);
         if (unit) score += unitMetricPreference(unit, metricId) * 2;
         const sourcePlacement = context.placements.find((item) => item.id === operation.before.id);
-        if (regionSet.size > 0 && sourcePlacement?.footprint.some((cell) => regionSet.has(cellKey(cell.row, cell.col)))) score += 6;
-        else if (regionSet.size === 0 && sourcePlacement?.footprint.some((cell) => weakSet.has(cellKey(cell.row, cell.col)))) score += 3;
+        if (regionSet.size > 0 && sourcePlacement) {
+          const distance = distanceToRegion(sourcePlacement.footprint);
+          if (distance <= 0) score += 6;
+          else if (distance <= 9) score += 3;
+        } else if (regionSet.size === 0 && sourcePlacement?.footprint.some((cell) => weakSet.has(cellKey(cell.row, cell.col)))) {
+          score += 3;
+        }
       }
     }
     return score;
@@ -639,11 +692,36 @@ export async function prepareGroundedDecisionPlanning(input: {
   } catch (error) {
     throw new DecisionPlanningStageError("feasibility", { cause: error });
   }
+  const targetResolution = refineCentralIntersection(resolveDecisionIntentTarget(input.context, input.intent), input.context, input.sourceRequirement);
   return {
     goalSet,
     feasibility,
-    targetResolution: resolveDecisionIntentTarget(input.context, input.intent)
+    targetResolution
   };
+}
+
+/**
+ * "正南方中间区域" means the middle columns of the south band, not the whole
+ * south strip. When the request mentions 中央/中间/中部 and the resolved
+ * target is a pure direction band, intersect it with the central columns so
+ * the evaluated region matches what the user described.
+ */
+function refineCentralIntersection(resolution: IntentTargetResolution, context: DecisionContext, sourceRequirement: string): IntentTargetResolution {
+  const region = resolution.region;
+  if (!region || region.targetType !== "direction" || !/(中央|中间|中部|中心)/.test(sourceRequirement)) return resolution;
+  const surfaces = context.grid.surfaces.filter((cell) => cell.surface !== "outside");
+  if (surfaces.length === 0) return resolution;
+  const minCol = Math.min(...surfaces.map((cell) => cell.col));
+  const maxCol = Math.max(...surfaces.map((cell) => cell.col));
+  const colSpan = maxCol - minCol + 1;
+  const centralColumns = new Set(surfaces.filter((cell) => {
+    const colCentre = (cell.col - minCol + 0.5) / colSpan;
+    return colCentre >= 1 / 3 && colCentre < 2 / 3;
+  }).map((cell) => cellKey(cell.row, cell.col)));
+  const refined = region.cells.filter((cell) => centralColumns.has(cellKey(cell.row, cell.col)));
+  if (refined.length === 0 || refined.length === region.cells.length) return resolution;
+  const snapshot: TargetRegionSnapshot = { ...region, label: `${region.label}中部`, cells: refined };
+  return { cells: refined, region: snapshot, aggregate: buildIntentTargetAggregate(context, snapshot) };
 }
 
 export async function generateGroundedDecisionProposal(input: {
@@ -690,19 +768,40 @@ export async function generateGroundedDecisionProposal(input: {
       ...goalSet,
       allowedOperations: goalSet.allowedOperations.filter((operation) => feasibility.allowedStrategies.includes(operation))
     }, FULL_SEARCH_POOL_LIMIT);
-    const preRanked = preRankSearchCandidates(enumerated, context, goalSet, targetResolution.region, weakRegion);
+    const preRanked = preRankSearchCandidates(enumerated, context, goalSet, intent, targetResolution.region, weakRegion);
+    // The heuristic ranking cannot know which direction actually helps (for a
+    // south-region visibility goal the improvement may come from relocating a
+    // distant blocker, which ranks LOW). Evaluate the top candidates first,
+    // then stride-sample the remaining pool uniformly so every rank band gets
+    // a share of the budget.
+    const topFirst = Math.min(3, preRanked.length);
+    const remainder = preRanked.length - topFirst;
+    const remainingBudget = Math.max(1, EVALUATION_COUNT_BUDGET - topFirst);
+    const stride = Math.max(1, Math.ceil(remainder / remainingBudget));
+    const evaluationOrder = [
+      ...preRanked.slice(0, topFirst),
+      ...Array.from({ length: Math.ceil(remainder / stride) }, (_, index) => preRanked[topFirst + index * stride]).filter(Boolean)
+    ];
     const singles: EvaluatedPlan[] = [];
+    const strategyEvaluationCounts = new Map<string, number>();
+    const strategyPositiveCounts = new Map<string, number>();
     const deadline = performance.now() + PLANNING_EVALUATION_BUDGET_MS;
+    const hardDeadline = performance.now() + HARD_PLANNING_EVALUATION_BUDGET_MS;
     const distinctEligibleKeys = new Set<string>();
     let evaluatedCount = 0;
-    for (const candidate of preRanked) {
+    for (const candidate of evaluationOrder) {
       if (request.signal.aborted) throw new DOMException("Decision generation cancelled", "AbortError");
-      if (evaluatedCount >= EVALUATION_COUNT_BUDGET || performance.now() > deadline) break;
+      const foundImproving = singles.some((plan) => plan.primaryImproves);
+      if (evaluatedCount >= EVALUATION_COUNT_BUDGET
+        || (performance.now() > deadline && foundImproving)
+        || performance.now() > hardDeadline) break;
       const evaluation = await evaluate(request, candidate, targetResolution.region);
       evaluatedCount += 1;
       if (!evaluation.valid) continue;
       const plan = evaluatedPlan(candidate, evaluation, goalSet, context);
       singles.push(plan);
+      strategyEvaluationCounts.set(plan.strategy, (strategyEvaluationCounts.get(plan.strategy) ?? 0) + 1);
+      if (plan.primaryImproves) strategyPositiveCounts.set(plan.strategy, (strategyPositiveCounts.get(plan.strategy) ?? 0) + 1);
       if (plan.recommendationEligible) {
         const key = evaluationDistinctKey(plan);
         if (key) distinctEligibleKeys.add(key);
@@ -715,12 +814,12 @@ export async function generateGroundedDecisionProposal(input: {
     singles.sort(comparePlans);
     const acceptedSingles = singles.filter((plan) => plan.recommendationEligible);
     let ranked = acceptedSingles;
-    if (acceptedSingles.length === 0 && performance.now() < deadline) {
+    if (acceptedSingles.length === 0 && performance.now() < hardDeadline) {
       const pairs: EvaluatedPlan[] = [];
       const pairSources = singles.slice(0, 8);
       for (let leftIndex = 0; leftIndex < pairSources.length && pairs.length < 4; leftIndex += 1) {
         for (let rightIndex = leftIndex + 1; rightIndex < pairSources.length && pairs.length < 4; rightIndex += 1) {
-          if (performance.now() > deadline) break;
+          if (performance.now() > hardDeadline) break;
           const left = pairSources[leftIndex];
           const right = pairSources[rightIndex];
           if (!left || !right || planConflicts(left, right)) continue;
@@ -747,7 +846,18 @@ export async function generateGroundedDecisionProposal(input: {
     }
     materialized = materializeOptions(ranked.sort(comparePlans), context.workingRevisionId, contextFingerprint, context, tradeoff);
     if (materialized.options.length === 0) {
-      const message = "当前合法候选没有真实改善全部主要目标。";
+      // Honest, diagnosable zero-option reporting: what was allowed, how many
+      // candidates were actually evaluated per strategy, and whether any of
+      // them genuinely improved the primary goal.
+      const strategyNames: Record<string, string> = { add: "新增", move: "移动", rotate: "旋转", remove: "删除" };
+      const evaluatedText = [...strategyEvaluationCounts.entries()]
+        .map(([strategy, count]) => `${strategyNames[strategy] ?? strategy} ${count} 个`)
+        .join("、");
+      const positiveTotal = [...strategyPositiveCounts.values()].reduce((sum, count) => sum + count, 0);
+      const positiveText = positiveTotal > 0
+        ? `其中 ${positiveTotal} 个确实改善主要目标，但综合评分下降超过安全线，已作为权衡方案另行提供（若无显示，说明其评分下降过于严重）。`
+        : "没有一个候选真实改善主要目标。";
+      const message = `当前合法候选没有真实改善全部主要目标。允许的操作：${goalSet.allowedOperations.map((operation) => strategyNames[operation] ?? operation).join("、")}；本次实际评估了${evaluatedText || "0 个候选"}。${positiveText}`;
       unresolvedConstraints.push(message);
       issues.push({ issueId: "no-goal-satisfying-option", kind: "infeasible", message });
     }

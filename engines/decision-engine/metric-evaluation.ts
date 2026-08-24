@@ -77,3 +77,57 @@ export function decisionScoreDeltas(current: DecisionContext, projected: Decisio
   const metricIds = new Set(["overall", ...[...current.metricCatalog, ...projected.metricCatalog].map((metric) => metric.metricId)]);
   return Object.fromEntries([...metricIds].map((metricId) => [metricId, difference(scoreFor(current, metricId), scoreFor(projected, metricId))]));
 }
+
+export type DecisionMetricScoreChange = {
+  before: number | null;
+  after: number | null;
+  delta: number | null;
+};
+
+/**
+ * Score-scale before/after for every scoreable metric plus the overall score.
+ * Used by the retained layout-change record so change questions can be
+ * answered on the official 0-100 scale.
+ */
+export function decisionMetricScoreChanges(current: DecisionContext, projected: DecisionContext): Record<string, DecisionMetricScoreChange> {
+  const metricIds = new Set(["overall", ...[...current.metricCatalog, ...projected.metricCatalog].map((metric) => metric.metricId)]);
+  return Object.fromEntries([...metricIds].map((metricId) => {
+    const before = scoreFor(current, metricId);
+    const after = scoreFor(projected, metricId);
+    return [metricId, { before, after, delta: difference(before, after) }];
+  }));
+}
+
+/**
+ * User-facing scale for a goal's change values. Score-backed ratio
+ * indicators (visual-permeability) must be presented on the official 0-100
+ * 分 scale so candidate cards and assistant answers agree with the scoring
+ * dashboard; other metrics keep their own units (green-ratio %, hours, …).
+ */
+function goalDisplayScale(goal: { metricId: string; valueBasis: DecisionMetricValueBasis; unit: string }): { scale: number; unit: string } {
+  if (goal.metricId === "visual-permeability" && goal.valueBasis === "raw" && /ratio/i.test(goal.unit)) {
+    return { scale: 100, unit: "分" };
+  }
+  return { scale: 1, unit: goal.unit };
+}
+
+export type DisplayGoalObservation = {
+  metricId: string;
+  label: string;
+  before: number | null;
+  after: number | null;
+  delta: number | null;
+  unit: string;
+};
+
+export function displayGoalObservation(goal: { metricId: string; label: string; valueBasis: DecisionMetricValueBasis; unit: string; before: number | null; after: number | null; delta: number | null }): DisplayGoalObservation {
+  const { scale, unit } = goalDisplayScale(goal);
+  return {
+    metricId: goal.metricId,
+    label: goal.label,
+    before: goal.before === null ? null : goal.before * scale,
+    after: goal.after === null ? null : goal.after * scale,
+    delta: goal.delta === null ? null : goal.delta * scale,
+    unit
+  };
+}

@@ -41,8 +41,8 @@ import {
   type PlanningContinuation
 } from "@/engines/decision-engine/assistant-session";
 import { appendConversationExchange, plannerOutcomeConversationSummary } from "@/engines/decision-engine/conversation-policy";
-import { decisionMetricObservations, decisionScoreDeltas } from "@/engines/decision-engine/metric-evaluation";
-import type { LocalCandidateConversationSummary } from "@/engines/decision-engine/conversation-router";
+import { decisionMetricObservations, decisionMetricScoreChanges, decisionScoreDeltas } from "@/engines/decision-engine/metric-evaluation";
+import type { AssistantLayoutChangeRecord, LocalCandidateConversationSummary } from "@/engines/decision-engine/conversation-router";
 
 export type InsightRequestInput = {
   beforePlacedUnits: PlacedSpaceUnit[];
@@ -146,6 +146,7 @@ type AssistantState = {
   destructiveIntentState?: DestructiveIntentState;
   modelUnavailable: boolean;
   contextualPrompt?: { triggerTransactionId: string; text: string };
+  lastLayoutChange?: AssistantLayoutChangeRecord;
   setProposalInput: (value: string) => void;
   setContextualPrompt: (triggerTransactionId: string, text: string) => void;
   clearConversation: () => void;
@@ -205,6 +206,7 @@ export function deriveRepeatedCandidateNote(proposal: DecisionProposal | undefin
   }
   return undefined;
 }
+
 
 function nextRequestId(prefix: string, sequence: number) {
   return `${prefix}-${sequence + 1}`;
@@ -676,6 +678,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
           userTurnId: `${turnId}-user`,
           previousDestructiveIntentState: get().destructiveIntentState,
           activeCandidate: input.activeCandidate,
+          lastLayoutChange: get().lastLayoutChange,
           getCurrentIdentity
         });
       } else {
@@ -685,6 +688,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
           userTurnId: `${turnId}-user`,
           previousDestructiveIntentState: get().destructiveIntentState,
           activeCandidate: input.activeCandidate,
+          lastLayoutChange: get().lastLayoutChange,
           getCurrentIdentity
         });
       }
@@ -1045,6 +1049,27 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       });
       if (input.isCurrent && !input.isCurrent()) return;
       if (controller.signal.aborted || get().insightRequestId !== requestId || current.contextFingerprint !== after.contextFingerprint) return;
+      const scoreChanges = decisionMetricScoreChanges(before.context, after.context);
+      const metricChanges = current.context.metricCatalog
+        .flatMap((entry) => {
+          const change = scoreChanges[entry.metricId];
+          if (!change || change.before === null || change.after === null) return [];
+          return [{ metricId: entry.metricId, label: entry.businessName.zh, before: change.before, after: change.after, delta: change.delta, unit: "分" }];
+        })
+        .filter((item) => Math.abs(item.delta ?? 0) > 1e-9)
+        .sort((left, right) => Math.abs(right.delta ?? 0) - Math.abs(left.delta ?? 0))
+        .slice(0, 6);
+      const overallChange = scoreChanges.overall;
+      const lastLayoutChange: AssistantLayoutChangeRecord = {
+        changeId: `layout-change-${requestId}`,
+        transactionId: input.triggerTransactionId ?? input.transaction.id,
+        transactionLabel: input.transaction.label,
+        appliedAt: new Date().toISOString(),
+        sourceRevisionId: input.sourceRevisionId,
+        sourceContextFingerprint: current.contextFingerprint,
+        overall: overallChange ? { before: overallChange.before, after: overallChange.after, delta: overallChange.delta, unit: "分" } : { before: null, after: null, delta: null, unit: "分" },
+        metricChanges
+      };
       set({
         insights: input.candidateReviewActive ? insights : insights,
         insightStatus: "ready",
@@ -1052,6 +1077,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         insightSourceRevisionId: input.sourceRevisionId,
         insightSourceContextFingerprint: current.contextFingerprint,
         insightSourceTransactionId: input.triggerTransactionId ?? input.transaction.id,
+        lastLayoutChange,
         contextualPrompt: insights[0]?.suggestedIntent
           ? { triggerTransactionId: input.triggerTransactionId ?? input.transaction.id, text: insights[0].suggestedIntent }
           : get().contextualPrompt

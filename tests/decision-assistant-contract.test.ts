@@ -106,7 +106,7 @@ describe("decision assistant contract", () => {
   });
 
   it("uses a versioned JSON-only prompt with all response examples and forbidden implementation fields", () => {
-    expect(DECISION_INTENT_PROMPT_VERSION).toBe("decision-intent-v1");
+    expect(DECISION_INTENT_PROMPT_VERSION).toBe("decision-intent-v2");
     expect(DecisionInterpreterPromptV1).toContain("Return exactly one JSON object");
     expect(DecisionInterpreterPromptV1).toContain('"type":"answer"');
     expect(DecisionInterpreterPromptV1).toContain('"type":"clarification"');

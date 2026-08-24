@@ -249,8 +249,41 @@ export function parseDecisionAssistantRequest(value: unknown): DecisionAssistant
   return result.data;
 }
 
+/**
+ * Well-known claimType synonyms the provider emits despite the enum contract.
+ * Mapping them at the boundary avoids a full repair round-trip while unknown
+ * values still fail validation instead of being guessed.
+ */
+const CLAIM_TYPE_SYNONYMS: Record<string, string> = {
+  support: "supports",
+  positive: "strength",
+  improve: "strength",
+  improvement: "strength",
+  improved: "strength",
+  negative: "weakness",
+  weak: "weakness",
+  decline: "weakness",
+  decreased: "weakness",
+  constrains: "constraint",
+  selected: "selection"
+};
+
+function normalizeClaimTypes(value: unknown): unknown {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+  const claims = Reflect.get(value, "claims");
+  if (!Array.isArray(claims)) return value;
+  const normalized = claims.map((claim) => {
+    if (claim === null || typeof claim !== "object" || Array.isArray(claim)) return claim;
+    const claimType = Reflect.get(claim, "claimType");
+    if (typeof claimType !== "string") return claim;
+    const mapped = CLAIM_TYPE_SYNONYMS[claimType.trim().toLowerCase()];
+    return mapped ? { ...claim, claimType: mapped } : claim;
+  });
+  return { ...value, claims: normalized };
+}
+
 export function parseAssistantDecisionResponse(value: unknown): AssistantDecisionResponse {
-  const result = AssistantDecisionResponseSchema.safeParse(value);
+  const result = AssistantDecisionResponseSchema.safeParse(normalizeClaimTypes(value));
   if (!result.success) throw new DecisionAssistantValidationError("Invalid decision assistant response", compactZodIssues(result.error), structuredZodDiagnostics(result.error, value));
   return result.data;
 }

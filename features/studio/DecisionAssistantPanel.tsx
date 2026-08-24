@@ -5,9 +5,10 @@ import { Info, Lightbulb, LoaderCircle, Send, Sparkles, XCircle } from "lucide-r
 import type { AssistantDecisionResponse, DecisionEvidenceCatalogItem } from "@/domain/decision-assistant";
 import type { DecisionProposal } from "@/domain/decision";
 import type { Project } from "@/domain/types";
-import { candidateOptions, isActiveCandidate } from "@/engines/candidate-layout-engine";
+import { candidateOperationStatus, candidateOptions, isActiveCandidate } from "@/engines/candidate-layout-engine";
 import { buildLocalAssistantExamples } from "@/engines/decision-engine/semantic-context";
 import { LocalDeterministicResponseComposer } from "@/engines/decision-engine/response-composer";
+import { displayGoalObservation } from "@/engines/decision-engine/metric-evaluation";
 import { getPlacementDisplayCode } from "@/engines/placement-code-engine";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { CandidateReview } from "./CandidateReview";
@@ -186,16 +187,18 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
       analysisState,
       selectedPlacementId: baseline.selectedPlacedId,
       selectedSpaceUnitId: baseline.selectedSpaceUnitId,
-      activeCandidate: activeCandidate && candidate ? {
+      activeCandidate: candidate ? {
+        stale: !activeCandidate,
         options: candidateOptions(candidate).map((option) => ({
           optionId: option.optionId,
           title: option.title,
           recommended: option.recommended,
           primaryGoalLabels: option.goalSatisfaction.filter((goal) => goal.priority === "primary" && goal.support === "drives-planning" && goal.satisfied).map((goal) => goal.label),
           overallScoreDelta: option.overallScoreDelta,
-          observations: option.goalSatisfaction.map((goal) => ({
-            metricId: goal.metricId, label: goal.label, before: goal.before, after: goal.after, delta: goal.delta, unit: goal.unit
-          }))
+          observations: option.goalSatisfaction.map((goal) => {
+            const display = displayGoalObservation(goal);
+            return { metricId: display.metricId, label: display.label, before: display.before, after: display.after, delta: display.delta, unit: display.unit };
+          })
         }))
       } : undefined,
       locale,
@@ -239,6 +242,14 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   async function runGeneration() {
     setCandidateError(undefined);
     setDismissedCompletionId(candidate?.id);
+    // A partially-consumed candidate (one option accepted, others not
+    // dismissed) must not leave its preview overlay stuck on the canvas when
+    // the user moves on to chat; the candidate data itself stays available
+    // for "方案 X 提高了多少" questions and the review can be resumed.
+    const currentCandidate = useStudioStore.getState().candidate;
+    if (currentCandidate && currentCandidate.operations.some((operation) => candidateOperationStatus(currentCandidate, operation.operation.id) !== "pending")) {
+      useStudioStore.getState().exitCandidatePreview();
+    }
     const input = requestInput();
     if (!input) {
       setCandidateError(chinese ? "当前方案未能保存，暂时无法使用助手。" : "The current layout could not be saved, so the assistant is unavailable.");

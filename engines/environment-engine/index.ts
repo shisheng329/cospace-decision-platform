@@ -329,9 +329,9 @@ function evaluateWind(context: EvaluationContext, parameters: ScoringParameterRe
   };
 }
 
-function evaluateVisibility(context: EvaluationContext, parameters: ScoringParameterResolver, outdoorCells: OutdoorAnalysisCell[]) {
+function evaluateVisibility(context: EvaluationContext, parameters: ScoringParameterResolver, outdoorCells: OutdoorAnalysisCell[], options?: { forceFallback?: boolean }) {
   if (outdoorCells.length === 0) return { indicator: incomplete("visual_permeability_v2", "ratio", "NO_OUTDOOR_ANALYSIS_CELLS"), cells: [] as Array<GridCellRef & { value: number }> };
-  const preferredViewpoints = outdoorCells.filter((cell) => cell.source !== "unoccupied_site");
+  const preferredViewpoints = options?.forceFallback ? [] : outdoorCells.filter((cell) => cell.source !== "unoccupied_site");
   const usesFallback = preferredViewpoints.length === 0;
   const viewpoints = usesFallback ? outdoorCells : preferredViewpoints;
   const rayCount = parameters.getNumber("vp_ray_count");
@@ -425,7 +425,10 @@ export function evaluateEnvironment(context: EvaluationContext, parameters: Scor
   const visibility = evaluateVisibility(context, parameters, outdoorCells);
   const layerSunlight = evaluateSunlight(context, parameters, layerCells);
   const layerWind = evaluateWind(context, parameters, layerCells);
-  const layerVisibility = evaluateVisibility(context, parameters, layerCells);
+  // The layer covers the whole analysis surface (fallback viewpoints), so
+  // every region has measurable visibility values; the indicator keeps the
+  // preferred public/path viewpoint semantics for scoring.
+  const layerVisibility = evaluateVisibility(context, parameters, layerCells, { forceFallback: true });
   return {
     indicators: { sunlight_v2: sunlight.indicator, wind_v2: wind.indicator, visual_permeability_v2: visibility.indicator },
     layers: [

@@ -6,7 +6,7 @@ import type { PlacementStatus, Project } from "@/domain/types";
 import { Lock } from "lucide-react";
 import { getPlacedCells, getRotatedFootprintCells, validatePlacement } from "@/engines/geometry-engine";
 import { resolveGridSurface } from "@/engines/grid-surface-engine";
-import { getCandidatePreview } from "@/engines/candidate-layout-engine";
+import { getCandidatePreview, isActiveCandidate } from "@/engines/candidate-layout-engine";
 import { getPlacementDisplayCode, getPlacementLabelCell } from "@/engines/placement-code-engine";
 import { headingToWorldVector } from "@/engines/visibility-analysis-engine";
 import { useLocale } from "@/components/layout/LocaleProvider";
@@ -58,6 +58,7 @@ export function Viewport2D({ project }: { project: Project }) {
   const moveProbeDraft = useStudioStore((state) => state.moveVisibilityProbeDraft);
   const editProbe = useStudioStore((state) => state.editVisibilityProbe);
   const setHoveredCandidateOperationId = useStudioStore((state) => state.setHoveredCandidateOperationId);
+  const exitCandidatePreview = useStudioStore((state) => state.exitCandidatePreview);
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const panRef = useRef<{ x: number; y: number; left: number; top: number } | undefined>(undefined);
@@ -69,6 +70,14 @@ export function Viewport2D({ project }: { project: Project }) {
   const [headingDragging, setHeadingDragging] = useState(false);
   const [probePositionDragging, setProbePositionDragging] = useState(false);
   const probeDragRef = useRef<"position" | "heading">(undefined);
+  // Candidate review is read-only while an active preview exists. If either
+  // side of that lifecycle disappears, leave through the centralized action
+  // so the canvas cannot remain stuck in a stale review mode.
+  useEffect(() => {
+    if (canvasInteractionMode === "candidate_review" && (!candidatePreviewOpen || !isActiveCandidate(candidate))) {
+      exitCandidatePreview();
+    }
+  }, [candidate, candidatePreviewOpen, canvasInteractionMode, exitCandidatePreview]);
   const selectedUnit = project.spaceUnits.find((unit) => unit.id === selectedSpaceUnitId);
   const previewPlacement = canvasInteractionMode === "place_unit" && selectedUnit && hoverCell && !dragDraft ? { id: "__preview", row: hoverCell.row, col: hoverCell.col, rotationDeg: 0 } : undefined;
   const previewStatus = selectedUnit && previewPlacement ? validatePlacement(project, placedUnits, selectedUnit, previewPlacement) : undefined;
@@ -127,6 +136,7 @@ export function Viewport2D({ project }: { project: Project }) {
   }
   function onPlacedMouseDown(event: ReactMouseEvent<HTMLButtonElement>, placedId: string, cell: { row: number; col: number }) {
     if (event.button !== 0) return;
+    if (canvasInteractionMode === "candidate_review") { event.stopPropagation(); return; }
     const placed = placedUnits.find((item) => item.id === placedId);
     if (!placed) return;
     event.stopPropagation();
@@ -256,7 +266,7 @@ export function Viewport2D({ project }: { project: Project }) {
           {renderedVisibilityResult?.cells.map((cell) => <div key={`visibility-cell-${cell.row}-${cell.col}`} data-visibility-class={cell.classification} className="pointer-events-none absolute z-[5]" style={{ left: cell.col * cellPx, top: cell.row * cellPx, width: cellPx, height: cellPx, backgroundColor: activeColorScale?.colorFor(cell.classification) ?? "transparent", opacity: analysisOpacity * 0.55 }} />)}
           {renderedVisibilityResult && probeOrigin ? <svg data-testid="visibility-fan" className="pointer-events-none absolute inset-0 z-[7]" width={project.grid.cols * cellPx} height={project.grid.rows * cellPx} viewBox={`0 0 ${project.grid.cols * cellPx} ${project.grid.rows * cellPx}`}>{renderedVisibilityResult.rays.slice(0, -1).map((ray, index) => { const next = renderedVisibilityResult.rays[index + 1]; const points = `${probeOrigin.x},${probeOrigin.y} ${ray.end.x / project.grid.cellSizeM * cellPx},${ray.end.z / project.grid.cellSizeM * cellPx} ${next.end.x / project.grid.cellSizeM * cellPx},${next.end.z / project.grid.cellSizeM * cellPx}`; const tone = ray.classification === "visible" ? "#10b981" : ray.classification === "partial" ? "#f59e0b" : "#f43f5e"; return <polygon key={`fan-${ray.headingDeg}-${index}`} points={points} fill={tone} fillOpacity={analysisOpacity * 0.45} stroke={tone} strokeOpacity="0.55" strokeWidth="0.5" />; })}</svg> : null}
 
-          {placedUnits.flatMap((placed) => { const unit = getUnitByPlacement(project, placed); if (!unit) return []; const isDragging = dragDraft?.placedId === placed.id; const dominantBlocker = renderedVisibilityResult?.dominantBlockingPlacementId === placed.id; return getPlacedCells(unit, placed).map((cell, index) => <button key={`${placed.id}-${cell.row}-${cell.col}`} type="button" aria-label={`${t(unit.name)}${placed.locked ? (locale === "zh" ? "（已锁定）" : " (locked)") : ""}`} data-locked={placed.locked ? "true" : "false"} data-placement-root={index === 0 ? placed.id : undefined} onMouseDown={(event) => onPlacedMouseDown(event, placed.id, cell)} onClick={(event) => { event.stopPropagation(); if (suppressClickRef.current) { suppressClickRef.current = false; return; } selectPlacedUnit(placed.id); }} onContextMenu={(event) => { event.preventDefault(); selectPlacedUnit(placed.id); setContextMenu({ visible: true, x: event.clientX, y: event.clientY, placedId: placed.id }); }} className={`absolute z-10 flex items-center justify-center text-center text-[8px] font-bold leading-3 shadow-sm ${analysisAuxiliary.unitOutlines ? "border-2" : "border border-transparent"} ${dominantBlocker ? "border-rose-600 ring-2 ring-rose-300" : selectedPlacedId === placed.id ? "border-slate-950 ring-1 ring-slate-900/20" : analysisActive ? "border-slate-700/80" : "border-white/70"} ${isDragging ? "opacity-35" : ""}`} style={{ left: cell.col * cellPx, top: cell.row * cellPx, width: cellPx, height: cellPx, backgroundColor: "transparent", color: analysisActive ? "#0f172a" : "white" }} title={`${t(unit.name)} / ${placed.rotationDeg}deg${placed.locked ? " / locked" : ""}`}></button>); })}
+          {placedUnits.flatMap((placed) => { const unit = getUnitByPlacement(project, placed); if (!unit) return []; const isDragging = dragDraft?.placedId === placed.id; const dominantBlocker = renderedVisibilityResult?.dominantBlockingPlacementId === placed.id; return getPlacedCells(unit, placed).map((cell, index) => <button key={`${placed.id}-${cell.row}-${cell.col}`} type="button" aria-label={`${t(unit.name)}${placed.locked ? (locale === "zh" ? "（已锁定）" : " (locked)") : ""}`} data-locked={placed.locked ? "true" : "false"} data-placement-root={index === 0 ? placed.id : undefined} onMouseDown={(event) => onPlacedMouseDown(event, placed.id, cell)} onClick={(event) => { event.stopPropagation(); if (canvasInteractionMode === "candidate_review") return; if (suppressClickRef.current) { suppressClickRef.current = false; return; } selectPlacedUnit(placed.id); }} onContextMenu={(event) => { event.preventDefault(); if (canvasInteractionMode === "candidate_review") return; selectPlacedUnit(placed.id); setContextMenu({ visible: true, x: event.clientX, y: event.clientY, placedId: placed.id }); }} className={`absolute z-10 flex items-center justify-center text-center text-[8px] font-bold leading-3 shadow-sm ${analysisAuxiliary.unitOutlines ? "border-2" : "border border-transparent"} ${dominantBlocker ? "border-rose-600 ring-2 ring-rose-300" : selectedPlacedId === placed.id ? "border-slate-950 ring-1 ring-slate-900/20" : analysisActive ? "border-slate-700/80" : "border-white/70"} ${isDragging ? "opacity-35" : ""}`} style={{ left: cell.col * cellPx, top: cell.row * cellPx, width: cellPx, height: cellPx, backgroundColor: "transparent", color: analysisActive ? "#0f172a" : "white" }} title={`${t(unit.name)} / ${placed.rotationDeg}deg${placed.locked ? " / locked" : ""}`}></button>); })}
 
           {analysisAuxiliary.unitNames ? placedUnits.map((placed) => {
             const unit = getUnitByPlacement(project, placed);

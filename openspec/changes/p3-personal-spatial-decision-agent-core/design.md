@@ -1,0 +1,245 @@
+# Design: Personal Spatial Decision Agent Core（P3.1）
+
+## 0. Baseline Provenance
+
+- 历史架构审计：`fd996a1` / `docs/AGENT_CORE_BASELINE.md`（2026-08-22）。**保持不动**，它是"当时审计了什么"的历史记录。
+- P3 实际实现基线：`v0.2.1-pre-agent-stable` @ `67c641d`（P2.4 硬化完成后的 annotated tag，含 assistant answers/units、grounding、Candidate review 恢复等 10 个提交）。
+- 本设计只描述 agent-core 新增层；P2.4 权威模块（Planner、Grounder、Candidate gate、Repository、Scoring/Analysis）不被重写。
+
+## 1. 目标：从 Conversation-driven 到 Goal-driven
+
+P2.4：每个 Turn 重新解释目标，目标无跨 Turn 身份。P3.1：目标成为有身份、有版本、有失效规则的领域对象。
+
+```
+User Turn
+  → AgentSession（actorId + projectId + designId + sessionId scope）
+  → AgentTurnRouter
+      ├─ local fast path（capability/definition/change answers/cancel 措辞）
+      ├─ WorkingMemory consume/resolve（clarification、referent 重绑定）
+      └─ Language Interpreter（answer | clarification | intent，契约不变）
+  → AgentTransitionProposal（new | refine | continue | cancel | system_revalidate）
+  → GoalManager deterministic validation
+      → GoalSetVersion（CAS：goalSetVersion + workingRevisionId + contextFingerprint）
+  → AgentOperationCoordinator
+      → typed AgentTool ports（单步管线，禁 loop）
+      → 现有 deterministic engines（grounder / feasibility / planner / candidate-validation）
+  → DomainOutcome → response-composer → presentation
+```
+
+## 2. 锁定决策 D1：语言边界与 Agent 生命周期的分层
+
+- `AssistantDecisionResponse = answer | clarification | intent` **不变**。本 Change 不修改 `domain/decision-assistant.ts` 的响应 union、不修改 `assistant-schema.ts`、不修改 Provider prompt 契约。
+- `AgentTransitionProposal = { transition: "new"|"refine"|"continue"|"cancel", ... }` 属于 **agent-core 领域**（新文件 `domain/agent-core.ts`），由 `AgentTurnRouter` 从以下输入**本地确定性**推导：当前 GoalSet、用户原始话语、当前 Project Context、WorkingMemory、Candidate 状态、`intent` 负载。
+- Provider 可以提供非权威辅助判断字段（如 `DecisionIntent.turnRelationHint?: "new"|"refine"|"continue"|"cancel"`），但 P3.1 **默认不实现该字段**；仅当实现阶段证明现有契约无法表达需求时，才在单独 Change 中评估。Provider 提出的任何 transition 都只是 proposal/hint，最终由 GoalManager 验证。
+- 目的：避免把 Agent lifecycle 反向耦合进 P2.4 Provider contract，避免再次增加 schema repair 复杂度。
+
+## 3. AgentSession / AgentTurn / AgentOperation
+
+```ts
+type AgentSession = {
+  sessionId: string;
+  actorId: string;            // 取 LocalStorageDesignActorRepository.getCurrentActor()
+  projectId: string;
+  designId?: string;
+  status: "active" | "closed";
+  closedReason?: "scope_change" | "explicit" | "refresh";
+  lastTurnId?: string;
+  createdAt: string;
+  closedAt?: string;
+};
+
+type AgentTurn = {
+  turnId: string;
+  sessionId: string;
+  userMessage: string;        // 截断存储，不存模型原文
+  observedRevisionId: string;
+  observedFingerprint: string;
+  transition?: AgentTransitionProposal;   // 经 GoalManager 验证后的最终 transition
+  goalSetVersionBefore?: string;
+  goalSetVersionAfter?: string;
+  operations: AgentOperation[];
+  outcome: "answer" | "clarification" | "proposal" | "candidate" | "failure";
+};
+
+type AgentOperation = {
+  operationId: string;
+  turnId: string;
+  toolName: string;           // 仅 typed port 名
+  toolInputDigest: string;    // 输入摘要，不存完整 DecisionContext
+  outcome: "domain_outcome" | "runtime_failure";
+  runtimeFailureKey?: string; // 复用 RuntimeFailureRegistry
+  startedAt: string;
+  finishedAt: string;
+};
+```
+
+- Session scope 规则（Scenario E）：key = `actorId + projectId + designId`；切换任一维度即 close 旧 session，新 session 不加载旧 GoalSet/memory。
+- 存放位置：`engines/decision-engine/agent-core/`（纯 TS）。zustand 只做 UI projection，不承担 Agent 状态机。
+
+## 4. 锁定决策 D2：AgentGoal 身份
+
+```ts
+type AgentGoal = {
+  agentGoalId: string;        // GoalManager 创建，跨 refinement 稳定
+  semanticKey: string;        // canonicalSerialize({ metricId, direction, scope, regionId }) —— 语义比较/dedupe 用，不是身份
+  sourceMeaning: string;      // 用户原话摘录（截断）
+  priority: "primary" | "secondary";
+  status: "active" | "satisfied" | "infeasible" | "suspended" | "cancelled" | "superseded";
+  parentAgentGoalId?: string;
+  dependsOnAgentGoalIds: string[];
+  provenance: { createdInTurnId: string; createdInVersion: string };
+  supersedes?: { previousAgentGoalId: string; reason: string; sourceTurnId: string };
+  groundedGoal?: GroundedDecisionGoal;     // 每个 GoalSetVersion baseline 下的投影
+  coverage?: DecisionPlanningCoverage;
+};
+```
+
+规则：
+
+1. `agentGoalId` 由 GoalManager 分配（单调序号 + session 命名空间），**不因 priority / status / coverage / feasibility 变化而改变**（Scenario G 只改 priority+status，身份不变）。
+2. `semanticKey` 只含 `{metricId, direction, scope, regionId}`——语义身份要素。用于：同义 refine 匹配（"西侧有点挤"与后续"西侧优化"命中同一语义键）、冲突检测、dedupe。
+3. 目标语义被替换（西侧→南侧，Scenario F）→ 新建 AgentGoal B，`supersedes` 指向 A 并记录原因；A 置 `status: "superseded"`。不产生并存冲突目标。
+4. **不复用 `GroundedDecisionGoal.goalId`**（现有 `sha256(semanticKey)` 内容寻址，会把 priority 变化误判为新身份）。`AgentGoal --ground--> GroundedDecisionGoal` 是两层投影：每次 GoalSetVersion 提交时按当前 Context 重新 grounding，grounded 层随 baseline 变化，agent 层身份稳定。
+
+## 5. GoalSet 版本与 transition
+
+```ts
+type AgentConstraint = {
+  constraintId: string;
+  kind: "protected_object" | "forbidden_operation" | "score_bound" | "explicit";
+  sourceMeaning: string;
+  status: "active" | "superseded" | "cancelled";
+  provenance: { createdInTurnId: string };
+};
+
+type AgentGoalSetVersion = {
+  goalSetId: string;
+  version: number;
+  previousVersionId?: string;
+  transition: "new" | "refine" | "continue" | "cancel" | "system_revalidate";
+  goals: AgentGoal[];
+  constraints: AgentConstraint[];
+  sourceTurnId: string;
+  baselineRevisionId: string;
+  baselineFingerprint: string;
+  groundedGoalSet?: GroundedGoalSet;   // 由 GoalManager 调用 groundDecisionIntent 产出
+  createdAt: string;
+};
+```
+
+Transition 语义：
+
+- `new`：创建新 GoalSet。存在 Active Candidate 时复用现有 `CandidatePlanningGate` replacement 流程，不静默覆盖。
+- `refine`：只修改用户明确修订的部分；语义未变的 goal 保留 `agentGoalId`；语义替换走 supersede。
+- `continue`：继续当前 GoalSet，不重新解释已确认目标。**若 baseline revision 已变，必须先 `system_revalidate`，continue 不能带旧 baseline 执行**。
+- `cancel`：只来自明确用户生命周期命令（本地路由判定措辞；NLP 歧义时 clarification，不猜）。支持取消单个 Goal 与取消整个 GoalSet。
+- `system_revalidate`：正式 layout/revision 变化后重新 Grounding/Coverage/Feasibility；**不改变用户原始 priority**；derived status（active/satisfied/infeasible）由权威指标与 coverage 决定（D6）。
+- 普通 answer/analysis/失败 **永不**清空当前 GoalSet。
+- 每次 transition 提交携带 `goalSetVersion + workingRevisionId + contextFingerprint` CAS；不匹配则 transition 失败并回到权威 Context。
+
+## 6. 锁定决策 D3：GoalSet 与 Candidate provenance
+
+- `CandidateLayout` 新增可选字段 `generatedAgainstGoalSetVersion?: string`（旧 Candidate 缺省 = undefined，向后兼容，schema 宽松容忍）。
+- Goal refinement 确认（GoalSetVersion 提交）与"是否接受具体 Candidate"是两件事：**取消 Candidate B replacement 不回滚 GoalSet v4**。
+- 场景：GoalSet v3 → Candidate A（记 `generatedAgainstGoalSetVersion: "gs:3"`）；用户 refine → v4；Agent 基于 v4 经 replacement gate 生成 Candidate B（记 `gs:4`）；用户取消 B → v4 保留，A 仍可查看，但 Agent/UI 必须能识别 A 基于 v3 生成，**不得伪装为符合最新目标**（UI 标记"基于旧目标生成"，Agent 解释与 ranking 不得引用其为当前目标满足）。
+- 用户接受旧目标 Candidate A 属于显式用户决策：允许，但事件日志记录 `candidateAcceptedAgainstStaleGoalSetVersion`。
+
+## 7. WorkingMemory
+
+### 7.1 数据模型
+
+```ts
+type WorkingMemoryItem = {
+  memoryId: string;
+  kind: "referent" | "user_preference" | "constraint" | "goal_reference"
+      | "planning_outcome" | "candidate_reference" | "pending_clarification";
+  scope: "turn" | "session";
+  value: unknown;               // 最小 owned data，无 Host/Repository 引用对象
+  provenance: { source: "user" | "provider_interpretation" | "local_engine" | "repository"; turnId?: string; operationId?: string };
+  observedRevisionId?: string;
+  observedFingerprint?: string;
+  status: "active" | "stale" | "superseded" | "cleared";
+  invalidationRule: string;     // 可测试的失效规则描述 + 实现
+  createdAt: string;
+  expiresAt?: string;
+};
+```
+
+### 7.2 逐 kind 失效规则（可测试）
+
+| kind | 失效条件 |
+| --- | --- |
+| referent | 当前 semanticContext 不存在该 displayCode → stale；重新绑定当前 Context 后可恢复 |
+| constraint | 所属 GoalSetVersion 变更时 → superseded（新版本重述才重新 active） |
+| goal_reference | 引用的 GoalSetVersion 变化 → superseded |
+| planning_outcome | layoutFingerprint 变化 → stale（Scenario D） |
+| candidate_reference | Candidate 进入 terminal/stale → stale；被替换 → superseded |
+| pending_clarification | 见 D4 consume 协议 |
+| user_preference | session 内保持 active；refresh 清空 |
+
+### 7.3 锁定决策 D4：pending_clarification consume 协议
+
+- **不在"下一个 user turn"自动清除**。每 Turn 由 `AgentTurnRouter` 尝试 consume：
+  1. 用户话语真正回答了澄清问题 → `resolved` → `cleared`；
+  2. 用户转向其他问题（未回答澄清）→ 保持 `active`，可并存于新 Turn（Scenario J）；
+  3. 被新的明确意图取代（例如用户改口给出完整目标）→ `superseded`。
+- 消费判定是本地确定性的（结合 LocalConversationFastPath 与 intent 负载），不由 Provider 决定。
+
+### 7.4 权威与隐私边界
+
+- Project / Repository 当前事实永远高于 memory；memory 不覆盖 placement、metric、permission、Candidate 状态。
+- 不写入：API Key、完整 Prompt、模型原始输出、完整 DecisionContext、完整 Candidate snapshot、全量逐格分析、Repository envelope。
+- Provider 只接收按当前任务检索出的 bounded projection，不接收全量 memory。
+
+## 8. Typed Agent Tool ports（第一阶段）
+
+工具不是 LLM 自由函数。P3.1 每 Turn 由 `AgentOperationCoordinator` 执行**一条确定性工具管线**（由本地 Router 选择），禁止自主 tool loop。
+
+| Port | 复用现有模块 | 产出 |
+| --- | --- | --- |
+| getProjectCapabilities | `buildDecisionCapabilityCatalog` | capability catalog |
+| getCurrentProjectContext | `buildDecisionContext` + fingerprint | DecisionContextBundle（session 内） |
+| getCurrentSchemeSummary | `buildDecisionAssistantSemanticContext` | semantic summary |
+| queryMetric / queryRegion | `metric-catalog.ts` / semanticContext.regions | 单条 metric/region 事实 |
+| resolveReference | local-language-interpreter code 校验逻辑 | 正式 displayCode 绑定 |
+| analyzeCurrentScheme | `generateDecisionInsights` | insights |
+| checkPlanningFeasibility | `groundDecisionIntent` + `analyzeDecisionFeasibility` | GroundedGoalSet + Feasibility |
+| requestCandidatePlan | `DeterministicDecisionPlanner.generate` | DecisionProposal（materialize 仍走 gate） |
+| explainCandidate / getCandidateState | `candidate-validation.ts` + CandidateLayout | 解释/状态（只读） |
+
+`AgentToolRegistry` 只接受上述带输入/输出 schema 的端口；Provider 无法调用任意内部函数。
+
+## 9. AgentActionPolicy / AgentEventLog / AgentRepositoryPort
+
+- **AgentActionPolicy**：actor 来自 `LocalStorageDesignActorRepository`；权限来自 platform policy，永不由 LLM 决定；destructive remove 复用 session-only 确认 provenance；Active Candidate 冲突复用 `CandidatePlanningGate`。
+- **AgentEventLog**：session 内安全事件投影——`session_opened/closed`、`transition_proposed/validated`、`tool_invoked`（工具名 + 结果摘要）、`domain_outcome`、`candidate_provenance`、`runtime_failure`。不记录密钥、Prompt、模型原文。
+- **AgentRepositoryPort**：`loadSession / saveSession / loadGoalSet / saveGoalSet / loadMemory / saveMemory`。P3.1 提供 in-memory adapter；只保存业务对象**引用**（revisionId、fingerprint、candidateId、goalSetVersionId），正式对象继续由 `LocalStorageDesignRepository` 管理。不得与之耦合实现。
+
+## 10. UI projection（D7 / D8）
+
+- `Clear Conversation` 只清 conversation projection（复用现有 `clearConversation` 的会话清理），**保留 GoalSet 与 memory**。文案区分「清空对话」与「结束当前目标」；后者走显式 cancel/reset lifecycle command。
+- Goal UI 最小化：timeline 新增 goal transition 条目（如"目标已更新：南侧优化 · 绿化保持"）+ 面板头部一行当前目标摘要。不做独立 Goal 管理面板。
+
+## 11. 与 P2.4 模块的依赖图（P2.4 → P3 复用边界）
+
+| P2.4 模块 | P3 角色 |
+| --- | --- |
+| `domain/decision-assistant.ts`（answer/clarification/intent） | 语言边界，契约不变 |
+| `conversation-router.ts` local fast path | AgentTurnRouter 的本地快路径层 |
+| `assistant-session.ts`（身份/stale guard） | AgentTurn/AgentOperation 的 stale 协议原型 |
+| `context.ts` + `fingerprint.ts` | AgentContextAssembler 的事实源 + 基线指纹 |
+| `goal-grounder.ts` + `metric-catalog.ts` | GoalManager 的 grounding 投影层（AgentGoal → GroundedGoalSet） |
+| `generalized-planner.ts` / `local-provider.ts` | `requestCandidatePlan` port 后的确定性引擎 |
+| `candidate-planning-gate.ts` + `p0b-actions.ts` | AgentOperationCoordinator 的受保护业务端口（不变量保持） |
+| `LocalStorageDesignRepository`（CAS） | 正式对象唯一权威；Agent 只持有引用 |
+| `runtime-error.ts` + `runtime-failure-store.ts` | AgentOperation 失败事实模型（扩展 scope，不另建体系） |
+| `response-composer.ts` | deterministic presentation adapter |
+| `model-provider.ts` / `deepseek-server.ts` / route | 语言服务端口，不接触 agent-core 领域 |
+
+## 12. 验收不变量
+
+- 相同 Context + validated intent 的本地决策确定性（Scenario K）。
+- 未经用户确认不修改正式布局；stale operation 不写入。
+- GoalSet 在多轮 refinement、Candidate replacement、revision 变化后身份与 priority 一致、可解释、可验证。
+- Agent 只通过 typed tools 调用现有引擎，不能绕过权限、CAS 或 Candidate 审核。
+- P2.4 Provider/Candidate/Runtime 回归持续通过。

@@ -36,6 +36,26 @@ describe("decision assistant contract", () => {
     expect(policy.intent.goals.map((goal) => goal.metricId)).toEqual(["target-open-cell-ratio", "green-ratio"]);
   });
 
+  it("does not preserve a metric that the user explicitly negated", () => {
+    const request = assistantRequestFixture({ message: "提高公共空间比例，不是绿化率" });
+    const response = parseAssistantDecisionResponse({
+      type: "intent", message: "提高公共空间比例。", executableRequested: false,
+      evidenceRefs: [], claims: [], assumptions: [],
+      intent: {
+        mode: "optimize",
+        goals: [{ metricId: "public-open-space-ratio", direction: "increase", priority: "primary", regionId: "central" }],
+        regionIds: ["central"], referencedDisplayCodes: [], protectedDisplayCodes: [],
+        forbiddenOperations: ["remove"], preferredOperations: ["add"], spaceUnitReferences: []
+      }
+    });
+
+    const policy = applyMinimalClarificationPolicy(response, request);
+
+    expect(policy.type).toBe("intent");
+    if (policy.type !== "intent") throw new Error("Expected intent");
+    expect(policy.intent.goals.map((goal) => goal.metricId)).toEqual(["public-open-space-ratio"]);
+  });
+
   it("answers capability questions on the local fast path without model access or planning", async () => {
     const interpreter = { interpret: async () => { throw new Error("model must not be called"); } };
     const session = new DecisionAssistantSession(interpreter);

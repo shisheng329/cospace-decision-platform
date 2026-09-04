@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { createDecisionAssistantFailureEnvelope } from "./decision-assistant-api-mocks";
 
 const studioPath = "/projects/dtwin-student-community/studio";
 test.setTimeout(90_000);
@@ -13,7 +14,7 @@ async function installNetworkGuard(page: import("@playwright/test").Page) {
     else if (message.type() === "error" || message.type() === "warning") consoleMessages.push(message.type() + ": " + message.text());
   });
   page.on("pageerror", (error) => consoleMessages.push("pageerror: " + error.message));
-  await page.route("**/api/decision-assistant", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ error: { code: "network", message: "自然语言助手暂时不可用。" } }) }));
+  await page.route("**/api/decision-assistant", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(createDecisionAssistantFailureEnvelope("network")) }));
   for (const pattern of ["https://api.deepseek.com/**", "**/*openai*", "**/*anthropic*"]) {
     await page.route(pattern, async (route) => {
       modelRequests.push(route.request().url());

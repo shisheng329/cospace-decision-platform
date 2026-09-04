@@ -810,20 +810,6 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         recoverability: classified.recoverability,
         recoveryState: stale ? "stale" : "failed"
       });
-      if (!recovery && recoveryActionsForFailure(failedSnapshot).includes("local_fallback")) {
-        set({
-          timeline: appendTimeline(get().timeline, {
-            entryId: `${requestId}-local-fallback-note`,
-            kind: "error",
-            role: "system",
-            content: "远端自然语言理解暂时不可用，已自动切换为基础解析模式继续处理。",
-            createdAt: new Date().toISOString(),
-            turnId,
-            requestId
-          })
-        });
-        return get().requestAssistant(input, { mode: "local", snapshot: failedSnapshot });
-      }
       return undefined;
     } finally {
       if (activeAssistantRequestId === requestId) {

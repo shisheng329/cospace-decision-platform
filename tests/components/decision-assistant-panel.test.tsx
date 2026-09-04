@@ -223,11 +223,14 @@ describe("DecisionAssistantPanel", () => {
     if (!acceptedOperationId) throw new Error("demo candidate has no operations");
     const partiallyAccepted = setCandidateOperationStatus(demo, acceptedOperationId, "accepted");
     useStudioStore.setState({ candidate: { ...partiallyAccepted, status: "partially_accepted" }, candidatePreviewOpen: true, canvasInteractionMode: "candidate_review" });
-    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => new Response(JSON.stringify({
-      requestId: "request-partial-preview",
-      promptVersion: DECISION_INTENT_PROMPT_VERSION,
-      response: { type: "answer", message: "好的。", evidenceRefs: [], claims: [] }
-    }), { status: 200, headers: { "Content-Type": "application/json" } })));
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (_url, init) => {
+      const request = JSON.parse(String(init?.body)) as { requestId: string };
+      return new Response(JSON.stringify({
+        requestId: request.requestId,
+        promptVersion: DECISION_INTENT_PROMPT_VERSION,
+        response: { type: "answer", message: "好的。", evidenceRefs: [], claims: [] }
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }));
     render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
     expect(useStudioStore.getState().candidatePreviewOpen).toBe(true);
 
@@ -311,6 +314,12 @@ describe("DecisionAssistantPanel", () => {
     fireEvent.change(screen.getByTestId("decision-requirement"), { target: { value: "帮我改善中央区域绿化" } });
     fireEvent.click(screen.getByTestId("decision-generate"));
     await waitFor(() => expect(screen.getByTestId("assistant-use-basic")).toBeInTheDocument(), { timeout: 10_000 });
+    expect(remoteFetch).toHaveBeenCalledTimes(1);
+    expect(useDecisionAssistantStore.getState().failedTurn).toMatchObject({
+      message: "帮我改善中央区域绿化",
+      recoveryState: "failed"
+    });
+    expect(useDecisionAssistantStore.getState().conversation).toEqual([]);
     expect(screen.getAllByTestId("assistant-user-message")).toHaveLength(1);
 
     fireEvent.click(screen.getByTestId("assistant-use-basic"));

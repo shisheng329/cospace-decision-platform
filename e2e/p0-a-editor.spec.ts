@@ -3,9 +3,7 @@ import { expect, test } from "@playwright/test";
 const studioPath = "/projects/dtwin-student-community/studio";
 
 test.beforeEach(async ({ page }) => {
-  await page.goto(studioPath);
-  await page.evaluate(() => window.localStorage.clear());
-  await page.reload();
+  await page.goto(studioPath, { waitUntil: "domcontentloaded" });
   await expect(page.getByText("空间单元库")).toBeVisible();
 });
 

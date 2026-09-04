@@ -9,6 +9,24 @@ function hasRegion(request: DecisionAssistantRequestEnvelope, regionId: string) 
   return request.semanticContext.regions.some((region) => region.regionId === regionId);
 }
 
+const NEGATED_METRIC_PREFIX = /(不是|并非|而非|不要|排除|除外|避免|not)$/;
+
+function hasAffirmativeAlias(message: string, aliases: string[]) {
+  const normalized = message.toLocaleLowerCase().replace(/\s+/g, "");
+  return aliases.some((alias) => {
+    const normalizedAlias = alias.toLocaleLowerCase().replace(/\s+/g, "");
+    let fromIndex = 0;
+    while (fromIndex < normalized.length) {
+      const position = normalized.indexOf(normalizedAlias, fromIndex);
+      if (position < 0) return false;
+      const prefix = normalized.slice(Math.max(0, position - 8), position);
+      if (!NEGATED_METRIC_PREFIX.test(prefix)) return true;
+      fromIndex = position + normalizedAlias.length;
+    }
+    return false;
+  });
+}
+
 export function explicitAdjustmentRequest(message: string) {
   return /帮我.*(优化|调整)|请.*(优化|调整)|直接.*(优化|调整)|\b(optimize|adjust)\b/i.test(message);
 }
@@ -17,14 +35,14 @@ function inferredGoal(request: DecisionAssistantRequestEnvelope): DecisionIntent
   const normalized = request.message.toLocaleLowerCase().replace(/\s+/g, "");
   const explicit = request.semanticContext.metricCatalog
     .flatMap((metric) => metric.aliases.map((alias) => ({ metric, alias, normalizedAlias: alias.toLocaleLowerCase().replace(/\s+/g, "") })))
-    .filter((item) => item.normalizedAlias.length >= 2 && normalized.includes(item.normalizedAlias))
+    .filter((item) => item.normalizedAlias.length >= 2 && normalized.includes(item.normalizedAlias) && hasAffirmativeAlias(request.message, [item.alias]))
     .sort((left, right) => right.normalizedAlias.length - left.normalizedAlias.length || left.metric.metricId.localeCompare(right.metric.metricId))[0];
   if (explicit) {
     const direction = /降低|减少|减小|decrease|reduce|less/i.test(request.message) ? "decrease" : "increase";
     return { metricId: explicit.metric.metricId, direction, priority: "primary" };
   }
-  if (/绿色|植物|green/i.test(request.message)) return { metricId: "green-ratio", direction: "increase", priority: "primary" };
-  if (/挤|拥挤|开敞|crowded|open/i.test(request.message)) return { metricId: "target-open-cell-ratio", direction: "increase", priority: "primary" };
+  if (hasAffirmativeAlias(request.message, ["绿色", "植物", "green"])) return { metricId: "green-ratio", direction: "increase", priority: "primary" };
+  if (hasAffirmativeAlias(request.message, ["挤", "拥挤", "开敞", "crowded", "open"])) return { metricId: "target-open-cell-ratio", direction: "increase", priority: "primary" };
   return undefined;
 }
 
@@ -32,10 +50,10 @@ function explicitGoals(request: DecisionAssistantRequestEnvelope, intent: Decisi
   const normalized = request.message.toLocaleLowerCase().replace(/\s+/g, "");
   const regionId = intent.regionIds[0];
   const goals: DecisionIntentGoal[] = [];
-  if (/挤|拥挤|开敞|crowded|open/i.test(normalized)) {
+  if (hasAffirmativeAlias(normalized, ["挤", "拥挤", "开敞", "crowded", "open"])) {
     goals.push({ metricId: "target-open-cell-ratio", direction: "increase", priority: "primary", regionId });
   }
-  if (/绿化|绿色|植物|green/i.test(normalized)) {
+  if (hasAffirmativeAlias(normalized, ["绿化", "绿色", "植物", "green"])) {
     goals.push({ metricId: "green-ratio", direction: "increase", priority: "primary", regionId });
   }
   return goals;

@@ -19,7 +19,7 @@ export default defineConfig({
   ],
   webServer: {
     command: "npm run dev:cospace:webpack",
-    url: "http://127.0.0.1:3001",
+    url: "http://127.0.0.1:3001/projects/dtwin-student-community/studio",
     reuseExistingServer: true,
     timeout: 120_000
   }

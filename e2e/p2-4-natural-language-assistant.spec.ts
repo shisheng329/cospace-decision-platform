@@ -1,4 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
+import type { AssistantDecisionResponse } from "../domain/decision-assistant";
+import { createDecisionAssistantFailureEnvelope, createDecisionAssistantSuccessEnvelope } from "./decision-assistant-api-mocks";
 
 const studioPath = "/projects/dtwin-student-community/studio";
 const unexpectedBrowserMessages: string[] = [];
@@ -7,11 +9,12 @@ const directModelRequests: string[] = [];
 
 type MockMode = "intent" | "executable" | "clarification" | "answer" | "remove";
 
-function responseFor(request: Record<string, unknown>, mode: MockMode = "intent") {
+function responseFor(request: Record<string, unknown>, mode: MockMode = "intent"): AssistantDecisionResponse {
   const semantic = request.semanticContext as {
     references?: Array<{ displayCode: string }>;
     regions?: Array<{ regionId: string }>;
     evaluation?: { dimensions?: Array<{ metricId: string; evidenceId: string }> };
+    analysis?: Array<{ metricId: string; evidenceId: string }>;
     evidenceCatalog?: Array<{ evidenceId: string }>;
     metricCatalog?: Array<{ metricId: string }>;
   };
@@ -23,7 +26,18 @@ function responseFor(request: Record<string, unknown>, mode: MockMode = "intent"
     : semantic.evaluation?.dimensions?.[0]?.metricId ?? "spatial-efficiency";
   const evidenceId = semantic.evaluation?.dimensions?.[0]?.evidenceId ?? semantic.evidenceCatalog?.[0]?.evidenceId;
   if (mode === "clarification") return { type: "clarification", message: "请告诉我“它”指哪个正式单元。", missingFields: ["displayCode"], assumptions: [] };
-  if (mode === "answer") return { type: "answer", message: "当前方案可以从评分和空间分析两个方面继续检查。", evidenceRefs: evidenceId ? [evidenceId] : [], claims: evidenceId ? [{ evidenceId, claimType: "supports" }] : [] };
+  if (mode === "answer") {
+    const asksGreenRatio = typeof request.message === "string" && request.message.includes("绿化率");
+    const answerEvidenceId = asksGreenRatio
+      ? semantic.analysis?.find((item) => item.metricId === "green-ratio")?.evidenceId ?? evidenceId
+      : evidenceId;
+    return {
+      type: "answer",
+      message: asksGreenRatio ? "当前绿化率可通过空间分析结果查看。" : "当前方案可以从评分和空间分析两个方面继续检查。",
+      evidenceRefs: answerEvidenceId ? [answerEvidenceId] : [],
+      claims: answerEvidenceId ? [{ evidenceId: answerEvidenceId, claimType: "supports" }] : []
+    };
+  }
   if (mode === "remove") return {
     type: "intent", message: displayCode ? `已确认目标 ${displayCode}。` : "需要确认要删除的正式对象。", executableRequested: true,
     evidenceRefs: [], claims: [], assumptions: [],
@@ -56,7 +70,7 @@ async function mockAssistant(route: Route, mode: MockMode = "intent", delayMs = 
   await route.fulfill({
     status: 200,
     contentType: "application/json",
-    body: JSON.stringify({ requestId: request.requestId, promptVersion: "decision-intent-v1", response: responseFor(request, mode) })
+    body: JSON.stringify(createDecisionAssistantSuccessEnvelope({ requestId: String(request.requestId) }, responseFor(request, mode)))
   });
 }
 
@@ -79,9 +93,7 @@ test.beforeEach(async ({ page }) => {
     directModelRequests.push(route.request().url());
     await route.abort();
   });
-  await page.goto(studioPath);
-  await page.evaluate(() => window.localStorage.clear());
-  await page.reload();
+  await page.goto(studioPath, { waitUntil: "domcontentloaded" });
   await expect(page.getByTestId("decision-assistant-panel")).toBeVisible({ timeout: 20_000 });
 });
 
@@ -137,7 +149,7 @@ test("recovers one failed turn with local parsing and returns the next turn to t
       // Keep the UI recovery path deterministic without creating a Chromium
       // resource-load console error; HTTP failure status handling is covered by
       // the route/contract suite.
-      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ error: { code: "network", message: "自然语言助手暂时不可用。" } }) });
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(createDecisionAssistantFailureEnvelope("network")) });
       return;
     }
     await mockAssistant(route, "answer");
@@ -170,7 +182,7 @@ test("continues after an infeasible planner outcome and starts clean after refre
   await page.route("**/api/decision-assistant", async (route) => {
     const request = route.request().postDataJSON() as Record<string, unknown>;
     requests.push(request);
-    const response = requests.length === 1
+    const response: AssistantDecisionResponse = requests.length === 1
       ? {
           type: "intent",
           message: "我会优化中央区域的开敞度并生成方案。",
@@ -183,15 +195,15 @@ test("continues after an infeasible planner outcome and starts clean after refre
             forbiddenOperations: ["remove"], preferredOperations: ["move"], spaceUnitReferences: []
           }
         }
-      : {
+      : requests.length === 2 ? {
           type: "answer",
-          message: requests.length === 2 ? "因为本地规划器没有找到安全且真实改善目标的候选。" : "当前绿化率可通过空间分析结果查看。",
+          message: "因为本地规划器没有找到安全且真实改善目标的候选。",
           evidenceRefs: [], claims: []
-        };
+        } : responseFor(request, "answer");
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ requestId: request.requestId, promptVersion: "decision-intent-v1", response })
+      body: JSON.stringify(createDecisionAssistantSuccessEnvelope({ requestId: String(request.requestId) }, response))
     });
   });
 
@@ -226,7 +238,7 @@ test("retries the same User Turn with a new request identity and resolves its fa
     const request = JSON.parse(route.request().postData() ?? "{}") as { turnId: string; requestId: string; recoveryOfRequestId?: string };
     requests.push(request);
     if (requests.length === 1) {
-      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ error: { code: "repair_failed", message: "自然语言助手暂时不可用。" } }) });
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(createDecisionAssistantFailureEnvelope("repair_failed")) });
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, 150));
@@ -257,7 +269,7 @@ test("regenerates a stale failed Turn from the latest layout baseline", async ({
     const request = route.request().postDataJSON() as (typeof requests)[number];
     requests.push(request);
     if (requests.length === 1) {
-      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ error: { code: "network", message: "自然语言助手暂时不可用。" } }) });
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(createDecisionAssistantFailureEnvelope("network")) });
       return;
     }
     await mockAssistant(route, "answer");
@@ -379,7 +391,7 @@ test("keeps an active Candidate available during local explanation and restores 
 
   await page.getByTestId("decision-requirement").fill("为什么方案A更推荐？");
   await page.getByTestId("decision-generate").click();
-  await expect(page.getByTestId("assistant-response-answer")).toContainText("本地计算", { timeout: 30_000 });
+  await expect(page.getByTestId("assistant-response-answer")).toContainText("本地确定性计算", { timeout: 30_000 });
   await expect(page.getByTestId("candidate-review")).toBeVisible();
   await expect(page.getByRole("button", { name: /采用此方案|接受此项|接受全部/ }).first()).toBeEnabled();
   expect(apiCalls).toBe(1);

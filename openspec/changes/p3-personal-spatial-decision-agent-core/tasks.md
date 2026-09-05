@@ -10,7 +10,8 @@
 
 - [ ] 新增 `domain/agent-core.ts`：AgentSession、AgentTurn、AgentOperation、AgentTransitionProposal、AgentGoal、AgentConstraint、AgentGoalSetVersion、WorkingMemoryItem、AgentToolPort 签名与输入/输出 schema（Zod）。
 - [ ] 复用现有 canonicalSerialize/sha256 约定定义 `semanticKey`；`agentGoalId` 为 GoalManager 分配标识，不依赖内容寻址。
-- [ ] 新增 `CandidateLayout.generatedAgainstGoalSetVersion?: string`，并确认 repository envelope schema 对旧数据（缺省 undefined）向后兼容。
+- [ ] 新增 `CandidateLayout.generatedAgainstGoalSetVersionId?: string`（值只能是 `AgentGoalSetVersion.versionId`），并在 `candidateSchema` 显式声明 `generatedAgainstGoalSetVersionId: z.string().optional()`，不依赖 `.passthrough()`。
+- [ ] Repository round-trip 测试：旧 Candidate 缺字段 → 加载为 `undefined`；新 Candidate 带字段 → save → reload 字段保留。provenance 解析（`undefined` → `unknown`）留待 Agent Core resolver 测试，不在 T1 提前实现。
 - [ ] 验证：`npm run typecheck` 通过；不改任何现有行为路径。
 
 ## T2: AgentSession + AgentTurnRouter（纯 TS）
@@ -22,7 +23,7 @@
 
 ## T3: Session-only WorkingMemoryStore
 
-- [ ] `agent-core/working-memory-store.ts`：七类 item 的 add/consume/invalidate；逐 kind 失效规则实现（§7.2 表）。
+- [ ] `agent-core/working-memory-store.ts`：六类 item 的 add/consume/invalidate；逐 kind 失效规则实现（§7.2 表）。
 - [ ] pending_clarification consume 协议（D4）：resolved→cleared；未回答保持 active；新意图取代→superseded。单元测试覆盖 Scenario J 变体。
 - [ ] revision/fingerprint 变化 → 相关 item stale/revalidate（Scenario D 测试：手动修改 layout 后旧 memory 失效）。
 - [ ] 隐私边界测试：item 序列化不含密钥/Prompt/模型原文/完整 Context/Candidate snapshot。
@@ -40,7 +41,7 @@
 
 - [ ] `agent-core/agent-tools.ts`：§8 十个 typed ports，输入/输出 schema，只包装现有引擎（不复制算法）。
 - [ ] `agent-core/agent-operation-coordinator.ts`：每 Turn 单条确定性管线（本地 Router 选择工具路径）；无自主 loop；operation 结果摘要入 WorkingMemory 与 AgentTurn。
-- [ ] 单元测试：每个 port 的 schema 校验、错误映射到 RuntimeFailureRegistry（复用 `runtime-error.ts`）。
+- [ ] 单元测试：每个 port 的 schema 校验、错误映射复用 `runtime-error.ts` + `runtime-failure-store.ts`（不另建 Registry）。
 
 ## T6: AgentActionPolicy + AgentEventLog
 
@@ -57,7 +58,7 @@
 
 ## T8: AgentRepositoryPort（in-memory adapter）
 
-- [ ] `repositories/agent/agent-repository.ts`：port 定义 + session-only in-memory adapter；只存引用（revisionId/fingerprint/candidateId/goalSetVersionId）。
+- [ ] `repositories/agent/agent-repository.ts`：port 定义 + session-only in-memory adapter；只存引用（revisionId/fingerprint/candidateId/versionId）。
 - [ ] 不修改 `LocalStorageDesignRepository` 任何写路径；测试验证边界。
 
 ## T9: Acceptance scenarios + P2.4 regression

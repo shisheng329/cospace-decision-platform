@@ -67,7 +67,7 @@ type AgentOperation = {
   toolName: string;           // 仅 typed port 名
   toolInputDigest: string;    // 输入摘要，不存完整 DecisionContext
   outcome: "domain_outcome" | "runtime_failure";
-  runtimeFailureKey?: string; // 复用 RuntimeFailureRegistry
+  runtimeFailureKey?: string; // 复用 runtime-error.ts + runtime-failure-store.ts（不另建 Registry）
   startedAt: string;
   finishedAt: string;
 };
@@ -113,6 +113,7 @@ type AgentConstraint = {
 };
 
 type AgentGoalSetVersion = {
+  versionId: string;           // 稳定不可变身份；所有 Candidate provenance 唯一引用此 ID
   goalSetId: string;
   version: number;
   previousVersionId?: string;
@@ -129,6 +130,7 @@ type AgentGoalSetVersion = {
 
 Transition 语义：
 
+- `versionId` 是 `AgentGoalSetVersion` 的唯一稳定身份；Candidate provenance 与事件日志唯一引用此 ID，调用方不得从 `goalSetId + version` 重建身份。
 - `new`：创建新 GoalSet。存在 Active Candidate 时复用现有 `CandidatePlanningGate` replacement 流程，不静默覆盖。
 - `refine`：只修改用户明确修订的部分；语义未变的 goal 保留 `agentGoalId`；语义替换走 supersede。
 - `continue`：继续当前 GoalSet，不重新解释已确认目标。**若 baseline revision 已变，必须先 `system_revalidate`，continue 不能带旧 baseline 执行**。
@@ -139,10 +141,12 @@ Transition 语义：
 
 ## 6. 锁定决策 D3：GoalSet 与 Candidate provenance
 
-- `CandidateLayout` 新增可选字段 `generatedAgainstGoalSetVersion?: string`（旧 Candidate 缺省 = undefined，向后兼容，schema 宽松容忍）。
+- `CandidateLayout` 新增可选字段 `generatedAgainstGoalSetVersionId?: string`，其值**只能是** `AgentGoalSetVersion.versionId`。调用方不得从 `goalSetId + version` 重建 provenance 身份。
+- `candidateSchema`（Zod）是 plain `z.object({...})`（无 `.strict()` / `.passthrough()` / catchall），undeclared 字段会被 Zod 默认 unknown-key 行为 strip；Repository write（`writeEnvelope` → `envelopeSchema.parse`）与 read（`envelopeSchema.parse` / `safeParse`）都经过 `candidateSchema`。因此 provenance 字段**必须显式声明**为 `generatedAgainstGoalSetVersionId: z.string().optional()`，不能用 `.passthrough()` 掩盖领域 schema 演进。
 - Goal refinement 确认（GoalSetVersion 提交）与"是否接受具体 Candidate"是两件事：**取消 Candidate B replacement 不回滚 GoalSet v4**。
-- 场景：GoalSet v3 → Candidate A（记 `generatedAgainstGoalSetVersion: "gs:3"`）；用户 refine → v4；Agent 基于 v4 经 replacement gate 生成 Candidate B（记 `gs:4`）；用户取消 B → v4 保留，A 仍可查看，但 Agent/UI 必须能识别 A 基于 v3 生成，**不得伪装为符合最新目标**（UI 标记"基于旧目标生成"，Agent 解释与 ranking 不得引用其为当前目标满足）。
+- 场景：GoalSet v3 → Candidate A（记 `generatedAgainstGoalSetVersionId: v3.versionId`）；用户 refine → v4；Agent 基于 v4 经 replacement gate 生成 Candidate B（记 `v4.versionId`）；用户取消 B → v4 保留，A 仍可查看，但 Agent/UI 必须能识别 A 基于 v3 生成，**不得伪装为符合最新目标**（UI 标记"基于旧目标生成"，Agent 解释与 ranking 不得引用其为当前目标满足）。
 - 用户接受旧目标 Candidate A 属于显式用户决策：允许，但事件日志记录 `candidateAcceptedAgainstStaleGoalSetVersion`。
+- Candidate provenance 状态由纯 domain resolver 推导，canonical 四态为 `aligned` | `unresolved` | `unknown` | `different`（规范权威定义在 `agent-core/spec.md`）。人读描述可用 current/historical/older，领域与测试术语只用四态。
 
 ## 7. WorkingMemory
 
@@ -151,7 +155,7 @@ Transition 语义：
 ```ts
 type WorkingMemoryItem = {
   memoryId: string;
-  kind: "referent" | "user_preference" | "constraint" | "goal_reference"
+  kind: "referent" | "constraint" | "goal_reference"
       | "planning_outcome" | "candidate_reference" | "pending_clarification";
   scope: "turn" | "session";
   value: unknown;               // 最小 owned data，无 Host/Repository 引用对象
@@ -175,7 +179,8 @@ type WorkingMemoryItem = {
 | planning_outcome | layoutFingerprint 变化 → stale（Scenario D） |
 | candidate_reference | Candidate 进入 terminal/stale → stale；被替换 → superseded |
 | pending_clarification | 见 D4 consume 协议 |
-| user_preference | session 内保持 active；refresh 清空 |
+
+> `user_preference` 在 P3.1 不实现（Deferred）；WorkingMemory 不承载用户画像或跨 session 偏好。
 
 ### 7.3 锁定决策 D4：pending_clarification consume 协议
 
@@ -213,7 +218,7 @@ type WorkingMemoryItem = {
 
 - **AgentActionPolicy**：actor 来自 `LocalStorageDesignActorRepository`；权限来自 platform policy，永不由 LLM 决定；destructive remove 复用 session-only 确认 provenance；Active Candidate 冲突复用 `CandidatePlanningGate`。
 - **AgentEventLog**：session 内安全事件投影——`session_opened/closed`、`transition_proposed/validated`、`tool_invoked`（工具名 + 结果摘要）、`domain_outcome`、`candidate_provenance`、`runtime_failure`。不记录密钥、Prompt、模型原文。
-- **AgentRepositoryPort**：`loadSession / saveSession / loadGoalSet / saveGoalSet / loadMemory / saveMemory`。P3.1 提供 in-memory adapter；只保存业务对象**引用**（revisionId、fingerprint、candidateId、goalSetVersionId），正式对象继续由 `LocalStorageDesignRepository` 管理。不得与之耦合实现。
+- **AgentRepositoryPort**：`loadSession / saveSession / loadGoalSet / saveGoalSet / loadMemory / saveMemory`。P3.1 提供 in-memory adapter；只保存业务对象**引用**（revisionId、fingerprint、candidateId、versionId），正式对象继续由 `LocalStorageDesignRepository` 管理。不得与之耦合实现。
 
 ## 10. UI projection（D7 / D8）
 

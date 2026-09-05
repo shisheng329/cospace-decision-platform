@@ -19,7 +19,7 @@ P3 第一阶段的目标是把系统从 Conversation-driven Assistant 升级为 
 - 新增 `AgentOperationCoordinator`：每 Turn 单条确定性工具管线（禁止自主 tool loop），工具只包装现有引擎。
 - 新增 `AgentActionPolicy` 与 `AgentEventLog`：权限来自 platform policy；安全字段事件投影。
 - 新增 `AgentRepositoryPort`：session-only in-memory adapter 边界，只保存业务对象引用。
-- `CandidateLayout` 增加可选 provenance 字段 `generatedAgainstGoalSetVersion`（向后兼容）。
+- `CandidateLayout` 增加可选 provenance 字段 `generatedAgainstGoalSetVersionId`（唯一引用 `AgentGoalSetVersion.versionId`），并在 `candidateSchema` 显式声明该可选字段以保证 Repository write/read round-trip 持久化（向后兼容，不用 `.passthrough()`）。
 
 ## Historical Baseline
 

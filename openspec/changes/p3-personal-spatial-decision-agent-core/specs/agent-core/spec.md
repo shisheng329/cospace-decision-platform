@@ -71,9 +71,38 @@ A GoalSet SHALL be versioned. Every confirmed transition (`new`, `refine`, `cont
 - **WHEN** the user's utterance could cancel either one Goal or the whole GoalSet
 - **THEN** the Agent asks a clarification instead of guessing
 
+### Requirement: AgentGoalSetVersion exposes a stable immutable versionId
+
+An `AgentGoalSetVersion` SHALL expose a stable immutable `versionId`. Candidate provenance, event-log references, and AgentRepository references SHALL use this `versionId`. Callers SHALL NOT reconstruct the provenance identity from `goalSetId + version`.
+
+#### Scenario: Provenance identity is not recomposable
+
+- **WHEN** a Candidate records the GoalSetVersion it was generated against
+- **THEN** it stores the `AgentGoalSetVersion.versionId` verbatim
+- **AND** no code path derives provenance identity from `goalSetId + version`
+
+### Requirement: Candidate goal provenance states are canonical
+
+Candidate goal provenance SHALL resolve to exactly one of four canonical states: `aligned`, `unresolved`, `unknown`, or `different`. `aligned` means the Candidate's `generatedAgainstGoalSetVersionId` equals the current GoalSetVersion `versionId`. `unresolved` means the Candidate has a `versionId` but the current session has no resolvable GoalSetVersion. `unknown` means the field is absent (for example, pre-P3 Candidates). `different` means the Candidate has a `versionId`, the current session has a GoalSetVersion, and the two differ. Human-facing descriptions may say current, historical, or older, but domain and test terminology SHALL use the four canonical values.
+
+#### Scenario: A pre-P3 Candidate resolves to unknown
+
+- **WHEN** a Candidate has no `generatedAgainstGoalSetVersionId`
+- **THEN** its provenance state is `unknown`
+
+#### Scenario: A Candidate after session loss resolves to unresolved
+
+- **WHEN** a Candidate has a `generatedAgainstGoalSetVersionId` but the current session has no resolvable GoalSetVersion
+- **THEN** its provenance state is `unresolved`
+
+#### Scenario: A Candidate from a different version resolves to different
+
+- **WHEN** a Candidate has a `generatedAgainstGoalSetVersionId`, a current GoalSetVersion exists, and the two differ
+- **THEN** its provenance state is `different`
+
 ### Requirement: GoalSet and Candidate provenance are independent
 
-A confirmed Goal refinement SHALL form a new GoalSetVersion that is NOT transactionally rolled back with a Candidate replacement. A Candidate SHALL record the GoalSetVersion it was generated against. Cancelling a Candidate replacement SHALL NOT revert the confirmed Goal refinement. A Candidate generated against an older GoalSetVersion SHALL be identifiable and SHALL NOT be presented as compliant with the latest Goals.
+A confirmed Goal refinement SHALL form a new GoalSetVersion that is NOT transactionally rolled back with a Candidate replacement. A Candidate SHALL record `generatedAgainstGoalSetVersionId` equal to the `AgentGoalSetVersion.versionId` it was generated against. Cancelling a Candidate replacement SHALL NOT revert the confirmed Goal refinement. A Candidate generated against an older GoalSetVersion SHALL be identifiable and SHALL NOT be presented as compliant with the latest Goals.
 
 #### Scenario: The user cancels a replacement Candidate
 

@@ -42,6 +42,22 @@ function design(overrides: Partial<DesignLayout> = {}): DesignLayout {
   };
 }
 
+function candidate(overrides: Partial<CandidateLayout> = {}): CandidateLayout {
+  return {
+    id: "candidate-1",
+    projectId: "dtwin-student-community",
+    title: "Candidate",
+    source: "local-demo",
+    baseRevisionId: "revision-1",
+    operations: [{ operation: { id: "op-1", kind: "add", placement: { id: "placement-1", spaceUnitId: "arch-life-leisure", row: 11, col: 11, rotationDeg: 0 } } }],
+    operationStatuses: { "op-1": "pending" },
+    status: "pending",
+    createdAt: "2026-07-01T00:00:00.000Z",
+    updatedAt: "2026-07-01T00:00:00.000Z",
+    ...overrides
+  };
+}
+
 describe("LocalStorageDesignRepository v1", () => {
   it("migrates valid v0 records item-by-item without changing v0 and is idempotent", () => {
     const storage = createStorage();
@@ -205,5 +221,84 @@ describe("LocalStorageDesignRepository v1", () => {
     const candidate = new LocalStorageDesignRepository(storage).getActiveCandidate("dtwin-student-community");
     expect(candidate).toMatchObject({ id: "legacy-candidate", coverageCompleteness: "legacy-limited" });
     expect(candidate?.decisionProposalSnapshot).toBeUndefined();
+  });
+
+  it("loads a pre-P3 Candidate without provenance as undefined without inventing a state", () => {
+    const storage = createStorage();
+    const operation = { id: "legacy-op", kind: "add" as const, placement: { id: "legacy-placement", spaceUnitId: "arch-study-knowledge", row: 1, col: 1, rotationDeg: 0 } };
+    storage.setItem(DESIGN_STORAGE_KEY, JSON.stringify({
+      schemaVersion: "1.2.0", designs: [], versions: [], workingRevisions: [],
+      candidates: [{ id: "pre-p3-candidate", projectId: "dtwin-student-community", title: "Legacy", source: "ai", baseRevisionId: "legacy-revision", operationStatuses: { "legacy-op": "pending" }, operations: [{ operation }], status: "pending", createdAt: "2026-07-01T00:00:00.000Z", updatedAt: "2026-07-01T00:00:00.000Z" }],
+      migration: { attempted: true, migratedCount: 0, skippedCount: 0, issues: [] }
+    }));
+    const loaded = new LocalStorageDesignRepository(storage).getActiveCandidate("dtwin-student-community");
+    expect(loaded?.id).toBe("pre-p3-candidate");
+    expect(loaded?.generatedAgainstGoalSetVersionId).toBeUndefined();
+  });
+
+  it("round-trips generatedAgainstGoalSetVersionId through save and reload", () => {
+    const storage = createStorage();
+    const repository = new LocalStorageDesignRepository(storage);
+    repository.saveCandidate(candidate({ id: "candidate-roundtrip", generatedAgainstGoalSetVersionId: "gsv-v4" }));
+
+    const reloaded = new LocalStorageDesignRepository(storage);
+    expect(reloaded.getActiveCandidate("dtwin-student-community")?.generatedAgainstGoalSetVersionId).toBe("gsv-v4");
+  });
+
+  it("preserves provenance through compare-and-swap with the same Candidate id", () => {
+    const storage = createStorage();
+    const repository = new LocalStorageDesignRepository(storage);
+    repository.saveCandidate(candidate({ id: "candidate-cas", generatedAgainstGoalSetVersionId: "gsv-v3" }));
+
+    const swapped = repository.compareAndSwapCandidate({
+      candidateId: "candidate-cas",
+      expectedUpdatedAt: "2026-07-01T00:00:00.000Z",
+      expectedBaseRevisionId: "revision-1",
+      candidate: candidate({
+        id: "candidate-cas",
+        generatedAgainstGoalSetVersionId: "gsv-v4",
+        updatedAt: "2026-07-02T00:00:00.000Z"
+      })
+    });
+    expect(swapped.generatedAgainstGoalSetVersionId).toBe("gsv-v4");
+
+    const reloaded = new LocalStorageDesignRepository(storage);
+    expect(reloaded.getActiveCandidate("dtwin-student-community")?.generatedAgainstGoalSetVersionId).toBe("gsv-v4");
+  });
+
+  it("keeps previous and next provenance after active Candidate replacement", () => {
+    const storage = createStorage();
+    const repository = new LocalStorageDesignRepository(storage);
+    repository.saveCandidate(candidate({ id: "candidate-replace", generatedAgainstGoalSetVersionId: "gsv-v3" }));
+
+    const result = repository.replaceActiveCandidate({
+      currentCandidateId: "candidate-replace",
+      expectedUpdatedAt: "2026-07-01T00:00:00.000Z",
+      nextCandidate: candidate({
+        id: "candidate-next",
+        generatedAgainstGoalSetVersionId: "gsv-v4",
+        updatedAt: "2026-07-02T00:00:00.000Z"
+      })
+    });
+    expect(result.previous.generatedAgainstGoalSetVersionId).toBe("gsv-v3");
+    expect(result.current.generatedAgainstGoalSetVersionId).toBe("gsv-v4");
+
+    const reloaded = new LocalStorageDesignRepository(storage);
+    expect(reloaded.getActiveCandidate("dtwin-student-community")?.id).toBe("candidate-next");
+    expect(reloaded.getActiveCandidate("dtwin-student-community")?.generatedAgainstGoalSetVersionId).toBe("gsv-v4");
+
+    const raw = JSON.parse(storage.getItem(DESIGN_STORAGE_KEY) ?? "{}");
+    const persistedPrevious = (raw.candidates as CandidateLayout[]).find((item) => item.id === "candidate-replace");
+    expect(persistedPrevious?.generatedAgainstGoalSetVersionId).toBe("gsv-v3");
+  });
+
+  it("writes provenance into the raw v1 envelope instead of stripping it", () => {
+    const storage = createStorage();
+    const repository = new LocalStorageDesignRepository(storage);
+    repository.saveCandidate(candidate({ id: "candidate-provenance", generatedAgainstGoalSetVersionId: "gsv-v4" }));
+
+    const raw = JSON.parse(storage.getItem(DESIGN_STORAGE_KEY) ?? "{}");
+    const persisted = (raw.candidates as CandidateLayout[]).find((item) => item.id === "candidate-provenance");
+    expect(persisted?.generatedAgainstGoalSetVersionId).toBe("gsv-v4");
   });
 });

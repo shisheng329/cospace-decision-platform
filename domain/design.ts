@@ -111,6 +111,7 @@ export type CandidateLayout = {
   status: CandidateLayoutStatus;
   createdAt: string;
   updatedAt: string;
+  generatedAgainstGoalSetVersionId?: string;
 };
 
 export type DesignMigrationDiagnostics = {

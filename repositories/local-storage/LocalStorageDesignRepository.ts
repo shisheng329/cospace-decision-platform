@@ -169,7 +169,8 @@ const candidateSchema = z.object({
   })),
   status: z.enum(["pending", "partially_accepted", "accepted", "rejected", "completed", "stale"]),
   createdAt: z.string(),
-  updatedAt: z.string()
+  updatedAt: z.string(),
+  generatedAgainstGoalSetVersionId: z.string().optional()
 });
 
 const cleanupSchema = z.object({

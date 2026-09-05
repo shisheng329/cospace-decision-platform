@@ -1,4 +1,5 @@
 import type { ZodType } from "zod";
+import type { DecisionPlanningCoverage, GroundedDecisionGoal, GroundedGoalSet } from "@/domain/decision";
 
 // P3 T1: Agent Core domain contracts are type-only. No runtime logic, no zod
 // runtime import, no allocation/resolver/validation implementation (T2+).
@@ -32,6 +33,8 @@ export type AgentGoal = {
   dependsOnAgentGoalIds: string[];
   provenance: { createdInTurnId: string; createdInVersion: string };
   supersedes?: { previousAgentGoalId: string; reason: string; sourceTurnId: string };
+  groundedGoal?: GroundedDecisionGoal;
+  coverage?: DecisionPlanningCoverage;
 };
 
 export type AgentConstraint = {
@@ -62,12 +65,15 @@ export type AgentGoalSetVersion = {
   sourceTurnId: string;
   baselineRevisionId: string;
   baselineFingerprint: string;
+  groundedGoalSet?: GroundedGoalSet;
   createdAt: string;
 };
 
 export type AgentTransitionProposal = {
   transition: AgentTransitionKind;
   sourceTurnId: string;
+  baselineRevisionId: string;
+  baselineFingerprint: string;
 };
 
 // Derived-state only; not persisted on CandidateLayout, no resolver in T1.
@@ -76,6 +82,46 @@ export type CandidateGoalProvenanceState =
   | "unresolved"
   | "unknown"
   | "different";
+
+export type WorkingMemoryKind =
+  | "referent"
+  | "constraint"
+  | "goal_reference"
+  | "planning_outcome"
+  | "candidate_reference"
+  | "pending_clarification";
+
+export type WorkingMemorySource =
+  | "user"
+  | "provider_interpretation"
+  | "local_engine"
+  | "repository";
+
+export type WorkingMemoryStatus =
+  | "active"
+  | "stale"
+  | "superseded"
+  | "cleared";
+
+// Type-only memory contract. WorkingMemoryStore and invalidation/consume
+// behavior remain T3; no runtime implementation is introduced in T2.
+export type WorkingMemoryItem = {
+  memoryId: string;
+  kind: WorkingMemoryKind;
+  scope: "turn" | "session";
+  value: unknown;
+  provenance: {
+    source: WorkingMemorySource;
+    turnId?: string;
+    operationId?: string;
+  };
+  observedRevisionId?: string;
+  observedFingerprint?: string;
+  status: WorkingMemoryStatus;
+  invalidationRule: string;
+  createdAt: string;
+  expiresAt?: string;
+};
 
 export type AgentSession = {
   sessionId: string;

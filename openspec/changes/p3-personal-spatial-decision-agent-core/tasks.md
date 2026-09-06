@@ -39,9 +39,10 @@
 
 ## T5: AgentToolRegistry + AgentOperationCoordinator
 
-- [ ] `agent-core/agent-tools.ts`：§8 十个 typed ports，输入/输出 schema，只包装现有引擎（不复制算法）。
+- [ ] `agent-core/agent-tools.ts`：§8 11 个 named typed ports，输入/输出 schema，只包装现有引擎（不复制算法）。
 - [ ] `agent-core/agent-operation-coordinator.ts`：每 Turn 单条确定性管线（本地 Router 选择工具路径）；无自主 loop；operation 结果摘要入 WorkingMemory 与 AgentTurn。
-- [ ] 单元测试：每个 port 的 schema 校验、错误映射复用 `runtime-error.ts` + `runtime-failure-store.ts`（不另建 Registry）。
+- [ ] 单元测试：每个 port 的 schema 校验、错误映射复用 `runtime-error.ts`（不另建 Registry）。
+- [ ] 移除 `agent-turn-router.ts` 中 `specificCancelPattern` 硬编码的 `绿化` metric 概念；lifecycle phrase 保持通用，metric-specific cancel 经当前 Project metric/GoalSet 语义解析（窄改 `agent-turn-router.ts` + `tests/agent-turn-router.test.ts`）。
 
 ## T6: AgentActionPolicy + AgentEventLog
 

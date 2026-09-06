@@ -153,6 +153,77 @@ The Agent SHALL invoke existing deterministic engines only through typed tool po
 - **THEN** the Coordinator runs the fixed pipeline (grounding, feasibility, planning, Candidate materialization)
 - **AND** the Provider cannot bypass any stage
 
+### Requirement: Agent tools are project-capability-driven
+
+Agent Core SHALL NOT hard-code project-specific metric IDs, region IDs, region aliases, SpaceUnit types, display codes, scoring-rule IDs, simulation-layer IDs, or project-specific capability assumptions. These facts SHALL be resolved from the current authoritative Project Context and/or capability projection. Different projects MAY expose completely different project facts without requiring changes to Agent Core production source.
+
+Project capability SHALL be distinguished from actor permission. Capability discovery answers whether the current project's technical model supports an operation; actor authorization is the responsibility of the AgentActionPolicy and SHALL NOT be folded into capability discovery.
+
+Capability support SHALL be tri-state: `supported` when affirmative authoritative evidence exists, `unsupported` when the current Project explicitly does not support the capability, and `unknown` when the current Project Context lacks enough evidence to decide. Missing analysis data or results SHALL NOT be treated as `unsupported`.
+
+Agent tools requiring Project facts SHALL consume a single authoritative snapshot for one operation pipeline, obtained through an injected `AgentProjectContextSource`. Agent Core SHALL NOT depend directly on the LocalStorage implementation, project upload format, or arbitrary Repository APIs. The snapshot is operation-local and SHALL NOT be persisted to WorkingMemory or AgentRepository, nor sent wholesale to the Provider.
+
+#### Scenario: Two projects expose different facts
+
+- **WHEN** Project A exposes CoSpace-like metrics and regions
+- **AND** Project B exposes unrelated synthetic semantics (for example `evacuation-index` / `acoustic-comfort` metrics, `zone-blue` / `entrance-court` regions, and `X12` / `P07` references)
+- **THEN** the same Agent Core resolves metrics, regions, and references from each project's supplied Context without source changes
+- **AND** this proves the Agent Tool Layer is generic over the supplied Project Context, not that arbitrary project upload or Manifest ingestion is implemented
+
+#### Scenario: A capability cannot be determined
+
+- **WHEN** the current Project Context lacks enough evidence to prove or disprove a capability
+- **THEN** the Agent reports `unknown`
+- **AND** the Agent does not fabricate `supported` or misclassify missing data as `unsupported`
+
+#### Scenario: Reference resolution preserves kind
+
+- **WHEN** the Agent resolves a user reference against the current Project Context
+- **THEN** zero matches resolve to `unresolved`, one match resolves with its kind and stable project identifier, and more than one match resolves to `ambiguous`
+- **AND** the Agent distinguishes `placement` from `space_unit_type` and never guesses
+
+#### Scenario: A turn selects one deterministic pipeline
+
+- **WHEN** the Provider response is `answer` or `clarification` alone
+- **THEN** it does not by itself authorize tool execution
+
+- **WHEN** a locally and deterministically derived read action is selected
+- **THEN** the Coordinator may run exactly the corresponding read pipeline:
+  - capability inquiry → `capabilities`
+  - scheme inquiry → `scheme_summary`
+  - metric inquiry → `metric_query`
+  - region inquiry → `region_query`
+  - reference resolution → `reference_resolution`
+  - explicit candidate read → `candidate_state` / `candidate_explanation`
+
+- **WHEN** the validated intent is analysis-only
+- **THEN** the Agent runs the analysis pipeline
+
+- **WHEN** the validated intent is an executable optimize/add/move/rotate/remove request
+- **THEN** the Agent runs the planning pipeline
+
+- **WHEN** a non-executable new/refine Goal transition is confirmed
+- **THEN** only the GoalManager updates the GoalSet
+- **AND** the Agent does not automatically generate a Candidate plan
+
+The Coordinator SHALL NOT infer a tool pipeline from Provider answer text and SHALL NOT become a second free-form NLP layer. The Provider SHALL NOT output a tool name, tool sequence, or arbitrary pipeline. The Agent SHALL NOT run an autonomous retry or LLM-driven tool loop.
+
+### Requirement: Domain outcomes are not runtime failures
+
+Deterministic domain outcomes such as `not_found`, `ambiguous`, `unsupported`, `unknown` capability, `infeasible`, and `candidate_not_found` SHALL be returned as normal outcomes, not as runtime errors. Unexpected technical failures SHALL map to the existing runtime error model and SHALL NOT create a second runtime failure registry.
+
+#### Scenario: A tool cannot resolve a fact
+
+- **WHEN** a metric, region, or reference cannot be resolved, is ambiguous, or the project capability is unknown or unsupported
+- **THEN** the Agent returns a deterministic domain outcome
+- **AND** no runtime failure is recorded
+
+#### Scenario: A planning pipeline is infeasible
+
+- **WHEN** feasibility returns `infeasible` or `unsupported`
+- **THEN** the pipeline stops
+- **AND** the deterministic Planner is not invoked
+
 ### Requirement: Candidate acceptance triggers revalidation
 
 Accepting a Candidate and committing a formal revision SHALL trigger `system_revalidate` instead of directly marking Goals satisfied. The GoalManager SHALL derive each Goal's status from the authoritative Context, metrics, and coverage.

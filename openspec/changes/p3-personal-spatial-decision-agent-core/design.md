@@ -67,7 +67,7 @@ type AgentOperation = {
   toolName: string;           // 仅 typed port 名
   toolInputDigest: string;    // 输入摘要，不存完整 DecisionContext
   outcome: "domain_outcome" | "runtime_failure";
-  runtimeFailureKey?: string; // 复用 runtime-error.ts + runtime-failure-store.ts（不另建 Registry）
+  runtimeFailureKey?: string; // 复用 runtime-error.ts（不另建 Registry）
   startedAt: string;
   finishedAt: string;
 };
@@ -200,19 +200,102 @@ type WorkingMemoryItem = {
 
 工具不是 LLM 自由函数。P3.1 每 Turn 由 `AgentOperationCoordinator` 执行**一条确定性工具管线**（由本地 Router 选择），禁止自主 tool loop。
 
-| Port | 复用现有模块 | 产出 |
-| --- | --- | --- |
-| getProjectCapabilities | `buildDecisionCapabilityCatalog` | capability catalog |
-| getCurrentProjectContext | `buildDecisionContext` + fingerprint | DecisionContextBundle（session 内） |
-| getCurrentSchemeSummary | `buildDecisionAssistantSemanticContext` | semantic summary |
-| queryMetric / queryRegion | `metric-catalog.ts` / semanticContext.regions | 单条 metric/region 事实 |
-| resolveReference | local-language-interpreter code 校验逻辑 | 正式 displayCode 绑定 |
-| analyzeCurrentScheme | `generateDecisionInsights` | insights |
-| checkPlanningFeasibility | `groundDecisionIntent` + `analyzeDecisionFeasibility` | GroundedGoalSet + Feasibility |
-| requestCandidatePlan | `DeterministicDecisionPlanner.generate` | DecisionProposal（materialize 仍走 gate） |
-| explainCandidate / getCandidateState | `candidate-validation.ts` + CandidateLayout | 解释/状态（只读） |
+Agent Tool Layer 是**项目能力驱动**的：工具只从当前 authoritative Project Context / capability projection 解析 metric、region、SpaceUnit、displayCode、操作与能力，**不得硬编码 CoSpace 特定 ID/别名/能力假设**。不同项目可暴露完全不同语义而无需改 Agent Core 生产代码。
+
+正式冻结为 **11 个 named typed ports**（不合并以迁就错误计数）：
+
+| # | Port | 现有引擎适配 | 产出 |
+| --- | --- | --- | --- |
+| 1 | getProjectCapabilities | 从 snapshot `DecisionContext` 派生（`allowedOperations` + `metricCatalog[].planningSupport` + `analysisResults` / `availableSpaceUnits`） | 三态 capability projection |
+| 2 | getCurrentProjectContext | 经 `AgentProjectContextSource`（host adapter 可复用 `buildDecisionContext`） | `DecisionContextBundle`（session 内） |
+| 3 | getCurrentSchemeSummary | 从 snapshot 派生 bounded semantic summary | semantic summary |
+| 4 | queryMetric | 只读 `context.metricCatalog` | 单条 metric 事实 |
+| 5 | queryRegion | 只读 `context.targetRegions` | 单条 region 事实 |
+| 6 | resolveReference | 当前正式对象（placement / space_unit_type） | 保留 kind 的引用绑定 |
+| 7 | analyzeCurrentScheme | 从 snapshot `evaluation` + `analysisResults` 派生 | 当前方案 bounded 分析 |
+| 8 | checkPlanningFeasibility | `groundDecisionIntent` + `analyzeDecisionFeasibility`，或当前 `GoalSetVersion.groundedGoalSet` | GroundedGoalSet + Feasibility |
+| 9 | requestCandidatePlan | `DeterministicDecisionPlanner.generate` | DecisionProposal（materialize 仍走 gate） |
+| 10 | explainCandidate | `candidate-validation.ts` + CandidateLayout（只读） | 解释 |
+| 11 | getCandidateState | CandidateLayout（只读） | 状态/provenance |
 
 `AgentToolRegistry` 只接受上述带输入/输出 schema 的端口；Provider 无法调用任意内部函数。
+
+### 8.1 AgentProjectContextSource（窄 runtime 边界）
+
+Agent Core 只依赖一个注入的权威 Context 源，不直接依赖 LocalStorage / 上传格式 / 任意 Repository API：
+
+```ts
+type AgentProjectScope = {
+  sessionId: string;
+  actorId: string;
+  projectId: string;
+  designId?: string;
+};
+
+type AgentProjectSnapshot = {
+  sessionId: string;
+  actorId: string;
+  projectId: string;
+  designId?: string;
+  workingRevisionId: string;
+  contextFingerprint: string;
+  context: DecisionContext;
+};
+
+type AgentProjectContextSource = {
+  getCurrentSnapshot(scope: AgentProjectScope, signal: AbortSignal): Promise<AgentProjectSnapshot>;
+};
+```
+
+`AgentProjectSnapshot` 仅 operation-local：不持久化到 WorkingMemory / AgentRepository，不整体发送给 Provider。当前 CoSpace host adapter 内部可复用 `buildDecisionContext`；未来 uploaded-project adapter 只需实现同一 `AgentProjectContextSource` 契约。
+
+### 8.2 一条管线 = 一个权威 snapshot
+
+所有需要 Project 事实的工具在同一 operation pipeline 内消费**同一个 snapshot**，禁止各自重读当前状态：
+
+```text
+capabilities:         getCurrentProjectContext -> getProjectCapabilities
+scheme_summary:       getCurrentProjectContext -> getCurrentSchemeSummary
+metric_query:         getCurrentProjectContext -> queryMetric
+region_query:         getCurrentProjectContext -> queryRegion
+reference_resolution: getCurrentProjectContext -> resolveReference
+analysis:             getCurrentProjectContext -> analyzeCurrentScheme
+planning:             getCurrentProjectContext -> checkPlanningFeasibility -> requestCandidatePlan
+candidate_read:       getCurrentProjectContext -> getCandidateState -> explainCandidate
+```
+
+当 candidate read 需要当前 scope/provenance/context 时，优先走 `getCurrentProjectContext -> getCandidateState -> explainCandidate`。若某个 candidate-read port 有意 context-free，必须显式记录为 exception，且仍需 session/project/candidate identity 与 stale guard。
+
+### 8.3 capability 三态
+
+缺失数据不等于「不支持」。capability projection 采用：
+
+```ts
+type CapabilitySupport = "supported" | "unsupported" | "unknown";
+```
+
+- `supported`：有明确权威证据。
+- `unsupported`：当前 Project 明确声明不支持。
+- `unknown`：当前 Context 证据不足（未计算/未映射/manifest 未提供），不得误判为 unsupported。
+
+### 8.4 adapter audit（证据结论）
+
+- `buildDecisionCapabilityCatalog(locale)`：**C 不适合** —— 硬编码 CoSpace 5 项能力，非项目派生。
+- `buildDecisionAssistantSemanticContext(...)`：**B 包装后受限复用** —— 内嵌静态 capabilityCatalog 与 central/north/south/east/west/… 八个 cardinal region；作为 `getCurrentSchemeSummary` 会泄漏 demo capability 与内建方位语义，T5 改用 snapshot 派生。
+- `generateDecisionInsights(...)`：**C 不适合** —— 需要 `LayoutTransaction` before/after，transaction-scoped，不适配 stateless 当前方案分析。
+- `DeterministicDecisionPlanner.generate(...)`：**A 可复用** —— 无项目硬编码。
+
+当前 `context.ts` 仍是平台默认 `allowedOperations`，因此本阶段只承诺「Agent Tool Layer 对 DecisionContext 泛化」，**不承诺**任意上传项目已完整可导入（属下一阶段 Project Manifest / Import Adapter）。
+
+### 8.5 既有 project-agnostic 合规债
+
+当前 `engines/decision-engine/agent-core/agent-turn-router.ts` 的 `specificCancelPattern` 仍硬编码 `绿化`（`/(取消|放弃|不做|不用|停止|算了).*(目标|绿化|方案|计划)/`），违反刚冻结的 project-agnostic 要求。T5 implementation 必须：
+
+- 从 lifecycle routing 移除硬编码的项目特定 metric 概念；
+- 保持 lifecycle phrase 通用；
+- metric-specific cancel 必须经当前 Project metric/GoalSet 语义解析，绝不内建 metric alias。
+
+因此 T5 implementation 允许**窄范围**修改 `agent-turn-router.ts` 与其测试 `tests/agent-turn-router.test.ts`，除新增 T5 文件外。
 
 ## 9. AgentActionPolicy / AgentEventLog / AgentRepositoryPort
 
@@ -237,7 +320,7 @@ type WorkingMemoryItem = {
 | `generalized-planner.ts` / `local-provider.ts` | `requestCandidatePlan` port 后的确定性引擎 |
 | `candidate-planning-gate.ts` + `p0b-actions.ts` | AgentOperationCoordinator 的受保护业务端口（不变量保持） |
 | `LocalStorageDesignRepository`（CAS） | 正式对象唯一权威；Agent 只持有引用 |
-| `runtime-error.ts` + `runtime-failure-store.ts` | AgentOperation 失败事实模型（扩展 scope，不另建体系） |
+| `runtime-error.ts` | AgentOperation 失败事实模型（扩展 scope，不另建体系） |
 | `response-composer.ts` | deterministic presentation adapter |
 | `model-provider.ts` / `deepseek-server.ts` / route | 语言服务端口，不接触 agent-core 领域 |
 

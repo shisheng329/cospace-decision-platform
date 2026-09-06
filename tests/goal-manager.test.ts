@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type {
+  AgentConstraint,
   AgentGoal,
   AgentGoalSetVersion,
   AgentTransitionKind,
@@ -13,8 +14,11 @@ import type {
 } from "@/domain/decision-assistant";
 import {
   GoalManager,
+  parseAgentSemanticKey,
+  parseConstraintIdentity,
   semanticKey,
   type AgentSemanticDescriptor,
+  type ConstraintIdentity,
   type GoalManagerDeps,
   type GoalManagerResult
 } from "@/engines/decision-engine/agent-core/goal-manager";
@@ -901,6 +905,7 @@ describe("GoalManager composite goal grounding boundary", () => {
     }));
     expect(v1.goals[0].coverage?.metricId).toBe("spatial-efficiency");
     expect(v1.goals[0].groundedGoal?.metricId).toBe("space-efficiency");
+    expect(parseAgentSemanticKey(v1.goals[0].semanticKey)?.metricId).toBe("spatial-efficiency");
 
     const v2 = committed(await manager.applyTransition({
       proposal: proposal("system_revalidate", { baselineRevisionId: "revision-2", baselineFingerprint: "fp-2" }),
@@ -911,6 +916,7 @@ describe("GoalManager composite goal grounding boundary", () => {
     }));
     expect(v2.goals[0].coverage?.metricId).toBe("spatial-efficiency");
     expect(v2.goals[0].groundedGoal?.metricId).toBe("space-efficiency");
+    expect(parseAgentSemanticKey(v2.goals[0].semanticKey)?.metricId).toBe("spatial-efficiency");
 
     const v3 = committed(await manager.applyTransition({
       proposal: proposal("continue", { baselineRevisionId: "revision-2", baselineFingerprint: "fp-2" }),
@@ -921,6 +927,7 @@ describe("GoalManager composite goal grounding boundary", () => {
     }));
     expect(v3.goals[0].coverage?.metricId).toBe("spatial-efficiency");
     expect(v3.goals[0].groundedGoal?.metricId).toBe("space-efficiency");
+    expect(parseAgentSemanticKey(v3.goals[0].semanticKey)?.metricId).toBe("spatial-efficiency");
   });
 });
 
@@ -987,5 +994,190 @@ describe("GoalManager identity eligibility", () => {
       validatedIntent: intent([goal("heritage-quality", "increase")])
     }));
     expect(v2.goals[0].agentGoalId).toBe(id);
+  });
+});
+
+describe("parseAgentSemanticKey", () => {
+  it("decodes a valid global key with exact four fields", () => {
+    const key = semanticKey({ metricId: "m", direction: "increase", scope: "global", regionId: null });
+    expect(parseAgentSemanticKey(key)).toEqual({ metricId: "m", direction: "increase", scope: "global", regionId: null });
+  });
+
+  it("decodes a valid region key", () => {
+    const key = semanticKey({ metricId: "m", direction: "preserve", scope: "region", regionId: "west" });
+    expect(parseAgentSemanticKey(key)).toEqual({ metricId: "m", direction: "preserve", scope: "region", regionId: "west" });
+  });
+
+  it("rejects malformed JSON, missing, extra, or wrong-typed fields", () => {
+    expect(parseAgentSemanticKey("{broken")).toBeUndefined();
+    expect(parseAgentSemanticKey("{}")).toBeUndefined();
+    expect(parseAgentSemanticKey(JSON.stringify({ metricId: "m", direction: "increase", scope: "global", regionId: null, extra: "x" }))).toBeUndefined();
+    expect(parseAgentSemanticKey(JSON.stringify({ metricId: "m", direction: "increase", scope: "global" }))).toBeUndefined();
+    expect(parseAgentSemanticKey(JSON.stringify({ metricId: 1, direction: "increase", scope: "global", regionId: null }))).toBeUndefined();
+    expect(parseAgentSemanticKey(JSON.stringify({ metricId: "m", direction: "sideways", scope: "global", regionId: null }))).toBeUndefined();
+  });
+
+  it("rejects inconsistent scope/regionId combinations and blank strings", () => {
+    expect(parseAgentSemanticKey(JSON.stringify({ metricId: "m", direction: "increase", scope: "global", regionId: "west" }))).toBeUndefined();
+    expect(parseAgentSemanticKey(JSON.stringify({ metricId: "m", direction: "increase", scope: "region", regionId: null }))).toBeUndefined();
+    expect(parseAgentSemanticKey(JSON.stringify({ metricId: "   ", direction: "increase", scope: "global", regionId: null }))).toBeUndefined();
+    expect(parseAgentSemanticKey(JSON.stringify({ metricId: "m", direction: "increase", scope: "region", regionId: "   " }))).toBeUndefined();
+  });
+});
+
+describe("GoalManager direction authority from semanticKey", () => {
+  const analyzeOnlyContext = context({
+    metricCatalog: [
+      ...context().metricCatalog,
+      {
+        metricId: "test-analysis-only",
+        businessName: { zh: "仅分析指标", en: "Analysis-only metric" },
+        aliases: ["仅分析指标"],
+        metricKind: "indicator" as const,
+        valueBasis: "score" as const,
+        objectiveKind: "maximize" as const,
+        unit: "score",
+        dependencies: [],
+        planningSupport: "analyze-only" as const,
+        operationSensitivity: {},
+        current: { score: 50 }
+      }
+    ]
+  });
+
+  it("keeps semantic direction increase while grounded projection is assess", async () => {
+    const { manager } = setup();
+    const v1 = committed(await manager.applyTransition({
+      proposal: proposal("new"),
+      context: analyzeOnlyContext,
+      contextFingerprint: "fp-1",
+      sourceRequirement: "提高仅分析指标",
+      validatedIntent: intent([goal("test-analysis-only", "increase", "primary")])
+    }));
+    expect(parseAgentSemanticKey(v1.goals[0].semanticKey)?.direction).toBe("increase");
+    expect(v1.goals[0].groundedGoal?.direction).toBe("assess");
+
+    const v2 = committed(await manager.applyTransition({
+      proposal: proposal("system_revalidate", { baselineRevisionId: "revision-2", baselineFingerprint: "fp-2" }),
+      expectedCurrentVersionId: v1.versionId,
+      context: context({ metricCatalog: analyzeOnlyContext.metricCatalog, workingRevisionId: "revision-2" }),
+      contextFingerprint: "fp-2",
+      sourceRequirement: "重新校验"
+    }));
+    expect(parseAgentSemanticKey(v2.goals[0].semanticKey)?.direction).toBe("increase");
+    expect(v2.goals[0].groundedGoal?.direction).toBe("assess");
+
+    const v3 = committed(await manager.applyTransition({
+      proposal: proposal("continue", { baselineRevisionId: "revision-2", baselineFingerprint: "fp-2" }),
+      expectedCurrentVersionId: v2.versionId,
+      context: context({ metricCatalog: analyzeOnlyContext.metricCatalog, workingRevisionId: "revision-2" }),
+      contextFingerprint: "fp-2",
+      sourceRequirement: "继续"
+    }));
+    expect(parseAgentSemanticKey(v3.goals[0].semanticKey)?.direction).toBe("increase");
+    expect(v3.goals[0].groundedGoal?.direction).toBe("assess");
+  });
+});
+
+describe("parseConstraintIdentity", () => {
+  const sessionId = "session-1";
+  const prefix = `${sessionId}:constraint:`;
+
+  function constraint(kind: AgentConstraint["kind"], constraintId: string): AgentConstraint {
+    return { constraintId, kind, sourceMeaning: "test", status: "active", provenance: { createdInTurnId: "turn" } };
+  }
+
+  it("parses all three supported kinds strictly", () => {
+    expect(parseConstraintIdentity(sessionId, constraint("protected_object", prefix + JSON.stringify({ kind: "protected_object", displayCode: "A3" }))))
+      .toEqual({ kind: "protected_object", displayCode: "A3" });
+    expect(parseConstraintIdentity(sessionId, constraint("forbidden_operation", prefix + JSON.stringify({ kind: "forbidden_operation", operation: "remove" }))))
+      .toEqual({ kind: "forbidden_operation", operation: "remove" });
+    expect(parseConstraintIdentity(sessionId, constraint("score_bound", prefix + JSON.stringify({ kind: "score_bound", maxOverallScoreDecrease: 3 }))))
+      .toEqual({ kind: "score_bound", maxOverallScoreDecrease: 3 });
+  });
+
+  it("rejects kind mismatch, extra keys, invalid operations, and out-of-range scores", () => {
+    expect(parseConstraintIdentity(sessionId, constraint("protected_object", prefix + JSON.stringify({ kind: "forbidden_operation", operation: "remove" })))).toBeUndefined();
+    expect(parseConstraintIdentity(sessionId, constraint("protected_object", prefix + JSON.stringify({ kind: "protected_object", displayCode: "A3", extra: true })))).toBeUndefined();
+    expect(parseConstraintIdentity(sessionId, constraint("forbidden_operation", prefix + JSON.stringify({ kind: "forbidden_operation", operation: "fly" })))).toBeUndefined();
+    expect(parseConstraintIdentity(sessionId, constraint("score_bound", prefix + JSON.stringify({ kind: "score_bound", maxOverallScoreDecrease: NaN })))).toBeUndefined();
+    expect(parseConstraintIdentity(sessionId, constraint("score_bound", prefix + JSON.stringify({ kind: "score_bound", maxOverallScoreDecrease: -1 })))).toBeUndefined();
+    expect(parseConstraintIdentity(sessionId, constraint("score_bound", prefix + JSON.stringify({ kind: "score_bound", maxOverallScoreDecrease: 101 })))).toBeUndefined();
+    expect(parseConstraintIdentity(sessionId, constraint("protected_object", "session-1:constraint:broken"))).toBeUndefined();
+  });
+});
+
+describe("GoalManager fail-closed failure injection", () => {
+  function corruptCurrent(manager: GoalManager): AgentGoalSetVersion {
+    return (manager as unknown as { current: AgentGoalSetVersion }).current;
+  }
+
+  it("rejects continue when a non-terminal AgentGoal semanticKey is malformed", async () => {
+    const { manager } = setup();
+    const v1 = committed(await manager.applyTransition({
+      proposal: proposal("new"),
+      context: context(),
+      contextFingerprint: "fp-1",
+      sourceRequirement: "优化西侧",
+      validatedIntent: intent([goal("target-open-cell-ratio", "increase", "primary", "west")])
+    }));
+    corruptCurrent(manager).goals[0].semanticKey = "{broken";
+    const result = await manager.applyTransition({
+      proposal: proposal("continue"),
+      expectedCurrentVersionId: v1.versionId,
+      context: context(),
+      contextFingerprint: "fp-1",
+      sourceRequirement: "继续"
+    });
+    expect(result.status).toBe("rejected");
+    expect((result as { code: string }).code).toBe("invalid_transition");
+    expect(corruptCurrent(manager).versionId).toBe(v1.versionId);
+  });
+
+  it("rejects continue when an active supported constraint identity is malformed", async () => {
+    const { manager } = setup();
+    const v1 = committed(await manager.applyTransition({
+      proposal: proposal("new"),
+      context: context(),
+      contextFingerprint: "fp-1",
+      sourceRequirement: "优化西侧并保护A3",
+      validatedIntent: intent([goal("target-open-cell-ratio", "increase", "primary", "west")], { protectedDisplayCodes: ["A3"] })
+    }));
+    const internal = corruptCurrent(manager);
+    const protection = internal.constraints.find((constraint) => constraint.kind === "protected_object")!;
+    protection.constraintId = "session-1:constraint:broken";
+    const result = await manager.applyTransition({
+      proposal: proposal("continue"),
+      expectedCurrentVersionId: v1.versionId,
+      context: context(),
+      contextFingerprint: "fp-1",
+      sourceRequirement: "继续"
+    });
+    expect(result.status).toBe("rejected");
+    expect((result as { code: string }).code).toBe("invalid_transition");
+    expect(corruptCurrent(manager).versionId).toBe(v1.versionId);
+  });
+
+  it("whole GoalSet cancel recovers even with a malformed semanticKey", async () => {
+    const { manager } = setup();
+    const v1 = committed(await manager.applyTransition({
+      proposal: proposal("new"),
+      context: context(),
+      contextFingerprint: "fp-1",
+      sourceRequirement: "优化西侧并保护A3",
+      validatedIntent: intent([goal("target-open-cell-ratio", "increase", "primary", "west")], { protectedDisplayCodes: ["A3"] })
+    }));
+    corruptCurrent(manager).goals[0].semanticKey = "{broken";
+    const result = await manager.applyTransition({
+      proposal: proposal("cancel"),
+      expectedCurrentVersionId: v1.versionId,
+      context: context(),
+      contextFingerprint: "fp-1",
+      sourceRequirement: "取消全部目标"
+    });
+    expect(result.status).toBe("committed");
+    const v2 = (result as { version: AgentGoalSetVersion }).version;
+    expect(v2.goals.every((goal) => goal.status === "cancelled")).toBe(true);
+    expect(v2.constraints.every((constraint) => constraint.status !== "active")).toBe(true);
   });
 });

@@ -2,7 +2,6 @@ import type {
   AgentConstraint,
   AgentGoal,
   AgentGoalSetVersion,
-  AgentGoalStatus,
   AgentTransitionKind,
   AgentTransitionProposal
 } from "@/domain/agent-core";
@@ -13,7 +12,6 @@ import type {
 } from "@/domain/decision-assistant";
 import type {
   DecisionContext,
-  DecisionPlanningCoverage,
   GroundedDecisionGoal,
   GroundedGoalSet
 } from "@/domain/decision";
@@ -41,25 +39,46 @@ export function semanticKey(descriptor: AgentSemanticDescriptor): string {
   });
 }
 
+const DIRECTION_VALUES: readonly DecisionGoalDirection[] = ["increase", "decrease", "preserve", "assess"];
+
+/**
+ * Strictly decodes an AgentGoal.semanticKey back into an AgentSemanticDescriptor.
+ * The semantic key is the ONLY authoritative source of Agent semantic identity;
+ * groundedGoal/coverage projections are never used as fallback.
+ */
+export function parseAgentSemanticKey(value: string): AgentSemanticDescriptor | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return undefined;
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+  const record = parsed as Record<string, unknown>;
+  if (Object.keys(record).sort().join(",") !== "direction,metricId,regionId,scope") return undefined;
+  const { metricId, direction, scope, regionId } = record;
+  if (typeof metricId !== "string" || metricId.trim().length === 0) return undefined;
+  if (!DIRECTION_VALUES.includes(direction as DecisionGoalDirection)) return undefined;
+  if (scope !== "global" && scope !== "region") return undefined;
+  if (scope === "global") {
+    if (regionId !== null) return undefined;
+  } else if (typeof regionId !== "string" || regionId.trim().length === 0) {
+    return undefined;
+  }
+  return {
+    metricId,
+    direction: direction as DecisionGoalDirection,
+    scope,
+    regionId: regionId as string | null
+  };
+}
+
 function descriptorFromIntentGoal(goal: DecisionIntentGoal): AgentSemanticDescriptor {
   return {
     metricId: goal.metricId,
     direction: goal.direction,
     scope: goal.regionId ? "region" : "global",
     regionId: goal.regionId ?? null
-  };
-}
-
-// Reconstructs the Agent-layer semantic descriptor from the grounded
-// projection. coverage.metricId is always the semantic metricId (even for
-// composite goals), and groundedGoal.direction is the semantic direction.
-function descriptorFromAgentGoal(goal: AgentGoal): AgentSemanticDescriptor | undefined {
-  if (!goal.coverage || !goal.groundedGoal) return undefined;
-  return {
-    metricId: goal.coverage.metricId,
-    direction: goal.groundedGoal.direction,
-    scope: goal.coverage.scope,
-    regionId: goal.coverage.regionId ?? null
   };
 }
 
@@ -105,10 +124,15 @@ type ConstraintFacts = {
   maxOverallScoreDecrease?: number;
 };
 
+export type ConstraintIdentity =
+  | { kind: "protected_object"; displayCode: string }
+  | { kind: "forbidden_operation"; operation: "add" | "move" | "rotate" | "remove" }
+  | { kind: "score_bound"; maxOverallScoreDecrease: number };
+
 type ConstraintSpec = {
   kind: AgentConstraint["kind"];
   sourceMeaning: string;
-  identity: Record<string, unknown>;
+  identity: ConstraintIdentity;
 };
 
 function isTerminal(goal: AgentGoal): boolean {
@@ -129,7 +153,7 @@ function rejected(code: GoalManagerRejectionCode, message: string, issues?: stri
   return { status: "rejected", code, message, ...(issues ? { issues } : {}) };
 }
 
-function constraintId(sessionId: string, identity: Record<string, unknown>): string {
+function constraintId(sessionId: string, identity: ConstraintIdentity): string {
   return `${sessionId}:constraint:${canonicalSerialize(identity)}`;
 }
 
@@ -159,35 +183,69 @@ function constraintSpecsFromIntent(intent: DecisionIntent): ConstraintSpec[] {
   return specs;
 }
 
-function parseConstraintIdentity(sessionId: string, constraint: AgentConstraint): Record<string, unknown> | undefined {
+/**
+ * Strictly decodes a constraintId back into a typed ConstraintIdentity,
+ * validating exact keys and value ranges per kind. Malformed identities
+ * fail closed (return undefined) and are never inferred from sourceMeaning.
+ */
+export function parseConstraintIdentity(sessionId: string, constraint: AgentConstraint): ConstraintIdentity | undefined {
   const prefix = `${sessionId}:constraint:`;
   if (!constraint.constraintId.startsWith(prefix)) return undefined;
   const json = constraint.constraintId.slice(prefix.length);
+  let parsed: unknown;
   try {
-    const parsed: unknown = JSON.parse(json);
-    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : undefined;
+    parsed = JSON.parse(json);
   } catch {
     return undefined;
   }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+  const record = parsed as Record<string, unknown>;
+
+  if (constraint.kind === "protected_object") {
+    if (Object.keys(record).sort().join(",") !== "displayCode,kind") return undefined;
+    if (record.kind !== "protected_object") return undefined;
+    if (typeof record.displayCode !== "string" || record.displayCode.trim().length === 0) return undefined;
+    return { kind: "protected_object", displayCode: record.displayCode };
+  }
+  if (constraint.kind === "forbidden_operation") {
+    if (Object.keys(record).sort().join(",") !== "kind,operation") return undefined;
+    if (record.kind !== "forbidden_operation") return undefined;
+    const operation = record.operation;
+    if (operation !== "add" && operation !== "move" && operation !== "rotate" && operation !== "remove") return undefined;
+    return { kind: "forbidden_operation", operation };
+  }
+  if (constraint.kind === "score_bound") {
+    if (Object.keys(record).sort().join(",") !== "kind,maxOverallScoreDecrease") return undefined;
+    if (record.kind !== "score_bound") return undefined;
+    const value = record.maxOverallScoreDecrease;
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100) return undefined;
+    return { kind: "score_bound", maxOverallScoreDecrease: value };
+  }
+  return undefined;
 }
 
-function constraintFactsFromConstraints(sessionId: string, constraints: AgentConstraint[]): ConstraintFacts {
+/**
+ * Derives authoritative constraint facts from the current constraints. A
+ * malformed ACTIVE supported constraint is a hard fail-closed condition, not
+ * a silent skip: it must reject the transition rather than drop a safety
+ * constraint from grounding.
+ */
+function constraintFactsFromConstraints(sessionId: string, constraints: AgentConstraint[]): ConstraintFacts | undefined {
   const protectedDisplayCodes: string[] = [];
-  const forbiddenOperations = new Set<DecisionIntent["forbiddenOperations"][number]>();
+  const forbiddenOperations = new Set<"add" | "move" | "rotate" | "remove">();
   let maxOverallScoreDecrease: number | undefined;
   for (const constraint of constraints) {
     if (constraint.status !== "active") continue;
     const identity = parseConstraintIdentity(sessionId, constraint);
-    if (!identity) continue;
-    if (constraint.kind === "protected_object" && typeof identity.displayCode === "string") {
-      protectedDisplayCodes.push(identity.displayCode);
-    } else if (constraint.kind === "forbidden_operation" && typeof identity.operation === "string") {
-      forbiddenOperations.add(identity.operation as DecisionIntent["forbiddenOperations"][number]);
-    } else if (constraint.kind === "score_bound" && typeof identity.maxOverallScoreDecrease === "number") {
-      maxOverallScoreDecrease = identity.maxOverallScoreDecrease;
+    if (!identity) {
+      if (constraint.kind === "protected_object" || constraint.kind === "forbidden_operation" || constraint.kind === "score_bound") {
+        return undefined;
+      }
+      continue;
     }
+    if (identity.kind === "protected_object") protectedDisplayCodes.push(identity.displayCode);
+    else if (identity.kind === "forbidden_operation") forbiddenOperations.add(identity.operation);
+    else maxOverallScoreDecrease = identity.maxOverallScoreDecrease;
   }
   return {
     protectedDisplayCodes: [...new Set(protectedDisplayCodes)],
@@ -202,7 +260,7 @@ function detectConstraintReleases(
   constraints: AgentConstraint[]
 ): string[] {
   const ids: string[] = [];
-  const pushIdentity = (identity: Record<string, unknown>) => {
+  const pushIdentity = (identity: ConstraintIdentity) => {
     const id = constraintId(sessionId, identity);
     if (constraints.some((constraint) => constraint.constraintId === id && constraint.status === "active")) {
       ids.push(id);
@@ -215,7 +273,7 @@ function detectConstraintReleases(
     pushIdentity({ kind: "protected_object", displayCode: match[1] });
   }
 
-  const operationRelease: Array<[RegExp, string]> = [
+  const operationRelease: Array<[RegExp, "add" | "move" | "rotate" | "remove"]> = [
     [/(?:可以|允许|不再禁止)\s*(?:remove|删除|移除)/i, "remove"],
     [/(?:可以|允许|不再禁止)\s*(?:move|移动|挪)/i, "move"],
     [/(?:可以|允许|不再禁止)\s*(?:rotate|旋转)/i, "rotate"],
@@ -274,23 +332,28 @@ function clauses(source: string): string[] {
 const wholeCancelPattern = /取消(全部|所有|整个).*目标|结束当前目标|全部取消/;
 const correctionPattern = /不是|改成|换成|应该是|not\s+but|correction/i;
 
-type CancelDecision =
-  | { type: "whole" }
+function isWholeGoalSetCancel(source: string): boolean {
+  return wholeCancelPattern.test(source);
+}
+
+type TargetedCancelDecision =
   | { type: "single"; agentGoalId: string }
   | { type: "ambiguous" };
 
-function cancelDecision(source: string, goals: AgentGoal[], catalog: DecisionContext["metricCatalog"]): CancelDecision {
-  const active = goals.filter((goal) => !isTerminal(goal));
-  if (wholeCancelPattern.test(source)) return { type: "whole" };
-  const matched = active.filter((goal) => {
-    const descriptor = descriptorFromAgentGoal(goal);
-    if (!descriptor) return false;
-    const entry = metricCatalogEntry(catalog, descriptor.metricId);
-    return entry ? entry.aliases.some((alias) => alias.length >= 2 && source.includes(alias)) : false;
+function targetedCancelDecision(
+  source: string,
+  goalEntries: GoalEntry[],
+  catalog: DecisionContext["metricCatalog"]
+): TargetedCancelDecision {
+  const active = goalEntries.filter((entry) => !isTerminal(entry.goal));
+  const matched = active.filter((entry) => {
+    if (!entry.descriptor) return false;
+    const entryMetric = metricCatalogEntry(catalog, entry.descriptor.metricId);
+    return entryMetric ? entryMetric.aliases.some((alias) => alias.length >= 2 && source.includes(alias)) : false;
   });
-  if (matched.length === 1) return { type: "single", agentGoalId: matched[0].agentGoalId };
+  if (matched.length === 1) return { type: "single", agentGoalId: matched[0].goal.agentGoalId };
   if (matched.length > 1) return { type: "ambiguous" };
-  if (active.length === 1) return { type: "single", agentGoalId: active[0].agentGoalId };
+  if (active.length === 1) return { type: "single", agentGoalId: active[0].goal.agentGoalId };
   return { type: "ambiguous" };
 }
 
@@ -308,7 +371,6 @@ function currentMetricValue(context: DecisionContext, goal: AgentGoal): number |
 function deriveSatisfied(context: DecisionContext, goal: AgentGoal): boolean {
   const grounded = goal.groundedGoal;
   if (!grounded || grounded.target === undefined) return false;
-  // Region-scoped goals must not be judged against a global value.
   if (grounded.scope === "region") return false;
   const value = currentMetricValue(context, goal);
   if (value === undefined) return false;
@@ -321,8 +383,8 @@ function deriveSatisfied(context: DecisionContext, goal: AgentGoal): boolean {
 
 /**
  * Session-scoped single authority for AgentGoal identity and GoalSet version
- * advancement. It commits only Agent goal state; it never mutates Candidates,
- * layout, Repository, WorkingMemory, or the P2.4 Provider/Planner authorities.
+ * advancement. Agent semantics are reconstructed strictly from semanticKey;
+ * groundedGoal/coverage are planning projections only.
  */
 export class GoalManager {
   private current: AgentGoalSetVersion | undefined;
@@ -386,6 +448,25 @@ export class GoalManager {
     };
   }
 
+  /**
+   * Reconstructs existing goals strictly from semanticKey. Terminal goals are
+   * preserved as history; a malformed semanticKey on any non-terminal goal is
+   * fail-closed (undefined).
+   */
+  private reconstructGoalEntries(current: AgentGoalSetVersion): GoalEntry[] | undefined {
+    const entries: GoalEntry[] = [];
+    for (const goal of current.goals) {
+      if (isTerminal(goal)) {
+        entries.push({ goal: clone(goal), descriptor: undefined, isNew: false });
+        continue;
+      }
+      const descriptor = parseAgentSemanticKey(goal.semanticKey);
+      if (!descriptor) return undefined;
+      entries.push({ goal: clone(goal), descriptor, isNew: false });
+    }
+    return entries;
+  }
+
   private applyNew(input: GoalManagerTransitionInput): Promise<GoalManagerResult> {
     if (!input.validatedIntent || input.validatedIntent.goals.length === 0) {
       return Promise.resolve(rejected("missing_intent", "A new GoalSet requires a validated goal-bearing intent."));
@@ -417,11 +498,8 @@ export class GoalManager {
       return rejected("missing_intent", "A refine transition requires a validated intent.");
     }
     const current = this.current!;
-    const goalEntries: GoalEntry[] = current.goals.map((goal) => ({
-      goal: clone(goal),
-      descriptor: descriptorFromAgentGoal(goal),
-      isNew: false
-    }));
+    const goalEntries = this.reconstructGoalEntries(current);
+    if (!goalEntries) return rejected("invalid_transition", "AgentGoal semanticKey is malformed.");
 
     this.applyLocalLifecyclePhrases(goalEntries, input.sourceRequirement, input.context.metricCatalog);
 
@@ -476,11 +554,8 @@ export class GoalManager {
     if (current.baselineRevisionId !== input.context.workingRevisionId || current.baselineFingerprint !== input.contextFingerprint) {
       return Promise.resolve(rejected("revalidate_required", "Layout baseline changed; system_revalidate is required before continue."));
     }
-    const goalEntries: GoalEntry[] = current.goals.map((goal) => ({
-      goal: clone(goal),
-      descriptor: descriptorFromAgentGoal(goal),
-      isNew: false
-    }));
+    const goalEntries = this.reconstructGoalEntries(current);
+    if (!goalEntries) return Promise.resolve(rejected("invalid_transition", "AgentGoal semanticKey is malformed."));
     const constraints = clone(current.constraints);
     return this.commit({
       goalSetId: current.goalSetId,
@@ -496,11 +571,8 @@ export class GoalManager {
 
   private applyRevalidate(input: GoalManagerTransitionInput): Promise<GoalManagerResult> {
     const current = this.current!;
-    const goalEntries: GoalEntry[] = current.goals.map((goal) => ({
-      goal: clone(goal),
-      descriptor: descriptorFromAgentGoal(goal),
-      isNew: false
-    }));
+    const goalEntries = this.reconstructGoalEntries(current);
+    if (!goalEntries) return Promise.resolve(rejected("invalid_transition", "AgentGoal semanticKey is malformed."));
     const constraints = clone(current.constraints);
     return this.commit({
       goalSetId: current.goalSetId,
@@ -516,7 +588,33 @@ export class GoalManager {
 
   private applyCancel(input: GoalManagerTransitionInput): Promise<GoalManagerResult> {
     const current = this.current!;
-    const decision = cancelDecision(input.sourceRequirement, current.goals, input.context.metricCatalog);
+
+    if (isWholeGoalSetCancel(input.sourceRequirement)) {
+      // Whole GoalSet cancel is a safe recovery operation and does not require
+      // semanticKey reconstruction.
+      const goalEntries: GoalEntry[] = current.goals.map((goal) => ({ goal: clone(goal), descriptor: undefined, isNew: false }));
+      for (const entry of goalEntries) {
+        if (!isTerminal(entry.goal)) entry.goal.status = "cancelled";
+      }
+      const constraints = current.constraints.map((constraint) =>
+        constraint.status === "active" ? { ...clone(constraint), status: "cancelled" as const } : clone(constraint)
+      );
+      return this.commit({
+        goalSetId: current.goalSetId,
+        version: current.version + 1,
+        previousVersionId: current.versionId,
+        transition: "cancel",
+        goalEntries,
+        constraints,
+        constraintFacts: constraintFactsFromConstraints(this.deps.sessionId, constraints),
+        groundingSourceRequirement: input.sourceRequirement,
+        input
+      });
+    }
+
+    const goalEntries = this.reconstructGoalEntries(current);
+    if (!goalEntries) return Promise.resolve(rejected("invalid_transition", "AgentGoal semanticKey is malformed."));
+    const decision = targetedCancelDecision(input.sourceRequirement, goalEntries, input.context.metricCatalog);
     if (decision.type === "ambiguous") {
       return Promise.resolve({
         status: "clarification_required",
@@ -524,22 +622,9 @@ export class GoalManager {
         message: "取消目标不明确，请指出要取消的具体目标或是否取消全部目标。"
       });
     }
-    const goalEntries: GoalEntry[] = current.goals.map((goal) => ({
-      goal: clone(goal),
-      descriptor: descriptorFromAgentGoal(goal),
-      isNew: false
-    }));
-    if (decision.type === "whole") {
-      for (const entry of goalEntries) {
-        if (!isTerminal(entry.goal)) entry.goal.status = "cancelled";
-      }
-    } else {
-      const target = goalEntries.find((entry) => entry.goal.agentGoalId === decision.agentGoalId);
-      if (target) target.goal.status = "cancelled";
-    }
-    const constraints = decision.type === "whole"
-      ? current.constraints.map((constraint) => constraint.status === "active" ? { ...clone(constraint), status: "cancelled" as const } : clone(constraint))
-      : clone(current.constraints);
+    const target = goalEntries.find((entry) => entry.goal.agentGoalId === decision.agentGoalId);
+    if (target) target.goal.status = "cancelled";
+    const constraints = clone(current.constraints);
     return this.commit({
       goalSetId: current.goalSetId,
       version: current.version + 1,
@@ -548,7 +633,7 @@ export class GoalManager {
       goalEntries,
       constraints,
       constraintFacts: constraintFactsFromConstraints(this.deps.sessionId, constraints),
-      groundingSourceRequirement: decision.type === "whole" ? input.sourceRequirement : "继续当前目标",
+      groundingSourceRequirement: "继续当前目标",
       input
     });
   }
@@ -560,10 +645,8 @@ export class GoalManager {
   ): void {
     const byMetric = new Map<string, AgentGoal>();
     for (const entry of goalEntries) {
-      if (isTerminal(entry.goal)) continue;
-      const descriptor = descriptorFromAgentGoal(entry.goal);
-      if (!descriptor) continue;
-      if (!byMetric.has(descriptor.metricId)) byMetric.set(descriptor.metricId, entry.goal);
+      if (isTerminal(entry.goal) || !entry.descriptor) continue;
+      if (!byMetric.has(entry.descriptor.metricId)) byMetric.set(entry.descriptor.metricId, entry.goal);
     }
     for (const clause of clauses(source)) {
       const hasSuspend = suspendPhrases.some((phrase) => clause.includes(phrase));
@@ -593,16 +676,14 @@ export class GoalManager {
   ): GoalEntry | "ambiguous" | undefined {
     if (!correctionPattern.test(source)) return undefined;
     const candidates = goalEntries.filter((entry) => {
-      if (isTerminal(entry.goal)) return false;
-      const descriptor = descriptorFromAgentGoal(entry.goal);
-      return Boolean(descriptor && descriptor.metricId === incoming.metricId && semanticKey(descriptor) !== semanticKey(incoming));
+      if (isTerminal(entry.goal) || !entry.descriptor) return false;
+      return entry.descriptor.metricId === incoming.metricId && semanticKey(entry.descriptor) !== semanticKey(incoming);
     });
     if (candidates.length === 0) return undefined;
     if (candidates.length === 1) return candidates[0];
-    const mentioned = candidates.filter((entry) => {
-      const descriptor = descriptorFromAgentGoal(entry.goal);
-      return Boolean(descriptor?.regionId && regionMentionedInSource(descriptor.regionId, source, context));
-    });
+    const mentioned = candidates.filter((entry) =>
+      entry.descriptor?.regionId && regionMentionedInSource(entry.descriptor.regionId, source, context)
+    );
     if (mentioned.length === 1) return mentioned[0];
     return "ambiguous";
   }
@@ -639,9 +720,7 @@ export class GoalManager {
     }
     for (const releaseId of detectConstraintReleases(sourceRequirement, this.deps.sessionId, result)) {
       const target = result.find((constraint) => constraint.constraintId === releaseId && constraint.status === "active");
-      if (target) {
-        target.status = "cancelled";
-      }
+      if (target) target.status = "cancelled";
     }
     return result;
   }
@@ -687,11 +766,14 @@ export class GoalManager {
     transition: AgentTransitionKind;
     goalEntries: GoalEntry[];
     constraints: AgentConstraint[];
-    constraintFacts: ConstraintFacts;
+    constraintFacts: ConstraintFacts | undefined;
     groundingSourceRequirement?: string;
     input: GoalManagerTransitionInput;
   }): Promise<GoalManagerResult> {
     const { goalEntries, constraints, constraintFacts, input } = args;
+    if (constraintFacts === undefined) {
+      return rejected("invalid_transition", "Active AgentConstraint identity is malformed.");
+    }
     const versionId = this.deps.createGoalSetVersionId();
     for (const entry of goalEntries) {
       if (entry.isNew) entry.goal.provenance.createdInVersion = versionId;

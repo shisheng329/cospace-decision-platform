@@ -55,10 +55,13 @@
 
 ## T7: UI projection（minimal）
 
-- [ ] Studio 决策助手面板：timeline 增加 goal transition 条目 + 一行当前目标摘要（D8）。
-- [ ] 「清空对话」只清 conversation projection，保留 GoalSet；新增「结束当前目标」显式 cancel 入口，文案区分（D7）。
-- [ ] 旧目标 Candidate 显示"基于旧目标生成"标记（D3 的 UI 侧）。
-- [ ] 组件测试：清理语义、目标摘要渲染、旧目标标记。
+- [x] T7-0 contract freeze（design.md §10 + spec.md Agent UI projection requirements + 本 task 契约）：冻结「清空对话 ≠ 结束目标 ≠ 拒绝 Candidate」与「Agent authoritative state → UI projection」方向，禁止反向权威。已完成（docs-only，不写 UI）。
+- [ ] 新增 `agent-core/agent-ui-projection.ts`：bounded `AgentUiProjection`（currentGoalSummary + goalTransitions），仅从 committed `AgentGoalSetVersion` / `transition_validated` 事实投影；可见 transition 只 `new/refine/cancel`，隐藏 `continue/system_revalidate`；current-goal summary project-agnostic（标签经 project/context label projection 解析，不硬编码 metric/region/displayCode）。配套 `tests/agent-ui-projection.test.ts`。
+- [ ] 修改 `features/studio/DecisionAssistantPanel.tsx` + `features/studio/decision-assistant-store.ts`：新增「结束当前目标 / End current goal」独立入口，经 `AgentTransitionProposal{transition:"cancel"}` → `GoalManager.applyTransition`；点击必须在当前 active AgentSession 内作为新 local Agent lifecycle turn 执行，host 分配 fresh authoritative `turnId` 成为 `sourceTurnId`，不得复用上一条 conversation turnId，UI/Zustand 不得编造 lifecycle identity。
+- [ ] 解耦「清空对话」与 Candidate：`clearConversation` 与 Clear 按钮不得再 reject Candidate / clear CandidatePlanningGate；清空只清 conversation/recovery/presentation state，保留 GoalSet/WorkingMemory/EventLog/Session/active Candidate。Clear 可用性来自窄只读 host projection（interpreting/planning/turn_pending/pending_replacement/replacement_stale → unavailable；turn_failed/planning_blocked 实现时审计 host 是否 live gate），不得为让 Clear 可用而清 gate。
+- [ ] 旧目标 Candidate 显示「基于旧目标生成」仅针对 canonical `different`；`aligned` 不提示，`unknown/unresolved` 用中性措辞且不得标为旧；标记仅 informational，不 disable review/acceptance、不 mutate Candidate/gate。组件测试 `tests/components/decision-assistant-panel.test.tsx`：清理语义、目标摘要渲染、旧目标标记、结束目标入口、Clear 不碰 Candidate。
+
+> T7 Stop conditions：若需改 Provider schema/prompt、给 AssistantDecisionResponse 加 lifecycle 字段、仅为 goal lifecycle 扩 DecisionAssistantTimelineEntry、让 Zustand own GoalManager/AgentSession/WorkingMemory/EventLog、建第二个 goal lifecycle store、改 CandidatePlanningGate 状态机 / Candidate acceptance authority / Repository 写语义、启动 T8、建 ACL、硬编码 project metric/region/reference，或当前 production host 无法提供 current AgentSession + fresh lifecycle turn identity + authoritative revision/fingerprint + current GoalSetVersion，STOP 并报 T7 host-integration blocker；不得在 Zustand 新建平行 GoalManager。
 
 ## T8: AgentRepositoryPort（in-memory adapter）
 

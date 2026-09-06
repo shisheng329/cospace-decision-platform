@@ -234,15 +234,97 @@ Accepting a Candidate and committing a formal revision SHALL trigger `system_rev
 - **THEN** the Agent triggers `system_revalidate` for the active GoalSet
 - **AND** Goal statuses are derived from authoritative metrics and coverage, not from acceptance alone
 
-### Requirement: Conversation clearing preserves Goals
+### Requirement: Conversation clearing preserves Agent state
 
-Clearing the conversation SHALL clear only the conversation projection. The GoalSet and WorkingMemory SHALL remain until an explicit cancel or reset lifecycle command. The UI SHALL distinguish clearing the conversation from ending the current goals.
+Clearing the conversation SHALL clear only the conversation/presentation/recovery state belonging to the assistant conversation projection. It SHALL NOT mutate GoalManager, change the current `AgentGoalSetVersion`, clear WorkingMemory or AgentEventLog, close AgentSession, reject/accept/replace Candidate, clear the CandidatePlanningGate, or mutate formal Layout. The same current GoalSetVersion and the same active Candidate SHALL remain intact and reviewable after clear. The UI SHALL distinguish clearing the conversation from ending the current goals.
 
 #### Scenario: The user clears the conversation
 
-- **WHEN** the user clears the conversation with an active GoalSet
-- **THEN** the GoalSet remains active
-- **AND** the timeline no longer shows the previous messages
+- **WHEN** the user clears the conversation with an active GoalSetVersion V, active Candidate C, and WorkingMemory M
+- **THEN** the conversation messages are removed
+- **AND** the current GoalSetVersion remains exactly V
+- **AND** WorkingMemory is unchanged
+- **AND** Candidate remains C with unchanged status
+- **AND** no Candidate accept/reject/replacement occurs
+
+#### Scenario: Clear is unavailable during an active operation
+
+- **WHEN** the assistant is interpreting/planning, or a CandidatePlanningGate operation is actively coordinating a replacement
+- **THEN** Clear Conversation is disabled/unavailable
+- **AND** no implicit request or gate cancellation occurs
+
+#### Scenario: Clear does not erase audit, memory, or session
+
+- **WHEN** the conversation is cleared
+- **THEN** AgentEventLog, WorkingMemory, AgentSession, and GoalSet authority remain intact
+- **AND** old chat messages are not repopulated from AgentEventLog
+
+### Requirement: Agent UI projection is bounded and authoritative
+
+The Agent UI projection SHALL be derived only from committed Agent state (the current `AgentGoalSetVersion` and `transition_validated` facts), never from Provider text, `retainedIntent`, user message text, `DecisionAssistantTimelineEntry`, or Candidate proposal text. It SHALL NOT become an Agent lifecycle state machine, and it SHALL NOT require widening the P2.4 `DecisionAssistantTimelineEntry` or Provider contract.
+
+The current-goal summary SHALL be project-agnostic: labels are resolved from the current supplied project/context label projection, and no project-specific metric ID, region ID, alias, or display code is hard-coded. `cancelled` and `superseded` goals SHALL be excluded; the summary is one line, bounded (for example first 3 labels plus `+N`), and never uses `sourceMeaning` or raw user text as the canonical summary.
+
+A visible goal-transition entry SHALL come only from a committed `AgentGoalSetVersion` / `transition_validated` fact, at most one per commit, and only for `new`, `refine`, or `cancel`. `continue` and `system_revalidate` SHALL remain audit facts and SHALL NOT be shown as user-facing goal-change entries. A rejected or clarification-required transition SHALL NOT be displayed as committed.
+
+#### Scenario: The current goal summary is authoritative and project-agnostic
+
+- **WHEN** a current GoalSetVersion exists
+- **THEN** the summary derives from that version and the current supplied label projection
+- **AND** it does not derive from Provider, user, or conversation text
+- **AND** no project-specific metric or region identifier is hard-coded
+
+#### Scenario: Visible goal transitions use committed facts
+
+- **WHEN** `new`, `refine`, or `cancel` is committed
+- **THEN** at most one bounded visible goal-transition entry is projected
+- **AND** `continue` and `system_revalidate` are not shown as user-facing goal-change entries
+
+#### Scenario: A rejected lifecycle change is not displayed as committed
+
+- **WHEN** the GoalManager rejects or requires clarification for a transition
+- **THEN** no validated goal-transition timeline item is shown
+- **AND** the current goal summary remains based on the last committed version
+
+### Requirement: Candidate goal provenance presentation uses the four canonical states
+
+Candidate goal provenance SHALL be presented only through the four canonical states `aligned`, `unresolved`, `unknown`, and `different`. `unknown` and `unresolved` SHALL NOT be labeled as an old-goal Candidate. The old-goal marker "基于旧目标生成 / Generated for previous goals" SHALL appear only for `different`; `aligned` SHALL show no warning. The marker is informational only and SHALL NOT reject, disable review or acceptance of, or mutate the Candidate or the CandidatePlanningGate.
+
+#### Scenario: A different Candidate is marked
+
+- **WHEN** the Candidate provenance state is `different`
+- **THEN** the UI shows "基于旧目标生成"
+- **AND** the Candidate is not presented as satisfying the latest Goals
+
+#### Scenario: An aligned Candidate is not marked
+
+- **WHEN** the provenance state is `aligned`
+- **THEN** no old-goal marker is shown
+
+#### Scenario: An unknown or unresolved Candidate is not mislabeled
+
+- **WHEN** the provenance state is `unknown` or `unresolved`
+- **THEN** the UI does not label it "基于旧目标生成"
+- **AND** any displayed provenance wording is neutral
+
+### Requirement: Ending current goals is an explicit lifecycle action
+
+Ending the current goals SHALL be a distinct UI action, not conversation clearing. It SHALL route through `AgentTransitionProposal { transition: "cancel" }` to `GoalManager.applyTransition`, producing a committed `AgentGoalSetVersion`; no Provider interpretation is required. The action SHALL execute as a NEW local Agent lifecycle turn within the current active AgentSession: the host allocates a fresh authoritative `turnId` that becomes `AgentTransitionProposal.sourceTurnId` and the committed `AgentGoalSetVersion.sourceTurnId`. The UI SHALL NOT reuse the previous conversation turnId and SHALL NOT fabricate authoritative lifecycle identity. It SHALL use the current authoritative revision/fingerprint baseline, preserve GoalSet history, and SHALL NOT mutate formal Layout, accept/reject Candidate, clear the CandidatePlanningGate, or delete AgentEventLog/AgentSession.
+
+#### Scenario: End current goal is deterministic
+
+- **WHEN** the user activates the explicit End Current Goal UI action
+- **THEN** no Provider lifecycle decision is required
+- **AND** the GoalManager receives a deterministic whole-goal cancel within a fresh local lifecycle turn
+- **AND** a successful commit creates a new AgentGoalSetVersion whose sourceTurnId is the fresh host-allocated turnId
+- **AND** formal Layout and Candidate are not mutated
+
+#### Scenario: End current goal does not reuse the previous turn identity
+
+- **WHEN** the End Current Goal action is triggered
+- **THEN** the cancel proposal and committed version use a fresh authoritative turnId
+- **AND** the previous conversation turnId is not reused
+- **AND** React/Zustand does not fabricate the lifecycle identity
 
 ### Requirement: Agent repository stores references only
 

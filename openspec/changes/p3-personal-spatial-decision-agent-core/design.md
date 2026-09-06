@@ -388,10 +388,146 @@ EventLog 永不包含：API key / secret / Prompt / Provider raw response / mode
 
 `loadSession / saveSession / loadGoalSet / saveGoalSet / loadMemory / saveMemory`。P3.1 提供 in-memory adapter；只保存业务对象**引用**（revisionId、fingerprint、candidateId、versionId），正式对象继续由 `LocalStorageDesignRepository` 管理。不得与之耦合实现。
 
-## 10. UI projection（D7 / D8）
+## 10. UI projection（T7 minimal，D7 / D8）
 
-- `Clear Conversation` 只清 conversation projection（复用现有 `clearConversation` 的会话清理），**保留 GoalSet 与 memory**。文案区分「清空对话」与「结束当前目标」；后者走显式 cancel/reset lifecycle command。
-- Goal UI 最小化：timeline 新增 goal transition 条目（如"目标已更新：南侧优化 · 绿化保持"）+ 面板头部一行当前目标摘要。不做独立 Goal 管理面板。
+T7 是纯 presentation/projection，不建立第二个 Agent 状态机、不把 GoalManager 所有权移入 Zustand、不改 Provider/Candidate 权威、不启动 T8 持久化。核心方向恒定：
+
+```text
+Agent authoritative state
+  → bounded UI projection
+  → Studio presentation
+```
+
+反向（UI/Zustand → Agent 权威）永远禁止。
+
+### 10.1 权威审计
+
+- **Goal 权威**：`AgentGoalSetVersion` / `GoalManager` 是唯一目标权威；当前目标摘要必须来自当前已提交 `AgentGoalSetVersion`。conversation 文本、`retainedIntent`、Provider 输出、timeline 消息文本、UI-local state 均不得成为当前目标权威。
+- **Whole-goal cancel 权威**：GoalManager 的确定性 `cancel` transition 是「结束当前目标」的唯一 authority；不得删除 GoalSet 状态、不得直接 `currentGoal: undefined`、不得清 conversation/WorkingMemory 冒充结束。
+- **Conversation 权威**：当前 `DecisionAssistantTimelineEntry` 是 P2.4 conversation projection；不得把 conversation 历史重定义为 Agent Goal 历史。
+- **Candidate 权威**：`CandidateLayout` / `CandidatePlanningGate` 仍是既有权威；T7 只展示 Candidate goal provenance。
+
+### 10.2 分离 Agent UI projection 与 P2.4 timeline
+
+T7 不得为加 goal-transition 类型而修改 `domain/decision-assistant.ts` 的 `DecisionAssistantTimelineEntry`。使用独立的 bounded Agent UI projection：
+
+```ts
+type AgentUiProjection = {
+  currentGoalSummary?: AgentCurrentGoalSummary;
+  goalTransitions: AgentGoalTransitionPresentation[];
+};
+```
+
+权威来源是 `AgentGoalSetVersion` / Agent events，不是 `DecisionAssistantTimelineEntry`。可视觉上与 assistant timeline 合并，但不建立第二个 goal 历史/状态机。
+
+### 10.3 当前目标摘要
+
+- 来源：当前已提交 `AgentGoalSetVersion` only；不得来自 last user message / Provider response / `retainedIntent` / Candidate proposal text / conversation history。
+- project-agnostic、一行、bounded、read-only；非独立 Goal 管理面板。
+- 语义身份继续来自 `AgentGoal.semanticKey`；不得硬编码 metric/region/displayCode/CoSpace 标签（green-ratio / west / south 等）。
+- presentation 标签必须从当前提供的 project/context label projection 解析；无法解析时可用 bounded generic 标识，但不得猜测语义标签。
+- 排除终态 `cancelled` / `superseded`；`suspended` / `satisfied` / `infeasible` 可 bounded 呈现。
+- header 摘要：primary non-terminal 优先，其次 secondary non-terminal；限制渲染标签数量（如 first 3 + "+N"）。
+- 不得把 `sourceMeaning` / 用户原文作为 canonical summary。
+
+### 10.4 Goal transition timeline projection
+
+- 可见 transition 条目只来自 committed `AgentGoalSetVersion` / `transition_validated` 事实；不得来自 `AgentTransitionProposal` 单独、Provider 文本、rejected transition、`clarification_required`。
+- 每次 committed 可见 transition 最多一条可见 UI item。
+- 可见用户语义 transition：`new` / `refine` / `cancel`。
+  - `new` → 「已设定目标：…」
+  - `refine` → 「目标已更新：…」
+  - `cancel` → 「当前目标已结束」或 bounded 剩余目标摘要
+- 不展示内部噪音 lifecycle：`continue` / `system_revalidate`（仍是 Agent/EventLog 事实，但不作为用户可见目标变更条目）。
+
+### 10.5 清空对话语义
+
+「清空对话」只清 conversation/presentation/recovery state，不得：
+
+- mutate GoalManager / 改变当前 `AgentGoalSetVersion`
+- 清 Agent WorkingMemory / AgentEventLog / close AgentSession
+- reject / accept / replace Candidate / 改变 Candidate status
+- 仅因清空聊天而清 Candidate
+- formal Layout mutation
+
+清空后：同一 `AgentGoalSetVersion` 仍为当前；同一 active Candidate 仍完整可审。
+
+> 当前实现存在耦合：`DecisionAssistantPanel.tsx` Clear 按钮与 `decision-assistant-store.clearConversation()` 会一并 reject Candidate / clear CandidatePlanningGate session。T7 implementation 必须移除该耦合。
+
+### 10.6 请求 / gate 活跃时清空
+
+- assistant interpreting/planning 或 CandidatePlanningGate 活跃协调 replacement 时，Clear Conversation disabled/unavailable；不得静默取消活跃请求/gate。
+- 请求取消仍走既有显式 cancel-request 流程；gate 取消仍走既有 host gate authority。
+- Clear 可用性必须来自窄的只读 host projection of `CandidatePlanningGate`：
+  - `interpreting` / `planning` → unavailable
+  - `turn_pending` → unavailable
+  - `pending_replacement` → unavailable
+  - `replacement_stale` → replacement 决定仍 host-owned 时 unavailable
+  - `turn_failed` / `planning_blocked`：T7 implementation 需审计 host 是否仍视为 live gate，再定 Clear 可用性。
+- T7 不得为了让 Clear 可用而 clear/mutate CandidatePlanningGate。
+
+### 10.7 清空对话与 Goal UI
+
+清空后：user/assistant 消息消失、recovery/presentation artifacts 可消失、当前 Goal summary 仍可见、Goal transition projection 仍可用（非 conversation 历史）、当前 `GoalSetVersion` 不变、WorkingMemory 不变、active Candidate 不变。不得从 AgentEventLog 回填旧聊天消息（EventLog 是 audit projection，不是 conversation 恢复源）。
+
+### 10.8 结束当前目标
+
+新增独立 UI action「结束当前目标 / End current goal」，与 Clear Conversation 不同：
+
+```text
+AgentTransitionProposal { transition: "cancel", ... }
+  → GoalManager.applyTransition(...)
+  → committed AgentGoalSetVersion
+```
+
+- 无需 Provider interpretation。
+- 点击必须作为**当前 active AgentSession 内的一次新 local Agent lifecycle turn** 执行：host 分配 fresh authoritative `turnId`，成为 `AgentTransitionProposal.sourceTurnId` 与 committed `AgentGoalSetVersion.sourceTurnId`。UI 不得复用上一条 conversation turnId；React/Zustand 不得自行编造权威 lifecycle identity。
+- 本地路径（复用 AgentTurnRouter fast path 或窄的 canonical lifecycle command）是实现细节，GoalManager 仍是 commit authority。
+- 必须使用当前 authoritative revision/fingerprint baseline；保留 GoalSet 历史；产生新 version。
+- 不得 mutate Layout / accept-reject Candidate / 作为副作用清 CandidatePlanningGate / 删 AgentEventLog / 删 AgentSession。
+- GoalManager 返回 rejected 或 clarification_required 时不得假装目标已结束。显式 whole-goal 按钮用确定性 whole-goal cancel path，不做 targeted ambiguous NLP。
+
+### 10.9 取消后 UI 状态
+
+成功 whole-goal cancel 后：所有先前 non-terminal goals 按既有 GoalManager 语义置 cancelled；current `GoalSetVersion` 为新 committed cancel version；若无非终端 current goals，header 显示「当前无进行中的目标 / No active goal」；可投影一条可见 cancel transition；conversation 不被自动清空（结束目标与清空对话独立）。
+
+### 10.10 Candidate goal provenance
+
+只认四态：`aligned / unresolved / unknown / different`。
+
+- `generatedAgainstGoalSetVersionId` absent → `unknown`
+- 有 `generatedAgainstGoalSetVersionId` 且当前无 resolvable GoalSetVersion → `unresolved`
+- `=== current.versionId` → `aligned`
+- `!== current.versionId`（当前有 version）→ `different`
+
+不得引入 `current / old / stale / historical` 作为 domain state（仅 human presentation 措辞）。
+
+### 10.11 旧目标 Candidate 标记
+
+- `different` → 「基于旧目标生成 / Generated for previous goals」
+- `aligned` → 不显示 old-goal 警告
+- `unknown` / `unresolved` → 不得标为「旧」；可选中性「目标来源无法确认 / Goal provenance unavailable」
+- T7 的 old-goal 标记只针对 canonical `different`；不得猜测。
+
+### 10.12 Candidate 标记仅 informational
+
+old-goal 标记不自动 reject / 不 disable review / 不 disable acceptance / 不 mutate Candidate / 不改 operation status / 不改 CandidatePlanningGate。既有 acceptance/revalidation authority 不变。`different` Candidate 不得因旧 proposal 仍优而伪装为满足最新 GoalSet。
+
+### 10.13 project-agnostic UI
+
+T7 production source 不得硬编码 green-ratio / spatial-efficiency / target-open-cell-ratio / west / south / A3 等 fixture/project 标识。Goal labels 经 generic project/context label resolution。T7 UI projection 必须对无关 metric/region 的 synthetic project 无需改源码即可工作。
+
+### 10.14 Host / Zustand 边界
+
+Zustand 可持有/渲染 bounded UI projection，但不得成为 AgentSession / GoalManager / AgentGoalSetVersion advancement / WorkingMemory invalidation / AgentEventLog 的 owner。不得在 decision-assistant store 里实例化平行 GoalManager state machine。host 向 UI 提供当前 authoritative Agent projection。若当前 production host 尚无能提供 current AgentSession / fresh lifecycle turn identity / authoritative revisionId-fingerprint / current GoalSetVersion 的 boundary，STOP 并报 T7 integration blocker；不得在 Zustand 里新建第二个 Agent runtime。窄 host adapter 可提议评审，但未批准前不实现。
+
+### 10.15 不扩大 Provider / domain 契约
+
+T7 不要求改 `AssistantDecisionResponse` / `DecisionAssistantTimelineEntry` / Provider prompt-schema / DeepSeek response contract。模型不负责 current-goal summary / goal transition 文本 / Candidate provenance 状态 / end-current-goal 授权（全部本地确定性）。
+
+### 10.16 T7 stop conditions
+
+T7 implementation 若需：改 Provider schema/prompt、给 AssistantDecisionResponse 加 Agent lifecycle 字段、仅为 goal lifecycle 扩 DecisionAssistantTimelineEntry、让 Zustand own GoalManager/AgentSession/WorkingMemory/EventLog、建第二个 goal lifecycle store、改 CandidatePlanningGate 状态机、改 Candidate acceptance authority、改 Repository 写语义、启动 T8、建 ACL/permissions、硬编码 project metric/region/reference、仅为 UI 方便改 GoalManager 语义 —— STOP 并报 blocker。
 
 ## 11. 与 P2.4 模块的依赖图（P2.4 → P3 复用边界）
 

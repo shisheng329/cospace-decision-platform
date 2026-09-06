@@ -12,6 +12,15 @@ import {
   type ResolvedReference
 } from "./agent-tools";
 import {
+  AgentActionPolicy,
+  scopeEquals,
+  type AgentActionScope,
+  type AgentCandidateGateProjection,
+  type AgentDestructiveConfirmationContext,
+  type AgentPolicyAction
+} from "./agent-action-policy";
+import { AgentEventLog } from "./agent-event-log";
+import {
   runtimeError,
   classifyRuntimeError,
   type DecisionAssistantRuntimeError
@@ -76,6 +85,8 @@ export type AgentOperationCoordinatorDeps = {
   contextSource: AgentProjectContextSource;
   planner: DeterministicDecisionPlanner;
   registry: AgentToolRegistry;
+  policy: AgentActionPolicy;
+  eventLog: AgentEventLog;
   candidateSource?: (candidateId: string, scope: AgentProjectScope) => Promise<CandidateLayout | undefined>;
   now?: () => string;
 };
@@ -94,6 +105,8 @@ export type AgentOperationInput = {
   candidateId?: string;
   memory?: WorkingMemoryStore;
   onOperation?: (operation: AgentOperation) => void;
+  destructiveConfirmation?: AgentDestructiveConfirmationContext;
+  candidateGate?: AgentCandidateGateProjection;
 };
 
 export type AgentOperationResult = {
@@ -119,6 +132,15 @@ function assertNotStale(input: { baseline: AgentTurnRouteIdentity; getCurrentIde
   if (!sameIdentity(input.baseline, input.getCurrentIdentity())) {
     throw runtimeError("stale", "stale_context", { requestId: input.baseline.requestId, turnId: input.baseline.turnId });
   }
+}
+
+function scopeFromIdentity(identity: AgentTurnRouteIdentity): AgentActionScope {
+  return {
+    sessionId: identity.sessionId,
+    actorId: identity.actorId,
+    projectId: identity.projectId,
+    designId: identity.designId
+  };
 }
 
 function boundedIntentProjection(intent: DecisionIntent): Record<string, unknown> {
@@ -183,6 +205,7 @@ export class AgentOperationCoordinator {
     };
     this.operations.push(operation);
     input.onOperation?.(operation);
+    this.deps.eventLog.recordOperation(input.scope, operation, input.baseline.requestId);
   }
 
   /**
@@ -241,8 +264,45 @@ export class AgentOperationCoordinator {
     this.ordinal = 0;
     assertNotStale(input);
 
+    const baselineScope = scopeFromIdentity(input.baseline);
+    if (!scopeEquals(input.scope, baselineScope) || !scopeEquals(baselineScope, this.deps.policy.verifiedScope)) {
+      return { pipeline: input.pipeline, toolSequence: [], operations: [], outcome: { status: "blocked", reason: "scope_mismatch" } };
+    }
+
+    const policyOutcome = this.evaluatePolicy(input);
+    if (policyOutcome) return policyOutcome;
+
     const result = await this.dispatch(input);
     return { ...result, operations: [...this.operations] };
+  }
+
+  private evaluatePolicy(input: AgentOperationInput): AgentOperationResult | undefined {
+    if (input.pipeline === "none") return undefined;
+
+    const action: AgentPolicyAction =
+      input.pipeline === "planning"
+        ? { kind: "planning", intent: input.intent }
+        : input.pipeline === "feasibility"
+          ? { kind: "advisory", intent: input.intent }
+          : { kind: "advisory" };
+
+    const result = this.deps.policy.evaluate({
+      scope: input.scope,
+      action,
+      destructiveConfirmation: input.destructiveConfirmation,
+      candidateGate: input.candidateGate
+    });
+
+    switch (result.decision) {
+      case "allow":
+        return undefined;
+      case "blocked":
+        return { pipeline: input.pipeline, toolSequence: [], operations: [], outcome: { status: "blocked", reason: result.reason } };
+      case "requires_confirmation":
+      case "defer_to_host_gate":
+        this.deps.eventLog.recordDomainOutcome(input.scope, result.reason, input.baseline.turnId, input.baseline.requestId);
+        return { pipeline: input.pipeline, toolSequence: [], operations: [], outcome: { status: result.decision, reason: result.reason } };
+    }
   }
 
   private async dispatch(input: AgentOperationInput): Promise<Omit<AgentOperationResult, "operations">> {

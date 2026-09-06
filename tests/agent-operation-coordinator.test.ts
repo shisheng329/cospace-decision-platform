@@ -1,12 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { DecisionProposal } from "@/domain/decision";
-import type { DecisionIntent } from "@/domain/decision-assistant";
+import type { DecisionIntent, DestructiveIntentState } from "@/domain/decision-assistant";
 import type { AgentTurnRouteIdentity } from "@/engines/decision-engine/agent-core/agent-turn-router";
 import {
   AgentOperationCoordinator,
   selectAgentPipeline,
   type AgentPipelineKind
 } from "@/engines/decision-engine/agent-core/agent-operation-coordinator";
+import {
+  AgentActionPolicy,
+  type AgentActionScope,
+  type AgentCandidateGateProjection,
+  type AgentDestructiveConfirmationContext
+} from "@/engines/decision-engine/agent-core/agent-action-policy";
+import { AgentEventLog } from "@/engines/decision-engine/agent-core/agent-event-log";
 import {
   AgentToolRegistry,
   snapshotFromBundle,
@@ -23,6 +30,68 @@ const scope: AgentProjectScope = {
   projectId: "project-1",
   designId: "design-1"
 };
+
+function verifiedScope(overrides: Partial<AgentActionScope> = {}): AgentActionScope {
+  return { ...scope, ...overrides };
+}
+
+function makePolicy(s: AgentActionScope = verifiedScope()): AgentActionPolicy {
+  return new AgentActionPolicy(s);
+}
+
+function makeEventLog(s: AgentActionScope = verifiedScope()): AgentEventLog {
+  return new AgentEventLog({ scope: s, now: () => "2026-01-01T00:00:00.000Z" });
+}
+
+function removeIntent(targets: string[]): DecisionIntent {
+  return {
+    mode: "remove",
+    goals: [],
+    regionIds: [],
+    referencedDisplayCodes: targets,
+    protectedDisplayCodes: [],
+    forbiddenOperations: [],
+    preferredOperations: [],
+    spaceUnitReferences: []
+  };
+}
+
+function confirmedRemoveState(target: string): DestructiveIntentState {
+  return {
+    operation: "remove",
+    sourceUserTurnId: "turn-1",
+    sourceUserMessage: "remove",
+    targetPendingConfirmation: false,
+    confirmedTargetCode: target,
+    confirmedByUserTurnId: "turn-1"
+  };
+}
+
+function removeConfirmation(
+  s: AgentActionScope = verifiedScope(),
+  state: DestructiveIntentState = confirmedRemoveState("A3")
+): AgentDestructiveConfirmationContext {
+  return { scope: s, state };
+}
+
+function gate(overrides: Partial<AgentCandidateGateProjection> = {}): AgentCandidateGateProjection {
+  return {
+    activeCandidateId: undefined,
+    mutationBlocked: false,
+    planningAuthorizedByHostGate: false,
+    ...overrides
+  };
+}
+
+function spyPlanner() {
+  const generate = vi.fn(async () => ({
+    proposalId: "proposal-1",
+    projectId: "project-1",
+    summary: "bounded proposal summary",
+    operations: []
+  }) as unknown as DecisionProposal);
+  return { generate, planner: { generate } as unknown as DeterministicDecisionPlanner };
+}
 
 function baseline(overrides: Partial<AgentTurnRouteIdentity> = {}): AgentTurnRouteIdentity {
   return {
@@ -105,7 +174,9 @@ describe("AgentOperationCoordinator", () => {
     const coordinator = new AgentOperationCoordinator({
       contextSource: contextSource(),
       planner: stubPlanner(),
-      registry: new AgentToolRegistry()
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(),
+      eventLog: makeEventLog()
     });
     const result = await coordinator.execute({
       pipeline: "capabilities",
@@ -140,7 +211,9 @@ describe("AgentOperationCoordinator", () => {
     const coordinator = new AgentOperationCoordinator({
       contextSource: contextSource(analyzeOnlyContext),
       planner: stubPlanner(),
-      registry: new AgentToolRegistry()
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(),
+      eventLog: makeEventLog()
     });
     const intent: DecisionIntent = { ...optimizeIntent(), goals: [{ metricId: "heritage-quality", direction: "increase", priority: "primary" }] };
     const result = await coordinator.execute({
@@ -161,7 +234,9 @@ describe("AgentOperationCoordinator", () => {
     const coordinator = new AgentOperationCoordinator({
       contextSource: contextSource(context),
       planner: stubPlanner(),
-      registry: new AgentToolRegistry()
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(),
+      eventLog: makeEventLog()
     });
     const result = await coordinator.execute({
       pipeline: "planning",
@@ -181,7 +256,9 @@ describe("AgentOperationCoordinator", () => {
     const coordinator = new AgentOperationCoordinator({
       contextSource: contextSource(),
       planner: stubPlanner(),
-      registry: new AgentToolRegistry()
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(),
+      eventLog: makeEventLog()
     });
     const result = await coordinator.execute({
       pipeline: "planning",
@@ -206,7 +283,9 @@ describe("AgentOperationCoordinator", () => {
     const coordinator = new AgentOperationCoordinator({
       contextSource: contextSource(),
       planner: stubPlanner(),
-      registry: new AgentToolRegistry()
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(),
+      eventLog: makeEventLog()
     });
     const result = await coordinator.execute({
       pipeline: "planning",
@@ -233,7 +312,9 @@ describe("AgentOperationCoordinator", () => {
         }
       },
       planner: stubPlanner(),
-      registry: new AgentToolRegistry()
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(),
+      eventLog: makeEventLog()
     });
     await expect(coordinator.execute({
       pipeline: "capabilities",
@@ -259,7 +340,9 @@ describe("AgentOperationCoordinator", () => {
         }
       },
       planner: stubPlanner(),
-      registry: new AgentToolRegistry()
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(),
+      eventLog: makeEventLog()
     });
     await expect(coordinator.execute({
       pipeline: "analysis",
@@ -277,7 +360,9 @@ describe("AgentOperationCoordinator", () => {
     const coordinator = new AgentOperationCoordinator({
       contextSource: contextSource(),
       planner: stubPlanner(),
-      registry: new AgentToolRegistry()
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(),
+      eventLog: makeEventLog()
     });
     await coordinator.execute({
       pipeline: "planning",
@@ -301,7 +386,9 @@ describe("AgentOperationCoordinator", () => {
     const coordinator = new AgentOperationCoordinator({
       contextSource: contextSource(),
       planner: stubPlanner(),
-      registry: new AgentToolRegistry()
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(),
+      eventLog: makeEventLog()
     });
     await coordinator.execute({
       pipeline: "planning", scope, signal: new AbortController().signal,
@@ -317,6 +404,8 @@ describe("AgentOperationCoordinator", () => {
       contextSource: contextSource(),
       planner: stubPlanner(),
       registry: new AgentToolRegistry(),
+      policy: makePolicy(),
+      eventLog: makeEventLog(),
       candidateSource: async () => undefined
     });
     const result = await coordinator.execute({
@@ -328,5 +417,272 @@ describe("AgentOperationCoordinator", () => {
       candidateId: "missing"
     });
     expect((result.outcome as { status: string }).status).toBe("candidate_not_found");
+  });
+
+  it("blocks unconfirmed remove without invoking planner", async () => {
+    const { generate, planner } = spyPlanner();
+    const memory = new WorkingMemoryStore(defaultWorkingMemoryDeps("session-1"));
+    const coordinator = new AgentOperationCoordinator({
+      contextSource: contextSource(),
+      planner,
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(),
+      eventLog: makeEventLog()
+    });
+    const result = await coordinator.execute({
+      pipeline: "planning",
+      scope,
+      signal: new AbortController().signal,
+      baseline: baseline(),
+      getCurrentIdentity: () => baseline(),
+      intent: removeIntent(["A3"]),
+      sourceRequirement: "remove A3",
+      memory
+    });
+    expect(result.toolSequence).toEqual([]);
+    expect(result.operations).toEqual([]);
+    expect((result.outcome as { status: string }).status).toBe("requires_confirmation");
+    expect(generate).not.toHaveBeenCalled();
+    expect(memory.list()).toHaveLength(0);
+  });
+
+  it("allows a matching confirmed remove to proceed to planning", async () => {
+    const { generate, planner } = spyPlanner();
+    const coordinator = new AgentOperationCoordinator({
+      contextSource: contextSource(),
+      planner,
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(),
+      eventLog: makeEventLog()
+    });
+    const result = await coordinator.execute({
+      pipeline: "planning",
+      scope,
+      signal: new AbortController().signal,
+      baseline: baseline(),
+      getCurrentIdentity: () => baseline(),
+      intent: removeIntent(["A3"]),
+      sourceRequirement: "remove A3",
+      destructiveConfirmation: removeConfirmation()
+    });
+    expect(result.toolSequence).toEqual(["getCurrentProjectContext", "checkPlanningFeasibility", "requestCandidatePlan"]);
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it("defers planning with an active Candidate unless the host gate authorizes", async () => {
+    const { generate, planner } = spyPlanner();
+    const coordinator = new AgentOperationCoordinator({
+      contextSource: contextSource(),
+      planner,
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(),
+      eventLog: makeEventLog()
+    });
+    const result = await coordinator.execute({
+      pipeline: "planning",
+      scope,
+      signal: new AbortController().signal,
+      baseline: baseline(),
+      getCurrentIdentity: () => baseline(),
+      intent: optimizeIntent(),
+      sourceRequirement: "优化",
+      candidateGate: gate({ activeCandidateId: "candidate-1", planningAuthorizedByHostGate: false })
+    });
+    expect((result.outcome as { status: string }).status).toBe("defer_to_host_gate");
+    expect(result.toolSequence).toEqual([]);
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it("allows analysis while an active Candidate exists", async () => {
+    const coordinator = new AgentOperationCoordinator({
+      contextSource: contextSource(),
+      planner: stubPlanner(),
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(),
+      eventLog: makeEventLog()
+    });
+    const result = await coordinator.execute({
+      pipeline: "analysis",
+      scope,
+      signal: new AbortController().signal,
+      baseline: baseline(),
+      getCurrentIdentity: () => baseline(),
+      candidateGate: gate({ activeCandidateId: "candidate-1", mutationBlocked: true })
+    });
+    expect(result.toolSequence).toEqual(["getCurrentProjectContext", "analyzeCurrentScheme"]);
+  });
+
+  it("blocks scope mismatch without snapshot, planner, memory, operation, or event", async () => {
+    const { generate, planner } = spyPlanner();
+    const memory = new WorkingMemoryStore(defaultWorkingMemoryDeps("session-1"));
+    const eventLog = makeEventLog();
+    const coordinator = new AgentOperationCoordinator({
+      contextSource: contextSource(),
+      planner,
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(verifiedScope({ actorId: "actor-other" })),
+      eventLog
+    });
+    const result = await coordinator.execute({
+      pipeline: "planning",
+      scope,
+      signal: new AbortController().signal,
+      baseline: baseline(),
+      getCurrentIdentity: () => baseline(),
+      intent: optimizeIntent(),
+      sourceRequirement: "优化",
+      memory
+    });
+    expect((result.outcome as { status: string }).status).toBe("blocked");
+    expect(result.toolSequence).toEqual([]);
+    expect(result.operations).toEqual([]);
+    expect(generate).not.toHaveBeenCalled();
+    expect(memory.list()).toHaveLength(0);
+    expect(eventLog.list()).toHaveLength(0);
+  });
+
+  it("blocks when input.scope matches policy but baseline identity differs", async () => {
+    const { generate, planner } = spyPlanner();
+    const eventLog = makeEventLog();
+    const coordinator = new AgentOperationCoordinator({
+      contextSource: contextSource(),
+      planner,
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(verifiedScope()),
+      eventLog
+    });
+    const result = await coordinator.execute({
+      pipeline: "planning",
+      scope,
+      signal: new AbortController().signal,
+      baseline: baseline({ actorId: "actor-other" }),
+      getCurrentIdentity: () => baseline({ actorId: "actor-other" }),
+      intent: optimizeIntent(),
+      sourceRequirement: "优化"
+    });
+    expect((result.outcome as { status: string }).status).toBe("blocked");
+    expect(generate).not.toHaveBeenCalled();
+    expect(eventLog.list()).toHaveLength(0);
+  });
+
+  it("records confirmation_required as a bounded domain_outcome event", async () => {
+    const eventLog = makeEventLog();
+    const coordinator = new AgentOperationCoordinator({
+      contextSource: contextSource(),
+      planner: stubPlanner(),
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(),
+      eventLog
+    });
+    const result = await coordinator.execute({
+      pipeline: "planning",
+      scope,
+      signal: new AbortController().signal,
+      baseline: baseline(),
+      getCurrentIdentity: () => baseline(),
+      intent: removeIntent(["A3"]),
+      sourceRequirement: "remove A3"
+    });
+    expect((result.outcome as { status: string }).status).toBe("requires_confirmation");
+    const events = eventLog.list();
+    expect(events).toHaveLength(1);
+    expect(events[0].eventType).toBe("domain_outcome");
+    expect((events[0] as { outcomeCode: string }).outcomeCode).toBe("confirmation_required");
+  });
+
+  it("records candidate_gate_required as a bounded domain_outcome event", async () => {
+    const eventLog = makeEventLog();
+    const coordinator = new AgentOperationCoordinator({
+      contextSource: contextSource(),
+      planner: stubPlanner(),
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(),
+      eventLog
+    });
+    const result = await coordinator.execute({
+      pipeline: "planning",
+      scope,
+      signal: new AbortController().signal,
+      baseline: baseline(),
+      getCurrentIdentity: () => baseline(),
+      intent: optimizeIntent(),
+      sourceRequirement: "优化",
+      candidateGate: gate({ activeCandidateId: "candidate-1" })
+    });
+    expect((result.outcome as { status: string }).status).toBe("defer_to_host_gate");
+    const events = eventLog.list();
+    expect(events).toHaveLength(1);
+    expect(events[0].eventType).toBe("domain_outcome");
+    expect((events[0] as { outcomeCode: string }).outcomeCode).toBe("candidate_gate_required");
+  });
+
+  it("projects each invoked tool as exactly one tool_invoked event", async () => {
+    const eventLog = makeEventLog();
+    const coordinator = new AgentOperationCoordinator({
+      contextSource: contextSource(),
+      planner: stubPlanner(),
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(),
+      eventLog
+    });
+    await coordinator.execute({
+      pipeline: "planning",
+      scope,
+      signal: new AbortController().signal,
+      baseline: baseline(),
+      getCurrentIdentity: () => baseline(),
+      intent: optimizeIntent(),
+      sourceRequirement: "优化西侧"
+    });
+    const events = eventLog.list();
+    expect(events.map((event) => event.eventType)).toEqual(["tool_invoked", "tool_invoked", "tool_invoked"]);
+    expect(events.every((event) => event.eventType === "tool_invoked")).toBe(true);
+  });
+
+  it("projects a runtime failure as tool_invoked plus runtime_failure and still rethrows", async () => {
+    const eventLog = makeEventLog();
+    const coordinator = new AgentOperationCoordinator({
+      contextSource: {
+        getCurrentSnapshot: async () => {
+          throw new Error("DECISION_FINGERPRINT_NON_FINITE_NUMBER:boom");
+        }
+      },
+      planner: stubPlanner(),
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(),
+      eventLog
+    });
+    await expect(coordinator.execute({
+      pipeline: "capabilities",
+      scope,
+      signal: new AbortController().signal,
+      baseline: baseline(),
+      getCurrentIdentity: () => baseline()
+    })).rejects.toMatchObject({ stage: "fingerprint" });
+    const events = eventLog.list();
+    expect(events.map((event) => event.eventType)).toEqual(["tool_invoked", "runtime_failure"]);
+  });
+
+  it("still delivers each operation through onOperation exactly once", async () => {
+    const recorded: string[] = [];
+    const coordinator = new AgentOperationCoordinator({
+      contextSource: contextSource(),
+      planner: stubPlanner(),
+      registry: new AgentToolRegistry(),
+      policy: makePolicy(),
+      eventLog: makeEventLog()
+    });
+    const result = await coordinator.execute({
+      pipeline: "planning",
+      scope,
+      signal: new AbortController().signal,
+      baseline: baseline(),
+      getCurrentIdentity: () => baseline(),
+      intent: optimizeIntent(),
+      sourceRequirement: "优化西侧",
+      onOperation: (operation) => recorded.push(operation.toolName)
+    });
+    expect(recorded).toEqual(["getCurrentProjectContext", "checkPlanningFeasibility", "requestCandidatePlan"]);
+    expect(recorded).toEqual(result.operations.map((operation) => operation.toolName));
   });
 });

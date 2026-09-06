@@ -147,6 +147,55 @@ describe("AgentTurnRouter local fast path", () => {
     expect(result.transitionProposal).toBeUndefined();
     expect(spy.called()).toBe(0);
   });
+
+  it("proposes cancel for a metric-specific cancellation without generic lifecycle markers", async () => {
+    const spy = spyInterpreter(clarificationResponse());
+    const router = new AgentTurnRouter(spy.interpreter);
+    const base = assistantRequestFixture();
+    const request = assistantRequestFixture({
+      message: "取消 evacuation-index",
+      semanticContext: {
+        ...base.semanticContext,
+        metricCatalog: [
+          ...base.semanticContext.metricCatalog,
+          {
+            metricId: "evacuation-index",
+            label: "疏散效率",
+            aliases: ["疏散效率", "evacuation-index"],
+            valueBasis: "raw",
+            objectiveKind: "maximize",
+            planningSupport: "actionable",
+            verifiedDefinition: "疏散效率。",
+            verifiedCalculationBasis: "按疏散路径计算。",
+            precisionBoundary: "确定性估计。",
+            definitionEvidenceId: "ev_def_evac"
+          }
+        ]
+      }
+    });
+    const result = await router.route({
+      session: makeSession(),
+      assistantRequest: request,
+      signal: new AbortController().signal,
+      currentGoalSetVersion: makeGoalSetVersion(),
+      getCurrentIdentity: () => currentIdentity(makeSession(), request)
+    });
+    expect(result.transitionProposal?.transition).toBe("cancel");
+  });
+
+  it("does not fabricate a metric-specific cancel for an unknown metric", async () => {
+    const spy = spyInterpreter(clarificationResponse());
+    const router = new AgentTurnRouter(spy.interpreter);
+    const request = assistantRequestFixture({ message: "取消 totally-unknown-metric" });
+    const result = await router.route({
+      session: makeSession(),
+      assistantRequest: request,
+      signal: new AbortController().signal,
+      currentGoalSetVersion: makeGoalSetVersion(),
+      getCurrentIdentity: () => currentIdentity(makeSession(), request)
+    });
+    expect(result.transitionProposal).toBeUndefined();
+  });
 });
 
 describe("AgentTurnRouter transition derivation", () => {

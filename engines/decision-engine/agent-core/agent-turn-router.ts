@@ -97,13 +97,20 @@ function normalized(value: string): string {
 }
 
 const exactCancelPattern = /^(取消|算了|不用了|停止|cancel|stop|never mind)[。.!！]?$/i;
-const specificCancelPattern = /(取消|放弃|不做|不用|停止|算了).*(目标|绿化|方案|计划)/;
+const specificCancelPattern = /(取消|放弃|不做|不用|停止|算了).*(目标|方案|计划)/;
 const bareContinuePattern = /^(继续|接着|continue)([。.!！])?$/i;
 const explicitNewGoalPattern = /(新目标|换(一)?个目标|重新开始一个目标|开始一个新目标|startanewgoal|startnewgoal)/i;
 
-function isCancelLifecycle(message: string): boolean {
+function isCancelLifecycle(message: string, metricAliases: readonly string[]): boolean {
   if (exactCancelPattern.test(message.trim())) return true;
-  return specificCancelPattern.test(normalized(message));
+  if (specificCancelPattern.test(normalized(message))) return true;
+  const normalizedMessage = normalized(message);
+  // Metric-specific cancel requires a strong, unambiguous cancel verb. The
+  // ambiguous markers 不用/不做 are intentionally excluded here because they
+  // collide with suspension language ("先不用管"), which must remain refine.
+  const hasCancelVerb = /取消|放弃|停止|算了|cancel|stop/.test(normalizedMessage);
+  if (!hasCancelVerb) return false;
+  return metricAliases.some((alias) => alias.length >= 2 && normalizedMessage.includes(alias));
 }
 
 function isContinueLifecycle(message: string): boolean {
@@ -132,6 +139,7 @@ export type AgentTransitionDerivationInput = {
   response: AssistantDecisionResponse;
   turnIntent?: AssistantTurnIntent;
   hasActiveGoalSet: boolean;
+  metricAliases?: readonly string[];
   sourceTurnId: string;
   baselineRevisionId: string;
   baselineFingerprint: string;
@@ -145,9 +153,9 @@ export type AgentTransitionDerivationInput = {
 export function deriveAgentTransitionProposal(
   input: AgentTransitionDerivationInput
 ): AgentTransitionProposal | undefined {
-  const { message, response, turnIntent, hasActiveGoalSet, sourceTurnId, baselineRevisionId, baselineFingerprint } = input;
+  const { message, response, turnIntent, hasActiveGoalSet, metricAliases, sourceTurnId, baselineRevisionId, baselineFingerprint } = input;
 
-  if (isCancelLifecycle(message) || turnIntent === "cancellation") {
+  if (isCancelLifecycle(message, metricAliases ?? []) || turnIntent === "cancellation") {
     if (!hasActiveGoalSet) return undefined;
     return makeProposal("cancel", sourceTurnId, baselineRevisionId, baselineFingerprint);
   }
@@ -205,11 +213,13 @@ export class AgentTurnRouter {
       throw new AgentTurnStaleError("identity");
     }
 
+    const metricAliases = assistantRequest.semanticContext.metricCatalog.flatMap((metric) => [metric.metricId, metric.label, ...metric.aliases]);
     const transitionProposal = deriveAgentTransitionProposal({
       message: assistantRequest.message,
       response,
       turnIntent,
       hasActiveGoalSet: Boolean(currentGoalSetVersion),
+      metricAliases,
       sourceTurnId: assistantRequest.turnId,
       baselineRevisionId: assistantRequest.workingRevisionId,
       baselineFingerprint: assistantRequest.contextFingerprint

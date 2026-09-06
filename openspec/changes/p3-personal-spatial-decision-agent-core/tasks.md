@@ -46,9 +46,12 @@
 
 ## T6: AgentActionPolicy + AgentEventLog
 
-- [ ] `agent-core/agent-action-policy.ts`：actor 来源 `LocalStorageDesignActorRepository`；权限来自 platform policy；destructive remove 复用 session-only 确认；Active Candidate 冲突复用 `CandidatePlanningGate`。
-- [ ] `agent-core/agent-event-log.ts`：安全事件投影（session/transition/tool/domain_outcome/candidate_provenance/runtime_failure）；不记录敏感字段。
-- [ ] 测试：事件字段白名单、gate 复用不破坏 Candidate 状态机。
+- [ ] `agent-core/agent-action-policy.ts`：接受 host 认证的 `AgentActionScope`（不直接 import LocalStorage/Repository）；权限来自 platform policy；destructive remove 复用 `DestructiveIntentState` 并把确认绑定到 verified session scope；Active Candidate 冲突复用 `CandidatePlanningGate`（只读窄投影）；结果语义 `allow/requires_confirmation/blocked/defer_to_host_gate`。
+- [ ] `agent-core/agent-event-log.ts`：session-only/in-memory、actor-private、append-only 事件投影；事件类型闭集（session_opened/session_closed/transition_proposed/transition_validated/tool_invoked/domain_outcome/candidate_provenance/runtime_failure）；按 §9.9 来源映射；按 §9.10 绑定 scope 与确定性 `eventId`；`AgentOperation → tool_invoked/runtime_failure`，不再二次 instrument 工具。
+- [ ] 测试：事件字段白名单/隐私、scope mismatch 拒绝、`AgentOperation` 到 event 投影、policy 四态、破坏性确认 scope 绑定、CandidatePlanningGate 只读复用不破坏状态机。
+- [ ] 允许仅在必要时窄改 `agent-operation-coordinator.ts` / `tests/agent-operation-coordinator.test.ts` 以经既有 `onOperation` 边界接入 ActionPolicy/EventLog；不改 `domain/agent-core.ts` 除非发现真实 blocker。
+
+> T6 Stop conditions：若需要发明 app 级编辑权限 / 角色授权语义 / 改 `DesignPermissions` 加字段 / 改 `CandidatePlanningGate` 状态机 / 改破坏性确认契约 / 改 Provider schema / 改 Repository 写权威 / 启动 T7-T8 / durable EventLog 持久化，停止并报 blocker。
 
 ## T7: UI projection（minimal）
 

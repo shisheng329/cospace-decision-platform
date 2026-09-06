@@ -297,11 +297,96 @@ type CapabilitySupport = "supported" | "unsupported" | "unknown";
 
 因此 T5 implementation 允许**窄范围**修改 `agent-turn-router.ts` 与其测试 `tests/agent-turn-router.test.ts`，除新增 T5 文件外。
 
-## 9. AgentActionPolicy / AgentEventLog / AgentRepositoryPort
+## 9. AgentActionPolicy / AgentEventLog（T6 权威与审计契约）
 
-- **AgentActionPolicy**：actor 来自 `LocalStorageDesignActorRepository`；权限来自 platform policy，永不由 LLM 决定；destructive remove 复用 session-only 确认 provenance；Active Candidate 冲突复用 `CandidatePlanningGate`。
-- **AgentEventLog**：session 内安全事件投影——`session_opened/closed`、`transition_proposed/validated`、`tool_invoked`（工具名 + 结果摘要）、`domain_outcome`、`candidate_provenance`、`runtime_failure`。不记录密钥、Prompt、模型原文。
-- **AgentRepositoryPort**：`loadSession / saveSession / loadGoalSet / saveGoalSet / loadMemory / saveMemory`。P3.1 提供 in-memory adapter；只保存业务对象**引用**（revisionId、fingerprint、candidateId、versionId），正式对象继续由 `LocalStorageDesignRepository` 管理。不得与之耦合实现。
+T6 只建立「未来可扩展」的安全边界，不实现完整协作权限系统、不引入角色 ACL。核心不变式：**LLM 决定语言，不决定 authority**。
+
+### 9.1 权威审计（以 `7224c7a` 代码为准）
+
+| 权威 | 现状 | T6 定性 |
+| --- | --- | --- |
+| `LocalStorageDesignActorRepository.getCurrentActor()` | 返回 `DesignActor{ id, kind, manageProjectIds? }` | **当前本地宿主 actor 权威**；经 host 认证的 actor/scope 投影接入 policy，**不作为 Agent Core 直接存储依赖** |
+| `getDesignPermissions()` / `canDelete`（`design-permissions.ts`） | `DesignPermissions = { canDelete }`，只决定「删除整个 Design」 | **Design deletion 的正式权限权威**；但 Design deletion 不属于当前 T6 Agent action surface |
+| `Design.role?: ParticipantRole` | `"student"\|"designer"\|"manager"\|"public"\|"other"` | **NOT authorization authority**，不映射为 Agent 权限 |
+| `updateDestructiveIntentState` / `hasConfirmedDestructiveIntent`（`conversation-policy.ts`） | target-specific remove 确认 | **reuse**：继续作 target-confirmation authority |
+| `CandidatePlanningGate` + `candidateMutationBlocked`（`candidate-planning-gate.ts`） | 五 phase 状态机 + lease/generation | **defer_to_host_gate**：policy 只读窄投影，不拥有/移动状态机 |
+| `AgentOperation` / `onOperation`（coordinator） | T5 已产出 operation + runtime_failure 投影 | **reuse**：EventLog 不再二次 instrument 11 个工具 |
+| `AgentOperation`/`AgentSession`/`AgentTurn`（`domain/agent-core.ts`） | 已冻结 | **不改 domain** |
+
+### 9.2 actor 权威分层
+
+`LocalStorageDesignActorRepository.getCurrentActor()` 是当前本地宿主的 actor 权威，但 `AgentActionPolicy` 不得直接 `import` 该 Repository 或读取 LocalStorage。正确分层是：
+
+```text
+当前本地宿主 LocalStorageDesignActorRepository
+  ↓ getCurrentActor() 认证
+verified actor/scope projection
+  ↓
+AgentActionPolicy
+```
+
+Policy 接受已由 host 认证的 `AgentActionScope { sessionId, actorId, projectId, designId? }`；actor/session/project/design scope mismatch 必须确定性 `blocked`。未来 authenticated/collaborative actor source 可替换本地宿主而不改 policy 语义。
+
+### 9.3 权限边界
+
+`getDesignPermissions()`/`canDelete` 是「删除整个 Design」的正式权限权威，但 Design deletion 不在当前 T6 Agent action surface。`canDelete` 不得泛化为 `canEdit / canPlan / canUseAgent / canAcceptCandidate`；T6 不得发明 Agent `delete_design` action；`ParticipantRole` 不是 ACL。
+
+### 9.4 advisory vs formal mutation
+
+- **advisory / non-mutating**（读 facts、analyze、resolve reference、generate proposal、explain Candidate）不产生正式 Design mutation。
+- **formal mutation**（accept Candidate、replace active Candidate、commit revision、delete formal state）仍由既有 host/repository/Candidate gate 控制。
+- Policy 对 proposal generation 的 `allow` 不等于「可修改正式 Layout」。
+
+### 9.5 ActionPolicy 结果语义
+
+`allow / requires_confirmation / blocked / defer_to_host_gate`：
+- `allow`：可执行非变更 Agent action。
+- `requires_confirmation`：破坏性意图缺少有效确认 provenance。
+- `blocked`：scope/安全状态确定性阻止。
+- `defer_to_host_gate`：正式 Candidate/Layout mutation 由既有 host gate 控制。
+
+### 9.6 破坏性 remove 确认
+
+复用 `DestructiveIntentState` / `hasConfirmedDestructiveIntent` 作 target-specific 确认权威。当前 `DestructiveIntentState` 本身**不含** sessionId/actorId/projectId/designId，因此不得声称它单独提供跨 scope 隔离。T6 policy 在本地 wrapper 中将该确认绑定到当前 verified session scope（如 `{ sessionId, actorId, projectId, designId?, state? }`）：scope 不匹配 → 确认无效；scope 匹配 + `hasConfirmedDestructiveIntent` → confirmed。不改 `domain/decision-assistant.ts` 的既有确认契约。缺失确认 → `requires_confirmation`，Planner 不运行。
+
+### 9.7 Active Candidate 冲突
+
+复用 `CandidatePlanningGate` 作为冲突状态机 authority。policy 只接收窄注入投影（candidate present/id、gate active/phase、mutationBlocked），不拥有/重建/移动状态机，不把 Zustand/UI 搬进 agent-core。冲突不静默替换 → `defer_to_host_gate`；policy 不 reject/replace/mutate Candidate、不清 gate。
+
+### 9.8 AgentEventLog 目的与事件 taxonomy
+
+`AgentEventLog` 是 audit-safe、session-only/in-memory、actor-private 的事实投影；不是 conversation/dump/transcript/snapshot/warehouse。T6 不持久化（T8 才处理 repository 边界）。
+
+事件类型闭集：`session_opened / session_closed / transition_proposed / transition_validated / tool_invoked / domain_outcome / candidate_provenance / runtime_failure`。禁止 `eventType + payload: unknown`。
+
+### 9.9 事件来源映射（authoritative source）
+
+```text
+session_opened / session_closed  ← AgentSession lifecycle facts
+transition_proposed              ← AgentTransitionProposal
+transition_validated             ← committed AgentGoalSetVersion
+tool_invoked                     ← AgentOperation
+runtime_failure                  ← AgentOperation(outcome=runtime_failure) + bounded runtimeFailureKey
+domain_outcome                   ← 权威 pipeline/host 结果显式提供 bounded outcome；不单凭 AgentOperation 推断具体 code
+candidate_provenance             ← candidateId + generatedAgainstGoalSetVersionId? + canonical state
+```
+
+`AgentOperation` 只有 `domain_outcome | runtime_failure`，不含具体 domain code，因此 `domain_outcome` 事件必须由权威 pipeline/host 显式传入，不得从 `AgentOperation` 反推。
+
+### 9.10 事件身份 / scope / 不可变
+
+EventLog 构造时绑定 `sessionId + actorId + projectId + designId?`，所有 append/projection 校验 scope，mismatch 拒绝。事件通用身份：`eventId / eventType / sessionId / actorId / projectId / designId? / turnId? / requestId? / createdAt`，适用处附 `operationId / toolName / toolInputDigest / goalSetVersionId / candidateId / candidateGoalProvenanceState / runtimeFailureKey / bounded outcome code`。
+
+- `eventId = agent-event:${sessionId}:${sequence}:${eventType}`（单调 session-local sequence，注入 `now()` 生成 `createdAt`，禁用 `Date.now()+Math.random()`）。
+- append-only；已追加事件不被后续状态改变；`list/get` 返回克隆只读投影；无任意事件 mutation API。
+
+### 9.11 隐私字段白名单
+
+EventLog 永不包含：API key / secret / Prompt / Provider raw response / model raw output / 完整 user message / 完整 conversation / 完整 DecisionContext / AgentProjectSnapshot / Repository envelope / 完整 CandidateLayout / 完整 DecisionProposal / 完整 WorkingMemory / analysis cell arrays / 任意 metadata/payload。仅 ID + bounded status/result code + `toolInputDigest` 可入。Goal 引用只用 canonical `AgentGoalSetVersion.versionId`（不重建 `goalSetId+version`）；Candidate provenance 只用 `candidateId + generatedAgainstGoalSetVersionId? + aligned/unresolved/unknown/different`，不存快照。
+
+### 9.12 AgentRepositoryPort（T8，非 T6）
+
+`loadSession / saveSession / loadGoalSet / saveGoalSet / loadMemory / saveMemory`。P3.1 提供 in-memory adapter；只保存业务对象**引用**（revisionId、fingerprint、candidateId、versionId），正式对象继续由 `LocalStorageDesignRepository` 管理。不得与之耦合实现。
 
 ## 10. UI projection（D7 / D8）
 

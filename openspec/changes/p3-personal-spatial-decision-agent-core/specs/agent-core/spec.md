@@ -252,3 +252,73 @@ The AgentRepository port SHALL persist only references to business objects (revi
 
 - **WHEN** Agent state is serialized through the AgentRepository
 - **THEN** no Repository envelope, full DecisionContext, Candidate snapshot, prompt, or secret appears in the stored value
+
+### Requirement: Agent actions are authorized deterministically outside the language model
+
+The AgentActionPolicy SHALL decide authorization deterministically from a host-verified actor/session scope and existing safety authorities. The language model, Provider response, and user natural-language text SHALL NOT authorize an Agent action. Actor identity SHALL come from the host/platform actor authority, never from the Provider, model output, or user text.
+
+The AgentActionPolicy SHALL return one of `allow`, `requires_confirmation`, `blocked`, or `defer_to_host_gate`. A scope mismatch (sessionId, actorId, projectId, designId) SHALL deterministically block the action. Advisory Agent actions SHALL NOT mutate the formal Design; formal Candidate/Layout mutation remains behind the existing host/repository/Candidate gates. An `allow` for proposal generation SHALL NOT grant permission to mutate the formal Layout.
+
+The policy SHALL NOT invent platform edit permissions or role-based authorization. `DesignPermissions.canDelete` remains authoritative only for deleting an entire Design, which is outside the current Agent action surface; it SHALL NOT be generalized into `canEdit`, `canPlan`, `canUseAgent`, or `canAcceptCandidate`, and `ParticipantRole` SHALL NOT be mapped to Agent permissions.
+
+#### Scenario: The Provider proposes authorization
+
+- **WHEN** a Provider response contains authorization-related fields
+- **THEN** the fields are treated as non-authoritative
+- **AND** the AgentActionPolicy is the only authorization authority
+
+#### Scenario: Actor or session scope does not match
+
+- **WHEN** the actor, session, project, or design identity of the action does not match the verified scope
+- **THEN** the action is `blocked`
+- **AND** no Agent state or formal mutation occurs
+
+#### Scenario: Existing platform permissions are not fabricated
+
+- **WHEN** the current platform exposes only Design-deletion permission
+- **THEN** the Agent does not invent `canEdit`, `canPlan`, or Candidate-accept permissions
+- **AND** `ParticipantRole` is not treated as an authorization authority
+
+#### Scenario: A destructive removal lacks matching confirmation
+
+- **WHEN** a destructive remove intent lacks a valid target-specific confirmation bound to the current session, actor, project, and design scope
+- **THEN** the policy returns `requires_confirmation`
+- **AND** the Planner does not run yet
+
+#### Scenario: An active Candidate conflicts with planning
+
+- **WHEN** a new planning action conflicts with an active Candidate
+- **THEN** the policy defers to the existing CandidatePlanningGate
+- **AND** the Agent does not silently replace, reject, mutate, or clear the Candidate
+
+### Requirement: AgentEventLog is a safe typed projection
+
+The AgentEventLog SHALL be an audit-safe, session-scoped, actor-private, append-only projection of Agent facts. It SHALL NOT be conversation history, a debugging dump, a Provider transcript, a Repository snapshot, or an analytics warehouse. Different collaborators on the same Project SHALL NOT share one personal Agent EventLog.
+
+The event types SHALL be a closed set: `session_opened`, `session_closed`, `transition_proposed`, `transition_validated`, `tool_invoked`, `domain_outcome`, `candidate_provenance`, and `runtime_failure`. Each event SHALL be sourced from an authoritative object and SHALL carry only bounded identity references and status/digest fields. An arbitrary `eventType + payload` projection SHALL NOT be permitted.
+
+The AgentEventLog SHALL be constructed bound to one exact `sessionId + actorId + projectId + designId` and SHALL reject events from a mismatched scope. Events SHALL append in deterministic order with a deterministic session-local `eventId` and injected `createdAt`, and previously appended events SHALL NOT be mutated.
+
+#### Scenario: A tool invocation is projected from AgentOperation
+
+- **WHEN** the Coordinator produces an AgentOperation for an actually invoked typed tool
+- **THEN** the AgentEventLog projects it as exactly one `tool_invoked` event
+- **AND** no second tool-call tracking system runs in parallel
+
+#### Scenario: A runtime failure is safely projected
+
+- **WHEN** an AgentOperation records `outcome: runtime_failure`
+- **THEN** the AgentEventLog projects it as a `runtime_failure` event with the bounded `runtimeFailureKey`
+- **AND** no new runtime failure registry or store is created
+
+#### Scenario: A domain outcome is not a runtime failure
+
+- **WHEN** a deterministic outcome such as `not_found`, `ambiguous`, `unsupported`, `unknown`, `infeasible`, `candidate_not_found`, `confirmation_required`, or `candidate_operation_locked` occurs
+- **THEN** it is recorded as a `domain_outcome` event from the authoritative pipeline/host result
+- **AND** it is not inferred from the AgentOperation alone
+
+#### Scenario: Sensitive or raw objects cannot be logged
+
+- **WHEN** the AgentEventLog appends an event
+- **THEN** API keys, secrets, prompts, Provider raw output, full user messages, full conversation, full DecisionContext, snapshots, Repository envelopes, full Candidate or Proposal objects, and analysis cell arrays cannot be stored
+- **AND** only bounded identity, status, and digest fields are allowed

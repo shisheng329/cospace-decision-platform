@@ -330,10 +330,63 @@ Ending the current goals SHALL be a distinct UI action, not conversation clearin
 
 The AgentRepository port SHALL persist only references to business objects (revision ids, fingerprints, Candidate ids, GoalSetVersion ids). Formal objects SHALL remain under the existing Design Repository authority. The first implementation SHALL be a session-only in-memory adapter.
 
+The repository SHALL NOT accept raw `AgentGoalSetVersion` or raw `WorkingMemoryItem` (whose `value` is `unknown`) into generic storage. It SHALL persist bounded repository records: `AgentGoalSetRepositoryRecord` excludes `groundedGoalSet` and per-goal `sourceMeaning`/`groundedGoal`/`coverage`; `AgentConstraintRepositoryRecord` excludes `sourceMeaning`; memory SHALL be a per-kind bounded union (`referent`, `constraint`, `goal_reference`, `planning_outcome`, `candidate_reference`, `pending_clarification`). `supersedes` SHALL use a bounded `reasonCode` (`"semantic_replacement"`), not arbitrary `reason: string`. The canonical `AgentGoalSetVersion.versionId` SHALL be preserved verbatim and never reconstructed from `goalSetId + version`.
+
+The existing producer's `planning_outcome.value.goalSetVersionId` field is misnamed: its value is a `contextFingerprint`, not `AgentGoalSetVersion.versionId`. The bounded `planning_outcome` memory value SHALL be `{ feasible: boolean }` only, with baseline references carried by the common `observedRevisionId?` / `observedFingerprint?` metadata. A `contextFingerprint` SHALL NOT masquerade as `goalSetVersionId`; any true GoalSetVersion reference stored in the AgentRepository SHALL be the canonical `AgentGoalSetVersion.versionId` verbatim.
+
+TypeScript record types are not the privacy boundary. The InMemory adapter SHALL perform runtime validation of the exact approved repository shapes before storing. `saveSession`/`saveGoalSet`/`saveMemory` SHALL fail closed on an invalid record; extra or unapproved nested fields SHALL be rejected rather than silently persisted; no partial write SHALL occur when validation fails; the adapter SHALL NOT merely `structuredClone` arbitrary caller objects or rely only on TypeScript excess-property checking.
+
+Repository access SHALL be bound to verified `sessionId + actorId + projectId + designId` scope. A record belonging to another scope SHALL never be returned or overwritten through a mismatched scope. Provider/model output/user text SHALL NOT select or authorize scope.
+
+The first implementation SHALL be in-memory only and SHALL NOT use `localStorage`, `sessionStorage`, `IndexedDB`, filesystem, or remote storage. A fresh adapter starts empty. `save*` SHALL defensively copy input, and `load*` SHALL return copies, so no mutable reference aliases across the boundary.
+
+T8 SHALL NOT persist AgentEventLog, conversation, `DecisionAssistantTimelineEntry`, UI projection, or CandidatePlanningGate. It SHALL NOT move GoalManager/WorkingMemoryStore/AgentSessionManager ownership out of AgentHostRuntime, add a second Agent runtime, or invent a hydrate/restore lifecycle.
+
 #### Scenario: Memory serialization
 
 - **WHEN** Agent state is serialized through the AgentRepository
 - **THEN** no Repository envelope, full DecisionContext, Candidate snapshot, prompt, or secret appears in the stored value
+
+#### Scenario: GoalSet is stored as a bounded record
+
+- **WHEN** a GoalSetVersion is saved through the AgentRepository
+- **THEN** the stored record excludes `groundedGoalSet`, `sourceMeaning`, `groundedGoal`, and `coverage`
+- **AND** the canonical `versionId` is preserved verbatim and is not reconstructed from `goalSetId + version`
+
+#### Scenario: Memory is stored as a per-kind bounded record
+
+- **WHEN** WorkingMemory is saved through the AgentRepository
+- **THEN** each item is a bounded per-kind record
+- **AND** no arbitrary `value: unknown`, full business object, or generic payload bag is stored
+
+#### Scenario: A misnamed planning_outcome fingerprint is not a GoalSetVersion reference
+
+- **WHEN** a planning_outcome memory record is stored
+- **THEN** its `value` is `{ feasible: boolean }` only
+- **AND** `contextFingerprint` is not stored as `goalSetVersionId`
+- **AND** any true GoalSetVersion reference uses the canonical `AgentGoalSetVersion.versionId` verbatim
+
+#### Scenario: Runtime shape enforcement fails closed
+
+- **WHEN** a record with unapproved fields (for example `groundedGoalSet`, `goal.sourceMeaning`, `goal.groundedGoal`, `goal.coverage`, `constraint.sourceMeaning`, `planning_outcome.value.goalSetVersionId`, arbitrary payload/metadata, or a full business object) is supplied, including through `as any` or structural spread
+- **THEN** the adapter rejects the record
+- **AND** no partial write occurs
+
+#### Scenario: Scope isolation
+
+- **WHEN** repository access uses a scope that does not match the stored record's `sessionId + actorId + projectId + designId`
+- **THEN** the record is neither read nor overwritten through the mismatched scope
+
+#### Scenario: Session-only lifetime
+
+- **WHEN** a new in-memory adapter is created
+- **THEN** it starts empty
+- **AND** no durable storage (`localStorage`, `sessionStorage`, `IndexedDB`, filesystem, or remote) is used
+
+#### Scenario: Defensive copy
+
+- **WHEN** a caller mutates input after `save*`, or mutates a value returned by `load*`
+- **THEN** the repository state is unchanged
 
 ### Requirement: Agent actions are authorized deterministically outside the language model
 

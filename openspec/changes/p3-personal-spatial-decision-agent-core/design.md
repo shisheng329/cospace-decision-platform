@@ -384,9 +384,113 @@ EventLog 构造时绑定 `sessionId + actorId + projectId + designId?`，所有 
 
 EventLog 永不包含：API key / secret / Prompt / Provider raw response / model raw output / 完整 user message / 完整 conversation / 完整 DecisionContext / AgentProjectSnapshot / Repository envelope / 完整 CandidateLayout / 完整 DecisionProposal / 完整 WorkingMemory / analysis cell arrays / 任意 metadata/payload。仅 ID + bounded status/result code + `toolInputDigest` 可入。Goal 引用只用 canonical `AgentGoalSetVersion.versionId`（不重建 `goalSetId+version`）；Candidate provenance 只用 `candidateId + generatedAgainstGoalSetVersionId? + aligned/unresolved/unknown/different`，不存快照。
 
-### 9.12 AgentRepositoryPort（T8，非 T6）
+### 9.12 AgentRepositoryPort（T8 repository boundary）
 
-`loadSession / saveSession / loadGoalSet / saveGoalSet / loadMemory / saveMemory`。P3.1 提供 in-memory adapter；只保存业务对象**引用**（revisionId、fingerprint、candidateId、versionId），正式对象继续由 `LocalStorageDesignRepository` 管理。不得与之耦合实现。
+T8 只建立 session-scoped Agent-owned state 的 repository boundary。它不是第二个 DesignRepository / Candidate repository / DecisionContext snapshot store / conversation store / Provider transcript store，也不是第二 Agent runtime / state machine。
+
+#### 9.12.1 权威审计（HEAD 0938f82）
+
+- `AgentSessionManager`：scope 生命周期权威（`ensureSession` / `close`）。
+- `AgentHostRuntime`：唯一组合 `AgentSessionManager` + `GoalManager` + `WorkingMemoryStore` + `AgentEventLog` 的 host；持有 committed-turn idempotency 与 proposal provenance sidecar。
+- `WorkingMemoryStore`：`WorkingMemoryItem` 生命周期 + 隐私边界权威（`WorkingMemoryPrivacyError` + forbidden-key guard）。
+- `AgentGoalSetVersion.versionId`：GoalSetVersion 唯一 canonical 身份；不得由 `goalSetId + version` 重建。
+- `LocalStorageDesignRepository`：正式 Design / Candidate / Revision 唯一权威。
+- 当前生产不存在 `repositories/agent/` / `AgentRepository` / hydrate-restore 生命周期。
+
+#### 9.12.2 精确 port surface（bounded repository records）
+
+```ts
+type AgentRepositoryScope = {
+  sessionId: string; actorId: string; projectId: string; designId?: string;
+};
+
+type AgentGoalRepositoryRecord = {
+  agentGoalId: string;
+  semanticKey: string;                 // canonical，不含用户文本
+  priority: "primary" | "secondary";
+  status: AgentGoalStatus;
+  parentAgentGoalId?: string;
+  dependsOnAgentGoalIds: string[];
+  provenance: { createdInTurnId: string; createdInVersion: string };
+  supersedes?: { previousAgentGoalId: string; reasonCode: "semantic_replacement"; sourceTurnId: string };
+};
+
+type AgentConstraintRepositoryRecord = {
+  constraintId: string;                // 已编码 canonical 身份
+  kind: AgentConstraint["kind"];
+  status: "active" | "superseded" | "cancelled";
+  provenance: { createdInTurnId: string };
+};
+
+type AgentGoalSetRepositoryRecord = {
+  versionId: string;                   // verbatim，禁止 goalSetId+version 重建
+  goalSetId: string;
+  version: number;
+  previousVersionId?: string;
+  transition: AgentTransitionKind;
+  goals: AgentGoalRepositoryRecord[];
+  constraints: AgentConstraintRepositoryRecord[];
+  sourceTurnId: string;
+  baselineRevisionId: string;          // reference
+  baselineFingerprint: string;         // reference
+  createdAt: string;
+};
+
+interface AgentRepositoryPort {
+  saveSession(scope: AgentRepositoryScope, session: AgentSession): void;
+  loadSession(scope: AgentRepositoryScope): AgentSession | undefined;
+  saveGoalSet(scope: AgentRepositoryScope, record: AgentGoalSetRepositoryRecord): void;
+  loadGoalSet(scope: AgentRepositoryScope): AgentGoalSetRepositoryRecord | undefined;
+  saveMemory(scope: AgentRepositoryScope, records: AgentMemoryRepositoryRecord[]): void;
+  loadMemory(scope: AgentRepositoryScope): AgentMemoryRepositoryRecord[] | undefined;
+}
+```
+
+`AgentGoalSetRepositoryRecord` 排除 `groundedGoalSet` 与 per-goal `sourceMeaning` / `groundedGoal` / `coverage`（派生投影 + 用户文本）；`AgentConstraintRepositoryRecord` 排除 `sourceMeaning`。`supersedes.reasonCode` 是 bounded code（`"semantic_replacement"`），不复用 domain 的任意 `reason: string`。这些 repository 专用类型留在 `repositories/agent/agent-repository.ts`，不改 `domain/agent-core.ts`。
+
+#### 9.12.3 WorkingMemory repository representation
+
+T8 repository memory boundary 不接受任意 `WorkingMemoryItem[]`（`value: unknown`）。按 kind 的 bounded union：
+
+```ts
+type AgentMemoryRepositoryValue =
+  | { kind: "referent"; value: { referenceKind: "placement" | "space_unit_type"; stableId: string; displayCode?: string } }
+  | { kind: "constraint"; value: { goalSetVersionId: string } }
+  | { kind: "goal_reference"; value: { goalSetVersionId: string } }
+  | { kind: "planning_outcome"; value: { feasible: boolean } }
+  | { kind: "candidate_reference"; value: { candidateId: string; generatedAgainstGoalSetVersionId?: string } }
+  | { kind: "pending_clarification"; value: { missingField: string } };
+
+type AgentMemoryRepositoryRecord = {
+  memoryId: string;
+  scope: "turn" | "session";
+  provenance: { source: WorkingMemorySource; turnId?: string; operationId?: string };
+  observedRevisionId?: string;
+  observedFingerprint?: string;
+  status: WorkingMemoryStatus;
+  invalidationRule: string;
+  createdAt: string;
+  expiresAt?: string;
+} & AgentMemoryRepositoryValue;
+```
+
+`referent.value.referenceKind` 对应 `ResolvedReference.kind`（当前闭集 `placement | space_unit_type`）。`planning_outcome.value` 只保留 `feasible`；baseline 引用由 common metadata `observedRevisionId?` / `observedFingerprint?` 承载，不复制进 `value`。
+
+> 既有 `AgentOperationCoordinator` 写入的 `planning_outcome.value.goalSetVersionId` 字段是历史误命名：其值实际是 `input.baseline.contextFingerprint`，不是 canonical `AgentGoalSetVersion.versionId`。T8-0 不改该 producer；该误命名字段被排除在 bounded repository representation 之外。任何进入 AgentRepository 的 true GoalSetVersion 引用都必须是 canonical `AgentGoalSetVersion.versionId` verbatim，不得让 contextFingerprint 冒充 goalSetVersionId。
+
+#### 9.12.4 边界规则
+
+- **scope isolation**：access 绑定 verified `sessionId + actorId + projectId + designId?`；scope mismatch 永不 read/overwrite 另一 scope；Provider/model/user text 永不 select/authorize scope。
+- **references only**：Agent-owned metadata 可入库；指向 formal business object 的关系只存 `revisionId / fingerprint / candidateId / versionId`；禁存 `Project / Design / Revision / CandidateLayout / DecisionProposal / DecisionContext / AgentProjectSnapshot / Repository envelope / analysis cells / Provider raw / model output / prompt / secret`。
+- **runtime exact-shape enforcement**：TypeScript record 类型不是 privacy boundary。InMemory adapter 必须在写入前做 runtime 校验，invalid record fail-closed；reject extra/unapproved nested fields，不 silently persist；validation 失败时不发生 partial write；不 `structuredClone` 任意 caller 对象；不依赖 TS excess-property checking。`AgentGoalSetRepositoryRecord` 必须 reject（含 `as any` / structural spread 绕过）：`groundedGoalSet`、`goal.sourceMeaning`、`goal.groundedGoal`、`goal.coverage`、`constraint.sourceMeaning`、arbitrary payload/metadata、full DecisionContext / Candidate / Proposal / Repository 对象、prompt / model raw / secret。`AgentMemoryRepositoryRecord` 必须按 kind enforce exact value keys（见 §9.12.3），reject `value: unknown` / payload / metadata / extra object graph。
+- **session-only in-memory**：首实现仅 in-memory；禁 `localStorage / sessionStorage / IndexedDB / filesystem / remote`；新实例空。
+- **defensive copy**：save 后改原对象不改 repo；load 返回副本，改返回值不改 repo；无跨边界可变引用别名。
+- **non-goals**：不持久化 EventLog / conversation / timeline / UI projection / CandidatePlanningGate；不迁移 AgentHostRuntime ownership；不新增第二 runtime；不发明 hydrate/restore 生命周期。
+- **authority untouched**：不改 `LocalStorageDesignRepository` 写路径 / Candidate acceptance / gate / Provider schema / ActionPolicy / capability / scoring / analysis / planner。
+
+#### 9.12.5 必测边界（T8 implementation）
+
+session round-trip、goalSet round-trip（canonical `versionId` verbatim）、memory round-trip（bounded union）、scope isolation、scope mismatch fail-closed、defensive copy save/load、fresh empty、禁止 full-object/prompt/secret、禁 `LocalStorageDesignRepository` import、禁 `localStorage/sessionStorage/IndexedDB`、禁 `goalSetId+version` 重建。**runtime-bypass tests**：以 `as any` / structural spread 构造 malformed record（含 `groundedGoalSet`、`goal.sourceMeaning`、`goal.groundedGoal`、`goal.coverage`、`constraint.sourceMeaning`、`planning_outcome.value.goalSetVersionId`、extra payload/metadata、full business object），断言 adapter 仍 fail-closed reject 且无 partial write。
 
 ## 10. UI projection（T7 minimal，D7 / D8）
 

@@ -56,6 +56,7 @@ import {
   replaceDecisionCandidateActionDetailed,
   restoreDesignVersionAction
 } from "./p0b-actions";
+import { resolveProposalProvenance } from "./agent-runtime-bridge";
 
 type ContextMenuState =
   | { visible: false }
@@ -836,10 +837,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setFocusedCandidateOptionId: (optionId) => set({ focusedCandidateOptionId: optionId }),
   recompute: (project) => scheduleEvaluation(project, get().placedUnits),
   createDemoCandidate: (project) => { const status = createDemoCandidateAction(project, get, set); if (status === "valid") set({ canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }); return status; },
-  createDecisionCandidate: (project, proposal) => { const status = createDecisionCandidateAction(project, proposal, get, set); if (status === "valid") set({ canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }); return status; },
-  createDecisionCandidateDetailed: (project, proposal) => { const result = createDecisionCandidateActionDetailed(project, proposal, get, set); if (result.status === "valid") set({ canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }); return result; },
-  replaceDecisionCandidate: (project, proposal) => replaceDecisionCandidateAction(project, proposal, get, set),
-  replaceDecisionCandidateDetailed: (project, proposal) => replaceDecisionCandidateActionDetailed(project, proposal, get, set),
+  createDecisionCandidate: (project, proposal) => { const status = createDecisionCandidateAction(project, proposal, get, set, resolveProposalProvenance(proposal.proposalId)); if (status === "valid") set({ canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }); return status; },
+  createDecisionCandidateDetailed: (project, proposal) => { const result = createDecisionCandidateActionDetailed(project, proposal, get, set, resolveProposalProvenance(proposal.proposalId)); if (result.status === "valid") set({ canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, visibilityProbeDraft: undefined, visibilityProbeMode: "idle" }); return result; },
+  replaceDecisionCandidate: (project, proposal) => replaceDecisionCandidateAction(project, proposal, get, set, resolveProposalProvenance(proposal.proposalId)),
+  replaceDecisionCandidateDetailed: (project, proposal) => replaceDecisionCandidateActionDetailed(project, proposal, get, set, undefined, resolveProposalProvenance(proposal.proposalId)),
   acceptCandidateOperation: (project, operationId) => acceptCandidateOperationAction(project, operationId, get, set),
   acceptCandidateOperationAsync: (project, operationId) => acceptCandidateOperationActionAsync(project, operationId, get, set),
   acceptCandidateOptionAsync: (project, optionId) => acceptCandidateOptionActionAsync(project, optionId, get, set),
@@ -940,7 +941,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   confirmCandidateReplacement: async (project, gateId) => {
     const gate = get().candidatePlanningGate;
     if (!gate || gate.gateId !== gateId || gate.phase !== "pending_replacement" || gate.activeAssistantOperationId) return undefined;
-    const result = replaceDecisionCandidateActionDetailed(project, gate.proposalSnapshot, get, set, gate);
+    const result = replaceDecisionCandidateActionDetailed(project, gate.proposalSnapshot, get, set, gate, resolveProposalProvenance(gate.proposalSnapshot.proposalId));
     if (result.status === "valid") {
       set({ candidatePlanningGate: undefined });
       return result;

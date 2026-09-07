@@ -15,6 +15,9 @@ import { recoveryActionsForFailure, useDecisionAssistantStore } from "@/features
 import { useRuntimeFailureStore } from "@/features/studio/runtime-failure-store";
 import { useStudioStore } from "@/features/studio/studio-store";
 import { JsonProjectRepository } from "@/repositories";
+import { activateAgent, commitAssistantLifecycleTurn, getCurrentGoalSetVersion, resetAgentBridgeForTest } from "@/features/studio/agent-runtime-bridge";
+import { decisionContextFixture } from "../fixtures/decision-context";
+import type { AssistantDecisionResponse } from "@/domain/decision-assistant";
 
 const originalAcceptCandidateOperationAsync = useStudioStore.getState().acceptCandidateOperationAsync;
 const originalRefreshCandidateOptionsAsync = useStudioStore.getState().refreshCandidateOptionsAsync;
@@ -28,6 +31,7 @@ describe("DecisionAssistantPanel", () => {
   beforeEach(async () => {
     project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
     window.localStorage.clear();
+    resetAgentBridgeForTest();
     useRuntimeFailureStore.getState().clearAll();
     useStudioStore.setState({ placedUnits: [], activeLayoutId: undefined, workingRevisionId: undefined, candidate: undefined, candidatePreviewOpen: false, candidateRefreshStatus: "idle", candidateRefreshRequestId: undefined, candidatePlanningGate: undefined, hoveredCandidateOperationId: undefined, acceptCandidateOperationAsync: originalAcceptCandidateOperationAsync, refreshCandidateOptionsAsync: originalRefreshCandidateOptionsAsync, visibilityProbes: [], activeProbeId: undefined, spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } } });
     useDecisionAssistantStore.setState({
@@ -63,6 +67,39 @@ describe("DecisionAssistantPanel", () => {
       schemaVersion: "1.1.0",
       requestBaseline: { contextFingerprint: "b".repeat(64), layoutFingerprint: "a".repeat(64), analysisSummary: [] }
     };
+  }
+
+  function goalIntentResponse(): AssistantDecisionResponse {
+    return {
+      type: "intent",
+      message: "优化",
+      executableRequested: false,
+      evidenceRefs: [],
+      claims: [],
+      assumptions: [],
+      intent: {
+        mode: "optimize",
+        goals: [{ metricId: "target-open-cell-ratio", direction: "increase", priority: "primary" }],
+        regionIds: [],
+        referencedDisplayCodes: [],
+        protectedDisplayCodes: [],
+        forbiddenOperations: [],
+        preferredOperations: [],
+        spaceUnitReferences: []
+      }
+    };
+  }
+
+  async function seedActiveGoal(designId?: string) {
+    activateAgent(project.id, designId);
+    const context = decisionContextFixture();
+    return commitAssistantLifecycleTurn({
+      turnId: "seed-turn",
+      message: "优化",
+      response: goalIntentResponse(),
+      context,
+      contextFingerprint: "fp-1"
+    });
   }
 
   it("keeps request draft in the assistant and displays feedback in the panel", () => {
@@ -541,5 +578,137 @@ describe("DecisionAssistantPanel", () => {
     expect(screen.getByTestId("candidate-refresh-required")).toHaveTextContent("正在根据最新方案更新剩余建议");
     expect(screen.queryByText("绿化率提高 10 个百分点")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "等待重新计算" })).toBeDisabled();
+  });
+
+  it("renders the current Agent goal summary from a committed GoalSet", async () => {
+    await seedActiveGoal();
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    expect(screen.getByTestId("assistant-current-goal-summary")).toHaveTextContent("当前目标：");
+  });
+
+  it("renders visible new/refine transitions from committed facts", async () => {
+    activateAgent(project.id);
+    const context = decisionContextFixture();
+    await commitAssistantLifecycleTurn({ turnId: "t1", message: "优化", response: goalIntentResponse(), context, contextFingerprint: "fp-1" });
+    await commitAssistantLifecycleTurn({ turnId: "t2", message: "优化", response: goalIntentResponse(), context, contextFingerprint: "fp-1" });
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    const transitions = screen.getByTestId("assistant-goal-transitions");
+    expect(transitions).toHaveTextContent("已设定目标");
+    expect(transitions).toHaveTextContent("目标已更新");
+  });
+
+  it("shows the End Current Goal button only when an active goal exists", async () => {
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    expect(screen.queryByTestId("assistant-end-current-goal")).not.toBeInTheDocument();
+
+    cleanup();
+    await seedActiveGoal();
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    expect(screen.getByTestId("assistant-end-current-goal")).toBeInTheDocument();
+  });
+
+  it("ends the current goal through the button without rejecting Candidate, clearing gate, or clearing conversation", async () => {
+    useStudioStore.getState().setInitialLayout(project, []);
+    await seedActiveGoal();
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const candidateId = useStudioStore.getState().candidate!.id;
+    expect(useStudioStore.getState().beginCandidatePlanningGate("assistant-operation-end-goal")).toBeTruthy();
+    useDecisionAssistantStore.setState({ conversation: [{ turnId: "c1", role: "user", content: "优化" }] });
+
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    fireEvent.click(screen.getByTestId("assistant-end-current-goal"));
+    await waitFor(() => expect(screen.getByTestId("assistant-current-goal-summary")).toHaveTextContent("当前无进行中的目标"), { timeout: 20_000 });
+
+    expect(useDecisionAssistantStore.getState().conversation).toHaveLength(1);
+    expect(useStudioStore.getState().candidate?.id).toBe(candidateId);
+    expect(useStudioStore.getState().candidatePlanningGate).toBeDefined();
+  });
+
+  it("shows the old-goal marker only for a different Candidate", async () => {
+    await seedActiveGoal();
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const demo = useStudioStore.getState().candidate!;
+    useStudioStore.setState({ candidate: { ...demo, generatedAgainstGoalSetVersionId: "other-version" } });
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    expect(screen.getByTestId("assistant-candidate-old-goal")).toHaveTextContent("基于旧目标生成");
+  });
+
+  it("shows no old-goal marker for an aligned Candidate", async () => {
+    await seedActiveGoal();
+    const currentVersionId = getCurrentGoalSetVersion()!.versionId;
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const demo = useStudioStore.getState().candidate!;
+    useStudioStore.setState({ candidate: { ...demo, generatedAgainstGoalSetVersionId: currentVersionId } });
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    expect(screen.queryByTestId("assistant-candidate-old-goal")).not.toBeInTheDocument();
+  });
+
+  it("shows no old-goal marker for unknown or unresolved Candidate provenance", async () => {
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    expect(screen.queryByTestId("assistant-candidate-old-goal")).not.toBeInTheDocument();
+
+    cleanup();
+    resetAgentBridgeForTest();
+    useStudioStore.setState({ candidate: { ...useStudioStore.getState().candidate!, generatedAgainstGoalSetVersionId: "orphan-version" } });
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    expect(screen.queryByTestId("assistant-candidate-old-goal")).not.toBeInTheDocument();
+  });
+
+  it("Clear removes conversation presentation but preserves goal summary, transitions, and Candidate", async () => {
+    useStudioStore.getState().setInitialLayout(project, []);
+    await seedActiveGoal();
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const candidateId = useStudioStore.getState().candidate!.id;
+    useDecisionAssistantStore.setState({
+      conversation: [{ turnId: "c1", role: "user", content: "优化" }],
+      timeline: [{ entryId: "t1", kind: "user", role: "user", content: "优化", createdAt: "c" }]
+    });
+
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    const clearButton = screen.getByRole("button", { name: "清空对话" });
+    expect(clearButton).toBeEnabled();
+    fireEvent.click(clearButton);
+
+    expect(useDecisionAssistantStore.getState().conversation).toEqual([]);
+    expect(useDecisionAssistantStore.getState().timeline.some((entry) => entry.kind === "user")).toBe(false);
+    expect(screen.getByTestId("assistant-current-goal-summary")).toHaveTextContent("当前目标：");
+    expect(screen.getByTestId("assistant-goal-transitions")).toHaveTextContent("已设定目标");
+    expect(useStudioStore.getState().candidate?.id).toBe(candidateId);
+  });
+
+  it("disables Clear while interpreting, planning, or calculating", async () => {
+    useDecisionAssistantStore.setState({ conversation: [{ turnId: "c1", role: "user", content: "优化" }] });
+    const cases = [
+      { interactionStatus: "interpreting" as const },
+      { interactionStatus: "planning" as const },
+      { proposalStatus: "calculating" as const }
+    ];
+    for (const state of cases) {
+      useDecisionAssistantStore.setState(state);
+      const view = render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+      expect(screen.getByRole("button", { name: "清空对话" })).toBeDisabled();
+      view.unmount();
+    }
+  });
+
+  it("disables Clear while a Candidate gate is mutation-blocked and a click is inert", async () => {
+    useStudioStore.getState().setInitialLayout(project, []);
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const candidateId = useStudioStore.getState().candidate!.id;
+    expect(useStudioStore.getState().beginCandidatePlanningGate("assistant-operation-clear-block")).toBeTruthy();
+    useDecisionAssistantStore.setState({ conversation: [{ turnId: "c1", role: "user", content: "优化" }] });
+
+    render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
+    const clearButton = screen.getByRole("button", { name: "清空对话" });
+    expect(clearButton).toBeDisabled();
+    fireEvent.click(clearButton);
+
+    expect(useDecisionAssistantStore.getState().conversation).toHaveLength(1);
+    expect(useStudioStore.getState().candidate?.id).toBe(candidateId);
+    expect(useStudioStore.getState().candidatePlanningGate).toBeDefined();
   });
 });

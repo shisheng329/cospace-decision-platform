@@ -411,14 +411,14 @@ describe("P2 candidate review contracts", () => {
     expect(useStudioStore.getState().candidatePlanningGate?.phase).toBe("replacement_stale");
   });
 
-  it("clears the session gate through conversation and design lifecycle actions", async () => {
+  it("preserves the gate through conversation clear and clears it through design lifecycle", async () => {
     const project = await new JsonProjectRepository().getProjectOrThrow("dtwin-student-community");
     useStudioStore.getState().setInitialLayout(project, []);
     expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
     expect(useStudioStore.getState().beginCandidatePlanningGate("assistant-operation-clear")).toBeTruthy();
     const assistantStore = (await import("@/features/studio/decision-assistant-store")).useDecisionAssistantStore;
     assistantStore.getState().clearConversation();
-    expect(useStudioStore.getState().candidatePlanningGate).toBeUndefined();
+    expect(useStudioStore.getState().candidatePlanningGate).toBeDefined();
 
     expect(useStudioStore.getState().beginCandidatePlanningGate("assistant-operation-switch")).toBeTruthy();
     useStudioStore.getState().setVersionContext("another-design", "another-revision");

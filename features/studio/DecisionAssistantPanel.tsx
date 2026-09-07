@@ -16,7 +16,9 @@ import { recordStudyEvent, useStudyStore } from "@/features/study/study-store";
 import { recoveryActionsForFailure, useDecisionAssistantStore } from "./decision-assistant-store";
 import { useStudioStore } from "./studio-store";
 import { useRuntimeFailureStore } from "./runtime-failure-store";
-import type { CandidatePlanningGateLease } from "./candidate-planning-gate";
+import { candidateMutationBlocked, type CandidatePlanningGateLease } from "./candidate-planning-gate";
+import { getAgentUiProjection, getCurrentGoalSetVersion } from "./agent-runtime-bridge";
+import { projectCandidateProvenance } from "@/engines/decision-engine/agent-core/agent-ui-projection";
 
 const responseComposer = new LocalDeterministicResponseComposer();
 let assistantGateOperationSequence = 0;
@@ -83,7 +85,6 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   const resolveCandidatePlanningTurn = useStudioStore((state) => state.resolveCandidatePlanningTurn);
   const stageCandidateReplacement = useStudioStore((state) => state.stageCandidateReplacement);
   const cancelPendingCandidateReplacement = useStudioStore((state) => state.cancelPendingCandidateReplacement);
-  const clearCandidatePlanningGate = useStudioStore((state) => state.clearCandidatePlanningGate);
   const confirmCandidateReplacement = useStudioStore((state) => state.confirmCandidateReplacement);
   const ensureWorkingRevision = useStudioStore((state) => state.ensureWorkingRevision);
   const insights = useDecisionAssistantStore((state) => state.insights);
@@ -110,6 +111,7 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   const recoverFailedAssistant = useDecisionAssistantStore((state) => state.recoverFailedAssistant);
   const planRetainedIntent = useDecisionAssistantStore((state) => state.planRetainedIntent);
   const regenerateRetainedFromCurrent = useDecisionAssistantStore((state) => state.regenerateRetainedFromCurrent);
+  const endCurrentGoal = useDecisionAssistantStore((state) => state.endCurrentGoal);
   const cancelAssistantRequest = useDecisionAssistantStore((state) => state.cancelAssistantRequest);
   const clearConversation = useDecisionAssistantStore((state) => state.clearConversation);
   const appendCandidateReference = useDecisionAssistantStore((state) => state.appendCandidateReference);
@@ -128,6 +130,17 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   const studyStage = useStudyStore((state) => state.active?.session.stage);
   const studyBlocked = studyStage === "introduction" || studyStage === "manual" || studyStage === "completed";
   const activeCandidate = isActiveCandidate(candidate);
+  const [agentUiRevision, setAgentUiRevision] = useState(0);
+  const agentProjection = getAgentUiProjection();
+  const currentGoalVersion = getCurrentGoalSetVersion();
+  const currentGoalSummary = agentProjection.currentGoalSummary;
+  const goalTransitions = agentProjection.goalTransitions;
+  const candidateProvenance = candidate
+    ? projectCandidateProvenance(candidate.generatedAgainstGoalSetVersionId, currentGoalVersion?.versionId)
+    : undefined;
+  const hasActiveGoal = currentGoalVersion
+    ? currentGoalVersion.goals.some((goal) => goal.status !== "cancelled" && goal.status !== "superseded")
+    : false;
   const analysisState = useMemo(() => ({ visibilityProbes, activeProbeId, spatialAnalysisParameters }), [activeProbeId, spatialAnalysisParameters, visibilityProbes]);
   const selectedPlacement = placedUnits.find((placement) => placement.id === selectedPlacedId);
   const selectedDisplayCode = selectedPlacement ? getPlacementDisplayCode(project, selectedPlacement) : undefined;
@@ -207,6 +220,13 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
         return state.placedUnits === capturedPlacedUnits && state.workingRevisionId === capturedRevisionId && state.activeLayoutId === capturedDesignId;
       }
     };
+  }
+
+  async function handleEndCurrentGoal() {
+    const input = requestInput();
+    if (!input) return;
+    await endCurrentGoal(input);
+    setAgentUiRevision((value) => value + 1);
   }
 
   function createCandidateFromProposal(nextProposal?: DecisionProposal, lease?: CandidatePlanningGateLease) {
@@ -350,6 +370,17 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   }
 
   const busy = proposalStatus === "calculating" || interactionStatus === "interpreting" || interactionStatus === "planning";
+  const clearDisabled = busy || Boolean(candidatePlanningGate && candidateId && candidateMutationBlocked(candidatePlanningGate, candidateId));
+  const goalSummaryText = currentGoalSummary && currentGoalSummary.labels.length > 0
+    ? `${chinese ? "当前目标：" : "Current goal: "}${currentGoalSummary.labels.join(" · ")}${currentGoalSummary.overflowCount > 0 ? ` +${currentGoalSummary.overflowCount}` : ""}`
+    : currentGoalVersion
+      ? (chinese ? "当前无进行中的目标" : "No active goal")
+      : undefined;
+  const goalTransitionTexts = goalTransitions.map((item) =>
+    item.transition === "new" ? (chinese ? "已设定目标" : "Goal set")
+      : item.transition === "refine" ? (chinese ? "目标已更新" : "Goal updated")
+        : (chinese ? "当前目标已结束" : "Current goal ended")
+  );
   const assistantState = activeCandidate
     ? "candidate-review"
     : busy
@@ -373,12 +404,16 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
     ? proposalError
     : undefined;
 
-  return <section className="flex h-full min-h-0 flex-col bg-white" aria-label={chinese ? "智能助手" : "Decision assistant"} data-testid="decision-assistant-panel" data-assistant-state={assistantState}>
+  return <section className="flex h-full min-h-0 flex-col bg-white" aria-label={chinese ? "智能助手" : "Decision assistant"} data-testid="decision-assistant-panel" data-assistant-state={assistantState} data-agent-ui-revision={agentUiRevision}>
     <header className="flex shrink-0 items-center gap-1.5 border-b border-slate-200 px-3 py-2">
       {showHeader ? <><Sparkles size={14} className="text-blue-600" /><h2 className="text-sm font-extrabold text-slate-800">{chinese ? "智能助手" : "Decision assistant"}</h2></> : null}
-      {conversation.length > 0 ? <button type="button" onClick={() => { activeGateLease.current = undefined; clearCandidatePlanningGate(); useStudioStore.getState().rejectCandidate(); clearConversation(); }} className="ml-auto text-[9px] font-bold text-slate-500 underline">{chinese ? "清空对话" : "Clear"}</button> : null}
+      {hasActiveGoal ? <button type="button" data-testid="assistant-end-current-goal" onClick={() => void handleEndCurrentGoal()} className="rounded px-1.5 py-0.5 text-[9px] font-bold text-slate-500 underline">{chinese ? "结束当前目标" : "End current goal"}</button> : null}
+      {conversation.length > 0 ? <button type="button" disabled={clearDisabled} onClick={() => { clearConversation(); }} className="ml-auto text-[9px] font-bold text-slate-500 underline disabled:text-slate-300 disabled:no-underline">{chinese ? "清空对话" : "Clear"}</button> : null}
       <button type="button" aria-label={chinese ? "查看AI数据说明" : "View AI data notice"} aria-expanded={showDataNotice} onClick={() => setShowDataNotice((value) => !value)} className="ml-auto rounded p-1 text-slate-500 hover:bg-slate-100"><Info size={13} /></button>
     </header>
+    {goalSummaryText ? <div className="shrink-0 border-b border-slate-100 px-3 py-1.5 text-[10px] font-semibold text-slate-700" data-testid="assistant-current-goal-summary">{goalSummaryText}</div> : null}
+    {goalTransitionTexts.length > 0 ? <div className="shrink-0 border-b border-slate-100 px-3 py-1.5 text-[10px] text-slate-600" data-testid="assistant-goal-transitions">{goalTransitionTexts.join(" · ")}</div> : null}
+    {candidateProvenance === "different" ? <div className="shrink-0 border-b border-slate-100 px-3 py-1.5 text-[10px] font-semibold text-amber-700" data-testid="assistant-candidate-old-goal">{chinese ? "基于旧目标生成" : "Generated for previous goals"}</div> : null}
     {showDataNotice ? <p className="mx-3 mt-2 shrink-0 rounded-md bg-slate-50 p-2 text-[10px] leading-4 text-slate-600" data-testid="assistant-data-notice">{chinese ? "自然语言需求会发送至AI服务进行语义理解；空间计算和最终布局修改仍由CoSpace完成。仅发送理解需求所需的方案摘要。" : "Natural-language requests are sent to an AI service for semantic interpretation. Spatial computation and final layout changes remain in CoSpace, and only the summary needed for interpretation is sent."}</p> : null}
 
     <div ref={timelineRef} className="relative min-h-0 flex-1 scroll-pb-32 space-y-2 overflow-y-auto px-3 pb-32 pt-2" data-testid="assistant-conversation-timeline" onScroll={(event) => { const element = event.currentTarget; const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 72; timelineWasNearBottom.current = nearBottom; if (nearBottom) setNewMessageAvailable(false); }}>

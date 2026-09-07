@@ -108,6 +108,7 @@ export function createCandidateLayout(input: {
   baseContextFingerprint?: string;
   decisionProposalSnapshot?: CandidateLayout["decisionProposalSnapshot"];
   options?: CandidateOption[];
+  generatedAgainstGoalSetVersionId?: string;
 }): CandidateLayout {
   const now = nextCandidateUpdatedAt();
   const operationStatuses = Object.fromEntries(input.operations.map((operation) => [operation.id, "pending" as const]));
@@ -130,7 +131,8 @@ export function createCandidateLayout(input: {
     operations: input.operations.map((operation) => ({ operation })),
     status: "pending",
     createdAt: now,
-    updatedAt: now
+    updatedAt: now,
+    generatedAgainstGoalSetVersionId: input.generatedAgainstGoalSetVersionId
   };
 }
 

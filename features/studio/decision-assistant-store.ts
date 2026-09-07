@@ -43,6 +43,13 @@ import {
 import { appendConversationExchange, plannerOutcomeConversationSummary } from "@/engines/decision-engine/conversation-policy";
 import { decisionMetricObservations, decisionMetricScoreChanges, decisionScoreDeltas } from "@/engines/decision-engine/metric-evaluation";
 import type { AssistantLayoutChangeRecord, LocalCandidateConversationSummary } from "@/engines/decision-engine/conversation-router";
+import {
+  activateAgent,
+  commitAssistantLifecycleTurn,
+  endCurrentGoal as endCurrentGoalAgent,
+  recordProposalProvenance
+} from "./agent-runtime-bridge";
+import type { AgentEndGoalResult } from "@/engines/decision-engine/agent-core/agent-host-runtime";
 
 export type InsightRequestInput = {
   beforePlacedUnits: PlacedSpaceUnit[];
@@ -160,6 +167,7 @@ type AssistantState = {
   recoverFailedAssistant: (input: ProposalRequestInput, mode: "remote" | "local") => Promise<DecisionAssistantSessionResult | undefined>;
   planRetainedIntent: (input: ProposalRequestInput) => Promise<DecisionProposal | undefined>;
   regenerateRetainedFromCurrent: (input: ProposalRequestInput) => Promise<DecisionProposal | undefined>;
+  endCurrentGoal: (input: ProposalRequestInput) => Promise<AgentEndGoalResult>;
   requestInsight: (project: Project, input: InsightRequestInput) => Promise<void>;
   clearInsights: () => void;
 };
@@ -346,13 +354,15 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
   setProposalInput: (value) => set({ proposalInput: value }),
   setContextualPrompt: (triggerTransactionId, text) => set({ contextualPrompt: { triggerTransactionId, text } }),
   clearConversation: () => {
-    clearCandidatePlanningGateSession();
-    proposalController?.abort();
-    proposalController = undefined;
-    activeAssistantIdentity = undefined;
-    activeAssistantRequestId = undefined;
-    activeAssistantTurn = undefined;
-    terminalAssistantRequestIds.clear();
+    const state = get();
+    if (
+      state.interactionStatus === "interpreting"
+      || state.interactionStatus === "planning"
+      || state.proposalStatus === "calculating"
+      || state.activeRequestIdentity !== undefined
+    ) {
+      return;
+    }
     const currentFailure = get().failedTurn?.failureKey;
     if (currentFailure) useRuntimeFailureStore.getState().protect(currentFailure, false);
     set({
@@ -372,7 +382,6 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       modelUnavailable: false,
       contextualPrompt: undefined,
       interactionStatus: "idle",
-      activeRequestIdentity: undefined,
       proposal: undefined,
       proposalStatus: "idle",
       proposalError: undefined,
@@ -709,6 +718,17 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         useRuntimeFailureStore.getState().protect(previousFailure.failureKey, false);
         useRuntimeFailureStore.getState().clear("assistant_turn", previousFailure.turnId);
       }
+      activateAgent(input.project.id, input.designId);
+      await commitAssistantLifecycleTurn({
+        turnId,
+        message,
+        response: result.response,
+        context: bundle.context,
+        contextFingerprint: bundle.contextFingerprint,
+        metricAliases: semanticContext.metricCatalog.flatMap((metric) => [metric.metricId, metric.label, ...metric.aliases]),
+        requestId
+      });
+      if (result.proposal) recordProposalProvenance(result.proposal.proposalId);
       set({
         assistantResponse: result.response,
         assistantEvidenceCatalog: semanticContext.evidenceCatalog,
@@ -828,6 +848,25 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
     if (mode === "local" && !recoveryActionsForFailure(snapshot).includes("local_fallback")) return undefined;
     return get().requestAssistant(input, { mode, snapshot });
   },
+  endCurrentGoal: async (input) => {
+    activateAgent(input.project.id, input.designId);
+    const controller = new AbortController();
+    try {
+      const bundle = await buildDecisionContext({
+        project: input.project,
+        placedUnits: input.placedUnits,
+        workingRevisionId: input.workingRevisionId,
+        designId: input.designId,
+        selectedPlacementId: input.selectedPlacementId,
+        selectedSpaceUnitId: input.selectedSpaceUnitId,
+        analysisState: input.analysisState,
+        signal: controller.signal
+      });
+      return await endCurrentGoalAgent({ context: bundle.context, contextFingerprint: bundle.contextFingerprint });
+    } finally {
+      controller.abort();
+    }
+  },
   planRetainedIntent: async (input) => {
     const state = get();
     const continuation = state.planningContinuation;
@@ -892,6 +931,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         planningContinuationBaseline: undefined,
         continuationFailureKey: undefined
       });
+      recordProposalProvenance(proposal.proposalId);
       return proposal;
     } catch (error) {
       if (isAbortError(error)) return undefined;
@@ -971,6 +1011,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         planningContinuationBaseline: undefined,
         continuationFailureKey: undefined
       });
+      recordProposalProvenance(proposal.proposalId);
       return proposal;
     } catch (error) {
       if (isAbortError(error)) return undefined;

@@ -166,7 +166,7 @@ export function createDemoCandidateAction(project: Project, read: ReadState, wri
   }
 }
 
-function buildDecisionCandidate(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState) {
+function buildDecisionCandidate(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState, generatedAgainstGoalSetVersionId?: string) {
   if (proposal.projectId !== project.id || (proposal.designId && proposal.designId !== read().activeLayoutId)) return { ok: false as const, status: "not_found" as const };
   if (proposal.operations.length === 0) return { ok: false as const, status: "invalid_by_rule" as const };
   const baseRevision = read().workingRevisionId ? { id: read().workingRevisionId as string } : persistWorkingRevision(project, read, write);
@@ -180,7 +180,8 @@ function buildDecisionCandidate(project: Project, proposal: DecisionProposal, re
       source: "ai",
       operations: proposal.operations.map((item) => item.operation),
       options: proposal.candidateOptions,
-      decisionProposalSnapshot: proposal
+      decisionProposalSnapshot: proposal,
+      generatedAgainstGoalSetVersionId
   }));
   const executableOptions = candidateOptions(validated).filter((option) => option.operationIds.every((operationId) => candidateOperationStatus(validated, operationId) === "pending"));
   const executableIds = new Set(executableOptions.flatMap((option) => option.operationIds));
@@ -196,7 +197,8 @@ function buildDecisionCandidate(project: Project, proposal: DecisionProposal, re
       source: validated.source,
       operations: executableOperations,
       options: executableOptions,
-      decisionProposalSnapshot: validated.decisionProposalSnapshot
+      decisionProposalSnapshot: validated.decisionProposalSnapshot,
+      generatedAgainstGoalSetVersionId: validated.generatedAgainstGoalSetVersionId
   });
   return { ok: true as const, candidate };
 }
@@ -206,10 +208,10 @@ export type DecisionCandidateActionResult = {
   status: LayoutOperationStatus;
 };
 
-export function createDecisionCandidateActionDetailed(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState): DecisionCandidateActionResult {
+export function createDecisionCandidateActionDetailed(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState, generatedAgainstGoalSetVersionId?: string): DecisionCandidateActionResult {
   let prepared: ReturnType<typeof buildDecisionCandidate>;
   try {
-    prepared = buildDecisionCandidate(project, proposal, read, write);
+    prepared = buildDecisionCandidate(project, proposal, read, write, generatedAgainstGoalSetVersionId);
   } catch (error) {
     const command = candidateRuntimeFailure("candidate_create", proposal.proposalId, "candidate_materialization", "candidate_invalid", error, { proposalId: proposal.proposalId });
     return { status: read().lastOperationStatus, command };
@@ -226,8 +228,8 @@ export function createDecisionCandidateActionDetailed(project: Project, proposal
   }
 }
 
-export function createDecisionCandidateAction(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState): LayoutOperationStatus {
-  return createDecisionCandidateActionDetailed(project, proposal, read, write).status;
+export function createDecisionCandidateAction(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState, generatedAgainstGoalSetVersionId?: string): LayoutOperationStatus {
+  return createDecisionCandidateActionDetailed(project, proposal, read, write, generatedAgainstGoalSetVersionId).status;
 }
 
 type PreparedCandidateCommit = {
@@ -631,9 +633,9 @@ export async function acceptCandidateOptionActionAsync(project: Project, optionI
   }
 }
 
-export function replaceDecisionCandidateActionDetailed(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState, expectedGate?: Extract<CandidatePlanningGate, { phase: "pending_replacement" }>): DecisionCandidateActionResult {
+export function replaceDecisionCandidateActionDetailed(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState, expectedGate?: Extract<CandidatePlanningGate, { phase: "pending_replacement" }>, generatedAgainstGoalSetVersionId?: string): DecisionCandidateActionResult {
   const current = read().candidate;
-  if (!current || !isActiveCandidate(current)) return createDecisionCandidateActionDetailed(project, proposal, read, write);
+  if (!current || !isActiveCandidate(current)) return createDecisionCandidateActionDetailed(project, proposal, read, write, generatedAgainstGoalSetVersionId);
   if (!expectedGate
     || expectedGate.candidateId !== current.id
     || expectedGate.expectedCandidateUpdatedAt !== current.updatedAt
@@ -647,7 +649,7 @@ export function replaceDecisionCandidateActionDetailed(project: Project, proposa
   }
   let prepared: ReturnType<typeof buildDecisionCandidate>;
   try {
-    prepared = buildDecisionCandidate(project, proposal, read, write);
+    prepared = buildDecisionCandidate(project, proposal, read, write, generatedAgainstGoalSetVersionId);
   } catch (error) {
     const command = candidateRuntimeFailure("candidate_replace", current.id, "candidate_materialization", "candidate_replace_invalid", error, { candidateId: current.id, proposalId: proposal.proposalId });
     return { status: read().lastOperationStatus, command };
@@ -673,8 +675,8 @@ export function replaceDecisionCandidateActionDetailed(project: Project, proposa
   }
 }
 
-export function replaceDecisionCandidateAction(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState): LayoutOperationStatus {
-  return replaceDecisionCandidateActionDetailed(project, proposal, read, write).status;
+export function replaceDecisionCandidateAction(project: Project, proposal: DecisionProposal, read: ReadState, write: WriteState, generatedAgainstGoalSetVersionId?: string): LayoutOperationStatus {
+  return replaceDecisionCandidateActionDetailed(project, proposal, read, write, undefined, generatedAgainstGoalSetVersionId).status;
 }
 export function rejectCandidateOperationAction(project: Project, operationId: string, read: ReadState, write: WriteState): CandidateDomainStatus {
   if (mutationIsBlocked(read)) return "candidate_operation_locked";

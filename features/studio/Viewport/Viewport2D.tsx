@@ -14,14 +14,13 @@ import { formatUnitHeight, getUnitDisplayColor } from "../unit-presentation";
 import { getUnitByPlacement, useStudioStore } from "../studio-store";
 import { getAnalysisColorScale } from "../analysis-color-scale";
 
-const cellPx = 34;
 const dragThresholdPx = 4;
 const statusText: Record<PlacementStatus | "idle", { zh: string; en: string }> = {
-  idle: { zh: "请选择空间单元或点击已放置单元", en: "Select a SpaceUnit or click a placed unit" },
-  valid: { zh: "可放置，点击继续放置", en: "Placeable, click to place" },
+  idle: { zh: "白色为空地，灰色道路不可放置", en: "Use open ground, avoid roads" },
+  valid: { zh: "可以放在这里，点击确认", en: "Placeable, click to place" },
   out_of_boundary: { zh: "超出边界，不能放置", en: "Out of boundary, cannot place" },
-  blocked: { zh: "阻挡格不可放置", en: "Blocked cell, cannot place" },
-  collision: { zh: "存在冲突，不能放置", en: "Conflict, cannot place" },
+  blocked: { zh: "这里不能放置，试试旁边的空地", en: "Blocked cell, cannot place" },
+  collision: { zh: "与已有单元重叠，换一处空地", en: "Conflict, cannot place" },
   invalid_by_rule: { zh: "不符合项目规则，不能放置", en: "Invalid by rule, cannot place" }
 };
 const statusClass = { idle: "bg-slate-100 text-slate-500", placing: "bg-blue-50 text-blue-700", valid: "bg-emerald-50 text-emerald-700", conflict: "bg-rose-50 text-rose-700 ring-1 ring-rose-100" };
@@ -59,8 +58,22 @@ export function Viewport2D({ project }: { project: Project }) {
   const editProbe = useStudioStore((state) => state.editVisibilityProbe);
   const setHoveredCandidateOperationId = useStudioStore((state) => state.setHoveredCandidateOperationId);
   const exitCandidatePreview = useStudioStore((state) => state.exitCandidatePreview);
+  const resetToken = useStudioStore((state) => state.viewportResetToken);
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
+  const [cellPx, setCellPx] = useState(34);
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      // Fit the grid between its status line and the controls, without changing site coordinates.
+      const fit = Math.min((width - 24) / project.grid.cols, (height - 126) / project.grid.rows);
+      setCellPx(Math.max(17, Math.min(44, Math.floor(fit))));
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [project.grid.cols, project.grid.rows]);
   const panRef = useRef<{ x: number; y: number; left: number; top: number } | undefined>(undefined);
   const dragRef = useRef<DragRef | undefined>(undefined);
   const suppressClickRef = useRef(false);
@@ -70,6 +83,13 @@ export function Viewport2D({ project }: { project: Project }) {
   const [headingDragging, setHeadingDragging] = useState(false);
   const [probePositionDragging, setProbePositionDragging] = useState(false);
   const probeDragRef = useRef<"position" | "heading">(undefined);
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollLeft = 0;
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [resetToken]);
+
   // Candidate review is read-only while an active preview exists. If either
   // side of that lifecycle disappears, leave through the centralized action
   // so the canvas cannot remain stuck in a stale review mode.
@@ -125,7 +145,8 @@ export function Viewport2D({ project }: { project: Project }) {
       selectProbeCell(project, row, col);
       return;
     }
-    if (canvasInteractionMode === "place_unit" && selectedSpaceUnitId) { const status = placeSpaceUnit(project, row, col); if (status === "valid") setHoverCell(undefined); return; }
+    if (canvasInteractionMode === "place_unit" && selectedSpaceUnitId) { const status = placeSpaceUnit(project, row, col); setHoverCell(status === "valid" ? undefined : { row, col }); return; }
+    if (activeAnalysisLayer) setHoverCell({ row, col });
     selectPlacedUnit(occupiedByCell.get(`${row}:${col}`));
   }
   function onMouseDown(event: ReactMouseEvent<HTMLDivElement>) {
@@ -222,11 +243,20 @@ export function Viewport2D({ project }: { project: Project }) {
     setHeadingDragging(false);
   }
 
+  const layerHint = activeAnalysisLayer === "sunlight"
+    ? (locale === "zh" ? "越红，日照时间越长（估算）" : "Redder areas get more sunlight (estimate)")
+    : activeAnalysisLayer === "wind"
+      ? (locale === "zh" ? "蓝色越深，风力越强（估算）" : "Deeper blue means stronger wind (estimate)")
+      : activeAnalysisLayer === "green-ratio"
+        ? (locale === "zh" ? "绿色越深，绿化占比越高" : "Darker green means more greenery")
+        : activeAnalysisLayer === "visibility"
+          ? (locale === "zh" ? "绿色可见，红色受遮挡" : "Green is visible, red is blocked")
+          : undefined;
   const statusLabel = activeAnalysisLayer === "visibility" && visibilityProbeMode === "selecting"
     ? (locale === "zh" ? "视点选择：点击合法空白网格" : "Probe placement: click a legal empty cell")
     : activeAnalysisLayer === "visibility" && visibilityProbeMode === "editing"
       ? (locale === "zh" ? "视点编辑：拖动箭头并确认" : "Probe editing: drag the arrow and confirm")
-      : dragDraft ? t(statusText[dragDraft.status]) : selectedUnit ? previewStatus ? t(statusText[previewStatus]) : locale === "zh" ? `正在放置：${t(selectedUnit.name)}，按 Esc 退出` : `Placing: ${t(selectedUnit.name)}, Esc to exit` : t(statusText.idle);
+      : dragDraft ? t(statusText[dragDraft.status]) : selectedUnit ? previewStatus ? t(statusText[previewStatus]) : locale === "zh" ? `占 ${previewCells.length} 格，点空地放置` : `Needs ${previewCells.length} open cells` : layerHint ?? t(statusText.idle);
   const statusPillClass = activeAnalysisLayer === "visibility" && visibilityProbeMode !== "idle" ? statusClass.placing : dragDraft ? dragDraft.status === "valid" ? statusClass.valid : statusClass.conflict : previewStatus === "valid" ? statusClass.valid : previewStatus ? statusClass.conflict : selectedUnit ? statusClass.placing : statusClass.idle;
   const probeOrigin = probeDisplay ? { x: (probeDisplay.col + 0.5) * cellPx, y: (probeDisplay.row + 0.5) * cellPx } : undefined;
   const probeDirection = probeDisplay ? headingToWorldVector(probeDisplay.headingDeg) : undefined;
@@ -243,20 +273,35 @@ export function Viewport2D({ project }: { project: Project }) {
   const formatLegendValue = (value: number) => activeAnalysisLayer === "green-ratio" ? `${value}%` : activeAnalysisLayer === "sunlight" ? (locale === "zh" ? `${value} 小时` : `${value} hours`) : String(value);
   const visibilityLabel = (label: string) => locale === "zh" ? ({ blocked: "受遮挡", partial: "部分可见", visible: "可见" }[label] ?? label) : ({ blocked: "Obstructed", partial: "Partly visible", visible: "Visible" }[label] ?? label);
 
+  const atCursor = (cell: { row: number; col: number }) => cell.row === hoverCell?.row && cell.col === hoverCell.col;
+  const strength = hoverCell && (scalarResult?.cells.find(atCursor)?.value ?? windResult?.cells.find(atCursor)?.magnitude);
+  const visibility = hoverCell && renderedVisibilityResult?.cells.find(atCursor)?.classification;
+  const exceedsScale = strength != null && activeColorScale && strength > activeColorScale.domain[1];
+  const reading = strength != null
+    ? formatLegendValue(Number(strength.toFixed(2))) + (exceedsScale ? (locale === "zh" ? "（超出色标）" : " (above scale)") : "")
+    : visibility ? visibilityLabel(visibility) : undefined;
+  const noReading = hoverCell
+    ? (locale === "zh" ? "此处暂无结果" : "No result here")
+    : (locale === "zh" ? "指向网格查看结果" : "Point at a cell");
+
   return (
-    <div ref={scrollRef} className={`relative h-full overflow-auto overscroll-contain p-6 pt-16 ${panning || dragDraft || headingDragging || probePositionDragging ? "cursor-grabbing" : "cursor-default"}`} onWheel={(event) => { event.preventDefault(); event.stopPropagation(); setViewportScale(viewportScale - event.deltaY * 0.001); }} onMouseDown={onMouseDown} onMouseMove={onMouseMove} onPointerMove={onProbePointerMove} onPointerUp={finishProbePointerDrag} onPointerCancel={finishProbePointerDrag} onLostPointerCapture={finishProbePointerDrag} onMouseUp={stopDragOrPan} onMouseLeave={() => { setHoverCell(undefined); stopDragOrPan(); finishProbePointerDrag(); }} style={{ touchAction: "none" }}>
-      <div data-testid="canvas-overlay-stack" className="absolute bottom-3 left-3 z-40 flex w-20 flex-col gap-1.5">
-        {activeColorScale ? <div data-testid="analysis-legend" className="rounded-md border border-slate-200 bg-white/95 p-1.5 text-[10px] shadow-sm"><div className="mb-1.5 font-bold text-slate-700">{analysisLayerName}</div>{activeColorScale.discrete ? <div className="flex flex-col gap-1">{activeColorScale.stops.slice().reverse().map((stop) => <span key={stop.label} className="inline-flex items-center gap-1 text-[9px] text-slate-600"><i className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: stop.color }} />{visibilityLabel(stop.label)}</span>)}</div> : <div className="flex h-24 gap-1.5"><div className="w-3 shrink-0 rounded-full" style={{ background: `linear-gradient(to top, ${activeColorScale.stops.map((stop) => stop.color).join(", ")})` }} /><div className="flex min-w-0 flex-col justify-between text-[9px] text-slate-500"><span>{formatLegendValue(activeColorScale.domain[1])}</span><span>{formatLegendValue(activeColorScale.domain[0])}</span></div></div>}</div> : null}
-        <div data-testid="canvas-display-controls" className="flex flex-col gap-1 rounded-md border border-slate-200 bg-white/95 p-1 text-[10px] shadow-sm">{(["grid", "unitOutlines", "unitNames"] as const).map((key) => <button key={key} type="button" aria-pressed={analysisAuxiliary[key]} onClick={() => toggleAnalysisAuxiliary(project, key)} className={`whitespace-nowrap rounded px-1.5 py-1 text-left font-semibold ${analysisAuxiliary[key] ? "bg-blue-50 text-blue-700" : "text-slate-500"}`}>{{ grid: locale === "zh" ? "网格" : "Grid", unitOutlines: locale === "zh" ? "单元轮廓" : "Outlines", unitNames: locale === "zh" ? "单元代号" : "Codes" }[key]}</button>)}</div>
+    <div ref={scrollRef} className={`studio-scroll relative h-full overflow-auto p-2 lg:overscroll-contain ${panning || dragDraft || headingDragging || probePositionDragging ? "cursor-grabbing" : "cursor-default"}`} onWheel={(event) => { event.preventDefault(); event.stopPropagation(); setViewportScale(viewportScale - event.deltaY * 0.001); }} onMouseDown={onMouseDown} onMouseMove={onMouseMove} onPointerMove={onProbePointerMove} onPointerUp={finishProbePointerDrag} onPointerCancel={finishProbePointerDrag} onLostPointerCapture={finishProbePointerDrag} onMouseUp={stopDragOrPan} onMouseLeave={() => { setHoverCell(undefined); stopDragOrPan(); finishProbePointerDrag(); }} style={{ touchAction: visibilityProbeMode === "editing" ? "none" : "auto" }}>
+      <div data-testid="canvas-overlay-stack" className="absolute bottom-1.5 left-2 z-40 flex w-20 flex-col gap-1.5">
+        {activeColorScale ? <div data-testid="analysis-legend" className="studio-legend rounded-md border border-slate-200 bg-white/95 p-1.5 text-[10px] shadow-sm"><div className="mb-1.5 font-bold text-slate-700">{analysisLayerName}</div>{activeColorScale.discrete ? <div className="flex flex-col gap-1">{activeColorScale.stops.slice().reverse().map((stop) => <span key={stop.label} className="inline-flex items-center gap-1 text-[9px] text-slate-600"><i className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: stop.color }} />{visibilityLabel(stop.label)}</span>)}</div> : <div className="flex h-24 gap-1.5"><div className="w-3 shrink-0 rounded-full" style={{ background: `linear-gradient(to top, ${activeColorScale.stops.map((stop) => stop.color).join(", ")})` }} /><div className="flex min-w-0 flex-col justify-between text-[9px] text-slate-500"><span>{scalarResult?.max != null && scalarResult.max > activeColorScale.domain[1] ? "≥" : ""}{formatLegendValue(activeColorScale.domain[1])}</span><span>{formatLegendValue(activeColorScale.domain[0])}</span></div></div>}</div> : null}
+        <div data-testid="canvas-display-controls" className="flex flex-col rounded-md border border-slate-200 bg-white p-1 text-[11px] leading-[14px] shadow-sm">{(["grid", "unitOutlines", "unitNames"] as const).map((key) => <button key={key} type="button" aria-pressed={analysisAuxiliary[key]} onClick={() => toggleAnalysisAuxiliary(project, key)} className={`whitespace-nowrap rounded px-1.5 py-0.5 text-left font-medium ${analysisAuxiliary[key] ? "bg-blue-50 text-blue-700" : "text-slate-500"}`}>{{ grid: locale === "zh" ? "网格" : "Grid", unitOutlines: locale === "zh" ? "单元轮廓" : "Outlines", unitNames: locale === "zh" ? "单元代号" : "Codes" }[key]}</button>)}</div>
       </div>
-      <div className="mx-auto w-max rounded-lg border border-slate-300 bg-white p-5 shadow-panel" style={{ transform: `scale(${viewportScale})`, transformOrigin: "top center" }}>
-        <div className="mb-3 flex items-center justify-between gap-4 text-xs text-slate-500"><span>2D Grid / {project.site.widthM}m x {project.site.heightM}m</span><span className={`rounded-full px-2 py-1 font-bold ${statusPillClass}`}>{statusLabel}</span></div>
-        <div ref={gridRef} data-testid="studio-2d-grid" className="relative grid overflow-hidden border border-slate-300 bg-slate-50" onMouseMove={(event) => updateHoverFromPointer(event.clientX, event.clientY)} style={{ gridTemplateColumns: `repeat(${project.grid.cols}, ${cellPx}px)`, gridTemplateRows: `repeat(${project.grid.rows}, ${cellPx}px)` }}>
+      <div className="studio-sheet mx-auto min-w-[min(100%,330px)] rounded-sm border border-slate-300 bg-white p-2 shadow-sm" style={{ width: project.grid.cols * cellPx * viewportScale + 22 }}>
+        <div className="studio-status mb-2 flex min-h-6 items-center justify-between gap-1 text-xs text-slate-500">
+          <span className="studio-size font-medium text-slate-700">{project.site.widthM} m × {project.site.heightM} m</span>
+          {hoverCell ? <span className="studio-position">{locale === "zh" ? `第 ${hoverCell.row + 1} 行 · 第 ${hoverCell.col + 1} 列` : `Row ${hoverCell.row + 1} · Column ${hoverCell.col + 1}`}</span> : null}
+          <span role="status" className={`rounded px-2 py-1 font-medium ${statusPillClass}`}>{statusLabel}</span>
+        </div>
+        <div ref={gridRef} data-testid="studio-2d-grid" className="relative grid overflow-hidden border border-slate-300 bg-slate-50" onMouseMove={(event) => updateHoverFromPointer(event.clientX, event.clientY)} style={{ zoom: viewportScale, width: "max-content", marginInline: "auto", gridTemplateColumns: `repeat(${project.grid.cols}, ${cellPx}px)`, gridTemplateRows: `repeat(${project.grid.rows}, ${cellPx}px)` }}>
           {Array.from({ length: project.grid.rows * project.grid.cols }).map((_, index) => {
             const row = Math.floor(index / project.grid.cols); const col = index % project.grid.cols;
             const blocked = project.grid.blockedCells.some((cell) => cell.row === row && cell.col === col);
             const isRoad = surfaceByCell.get(`${row}:${col}`)?.surface === "road";
-            return <button key={`${row}-${col}`} type="button" onClick={() => onCellClick(row, col)} onContextMenu={(event) => { event.preventDefault(); const placedId = occupiedByCell.get(`${row}:${col}`); if (placedId) selectPlacedUnit(placedId); setContextMenu({ visible: true, x: event.clientX, y: event.clientY, placedId, cell: { row, col } }); }} className={`relative z-0 text-[9px] ${analysisAuxiliary.grid ? "border border-slate-200" : "border border-transparent"} ${isRoad ? "bg-slate-100 text-slate-400" : blocked ? "bg-slate-300 text-slate-500" : activeAnalysisLayer === "visibility" && visibilityProbeMode === "selecting" ? "bg-white hover:bg-violet-100" : "bg-white hover:bg-blue-50"}`} style={{ width: cellPx, height: cellPx }}>{project.grid.showCellLabels && analysisAuxiliary.grid ? `${row + 1}-${col + 1}` : ""}</button>;
+            return <button key={`${row}-${col}`} type="button" onClick={() => onCellClick(row, col)} onContextMenu={(event) => { event.preventDefault(); if (canvasInteractionMode === "candidate_review") return; const placedId = occupiedByCell.get(`${row}:${col}`); if (placedId) selectPlacedUnit(placedId); setContextMenu({ visible: true, x: event.clientX, y: event.clientY, placedId, cell: { row, col } }); }} className={`group relative z-0 text-[10px] focus-visible:z-[1] focus-visible:-outline-offset-2 ${analysisAuxiliary.grid ? "border-b border-r border-slate-200" : "border-b border-r border-transparent"} ${isRoad ? "bg-[#e7e7e2] text-slate-600" : blocked ? "studio-restricted text-slate-600" : activeAnalysisLayer === "visibility" && visibilityProbeMode === "selecting" ? "bg-white hover:bg-violet-100" : "bg-white hover:bg-blue-100"}`} style={{ width: cellPx, height: cellPx }}>{project.grid.showCellLabels && analysisAuxiliary.grid ? <span className="opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">{row + 1}-{col + 1}</span> : <span className="sr-only">{row + 1}-{col + 1}</span>}</button>;
           })}
 
           {placedUnits.flatMap((placed) => { const unit = getUnitByPlacement(project, placed); if (!unit) return []; const color = getUnitDisplayColor(unit); return getPlacedCells(unit, placed).map((cell) => <div key={`fill-${placed.id}-${cell.row}-${cell.col}`} data-testid="space-unit-fill" className="pointer-events-none absolute z-[4]" style={{ left: cell.col * cellPx, top: cell.row * cellPx, width: cellPx, height: cellPx, backgroundColor: color, opacity: analysisActive ? 0.12 : 1 }} />); })}
@@ -266,7 +311,7 @@ export function Viewport2D({ project }: { project: Project }) {
           {renderedVisibilityResult?.cells.map((cell) => <div key={`visibility-cell-${cell.row}-${cell.col}`} data-visibility-class={cell.classification} className="pointer-events-none absolute z-[5]" style={{ left: cell.col * cellPx, top: cell.row * cellPx, width: cellPx, height: cellPx, backgroundColor: activeColorScale?.colorFor(cell.classification) ?? "transparent", opacity: analysisOpacity * 0.55 }} />)}
           {renderedVisibilityResult && probeOrigin ? <svg data-testid="visibility-fan" className="pointer-events-none absolute inset-0 z-[7]" width={project.grid.cols * cellPx} height={project.grid.rows * cellPx} viewBox={`0 0 ${project.grid.cols * cellPx} ${project.grid.rows * cellPx}`}>{renderedVisibilityResult.rays.slice(0, -1).map((ray, index) => { const next = renderedVisibilityResult.rays[index + 1]; const points = `${probeOrigin.x},${probeOrigin.y} ${ray.end.x / project.grid.cellSizeM * cellPx},${ray.end.z / project.grid.cellSizeM * cellPx} ${next.end.x / project.grid.cellSizeM * cellPx},${next.end.z / project.grid.cellSizeM * cellPx}`; const tone = ray.classification === "visible" ? "#10b981" : ray.classification === "partial" ? "#f59e0b" : "#f43f5e"; return <polygon key={`fan-${ray.headingDeg}-${index}`} points={points} fill={tone} fillOpacity={analysisOpacity * 0.45} stroke={tone} strokeOpacity="0.55" strokeWidth="0.5" />; })}</svg> : null}
 
-          {placedUnits.flatMap((placed) => { const unit = getUnitByPlacement(project, placed); if (!unit) return []; const isDragging = dragDraft?.placedId === placed.id; const dominantBlocker = renderedVisibilityResult?.dominantBlockingPlacementId === placed.id; return getPlacedCells(unit, placed).map((cell, index) => <button key={`${placed.id}-${cell.row}-${cell.col}`} type="button" aria-label={`${t(unit.name)}${placed.locked ? (locale === "zh" ? "（已锁定）" : " (locked)") : ""}`} data-locked={placed.locked ? "true" : "false"} data-placement-root={index === 0 ? placed.id : undefined} onMouseDown={(event) => onPlacedMouseDown(event, placed.id, cell)} onClick={(event) => { event.stopPropagation(); if (canvasInteractionMode === "candidate_review") return; if (suppressClickRef.current) { suppressClickRef.current = false; return; } selectPlacedUnit(placed.id); }} onContextMenu={(event) => { event.preventDefault(); if (canvasInteractionMode === "candidate_review") return; selectPlacedUnit(placed.id); setContextMenu({ visible: true, x: event.clientX, y: event.clientY, placedId: placed.id }); }} className={`absolute z-10 flex items-center justify-center text-center text-[8px] font-bold leading-3 shadow-sm ${analysisAuxiliary.unitOutlines ? "border-2" : "border border-transparent"} ${dominantBlocker ? "border-rose-600 ring-2 ring-rose-300" : selectedPlacedId === placed.id ? "border-slate-950 ring-1 ring-slate-900/20" : analysisActive ? "border-slate-700/80" : "border-white/70"} ${isDragging ? "opacity-35" : ""}`} style={{ left: cell.col * cellPx, top: cell.row * cellPx, width: cellPx, height: cellPx, backgroundColor: "transparent", color: analysisActive ? "#0f172a" : "white" }} title={`${t(unit.name)} / ${placed.rotationDeg}deg${placed.locked ? " / locked" : ""}`}></button>); })}
+          {placedUnits.flatMap((placed) => { const unit = getUnitByPlacement(project, placed); if (!unit) return []; const isDragging = dragDraft?.placedId === placed.id; const dominantBlocker = renderedVisibilityResult?.dominantBlockingPlacementId === placed.id; return getPlacedCells(unit, placed).map((cell, index) => <button key={`${placed.id}-${cell.row}-${cell.col}`} type="button" aria-label={`${t(unit.name)}${placed.locked ? (locale === "zh" ? "（已锁定）" : " (locked)") : ""}`} data-locked={placed.locked ? "true" : "false"} data-placement-root={index === 0 ? placed.id : undefined} onMouseDown={(event) => onPlacedMouseDown(event, placed.id, cell)} onClick={(event) => { event.stopPropagation(); if (canvasInteractionMode === "candidate_review") return; if (suppressClickRef.current) { suppressClickRef.current = false; return; } selectPlacedUnit(placed.id); }} onContextMenu={(event) => { event.preventDefault(); if (canvasInteractionMode === "candidate_review") return; selectPlacedUnit(placed.id); setContextMenu({ visible: true, x: event.clientX, y: event.clientY, placedId: placed.id }); }} className={`absolute z-10 flex items-center justify-center text-center text-[8px] font-bold leading-3 shadow-sm ${analysisAuxiliary.unitOutlines ? "border-2" : "border border-transparent"} ${dominantBlocker ? "border-rose-600 ring-2 ring-rose-300" : selectedPlacedId === placed.id ? "border-blue-700 ring-1 ring-blue-600/30" : analysisActive ? "border-slate-700/80" : "border-white/70"} ${isDragging ? "opacity-35" : ""}`} style={{ left: cell.col * cellPx, top: cell.row * cellPx, width: cellPx, height: cellPx, backgroundColor: "transparent", color: analysisActive ? "#0f172a" : "white" }} title={`${t(unit.name)} / ${placed.rotationDeg}deg${placed.locked ? " / locked" : ""}`}></button>); })}
 
           {analysisAuxiliary.unitNames ? placedUnits.map((placed) => {
             const unit = getUnitByPlacement(project, placed);
@@ -276,7 +321,7 @@ export function Viewport2D({ project }: { project: Project }) {
             const codeLabel = code ?? (locale === "zh" ? "代号待恢复" : "Code unavailable");
             const height = formatUnitHeight(unit.heightM ?? unit.simulationGeometry.heightM, locale);
             const details = `${t(unit.name)} · ${unit.category} · ${unit.footprint.w}×${unit.footprint.h} · ${height} · ${codeLabel}`;
-            return <div key={`label-${placed.id}`} data-testid="space-unit-code" data-display-code={code} aria-label={details} className="pointer-events-none absolute z-[11] flex items-center justify-center text-[9px] font-extrabold" style={{ left: anchor.col * cellPx, top: anchor.row * cellPx, width: cellPx, height: cellPx }}><span title={details} className={`rounded px-1 py-0.5 ${analysisActive ? "bg-white/95 text-slate-950 shadow" : "bg-slate-900/55 text-white"}`}>{placed.locked ? <Lock className="mr-0.5 inline" size={9} aria-hidden="true" /> : null}{codeLabel}</span></div>;
+            return <div key={`label-${placed.id}`} data-testid="space-unit-code" data-display-code={code} aria-label={details} className={`pointer-events-none absolute z-[11] flex items-center justify-center font-semibold ${cellPx < 24 ? "text-[8px]" : "text-[10px]"}`} style={{ left: anchor.col * cellPx, top: anchor.row * cellPx, width: cellPx, height: cellPx }}><span title={details} className={`whitespace-nowrap rounded py-0.5 ${cellPx < 24 ? "px-0.5" : "px-1"} ${analysisActive ? "bg-white/95 text-slate-950 shadow" : "bg-slate-900/70 text-white"}`}>{placed.locked ? <Lock className="mr-0.5 inline" size={9} aria-hidden="true" /> : null}{codeLabel}</span></div>;
           }) : null}
           {candidatePreview.flatMap((preview) => {
             const unit = getUnitByPlacement(project, preview.placement);
@@ -295,7 +340,18 @@ export function Viewport2D({ project }: { project: Project }) {
             {visibilityProbeMode === "editing" ? <button type="button" aria-label={locale === "zh" ? "拖动设置视点朝向" : "Drag to set probe heading"} data-testid="probe-heading-handle" className="absolute z-40 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-violet-600 shadow-md" style={{ left: probeHandle.x, top: probeHandle.y, width: 18, height: 18 }} onPointerDown={(event) => onProbePointerDown("heading", event)} onPointerUp={finishProbePointerDrag} onPointerCancel={finishProbePointerDrag} onLostPointerCapture={finishProbePointerDrag} /> : null}
           </> : null}
         </div>
-        <div className="mt-3 text-[11px] text-slate-400">{locale === "zh" ? "滚轮缩放；中键平移；拖动已放置单元可移动。视线图层不会自动切换到 3D。" : "Wheel to zoom; middle-drag to pan; drag placed units to move. Visibility never switches to 3D automatically."}</div>
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
+          {activeAnalysisLayer ? (
+            <span className="font-medium text-slate-700">
+              {analysisLayerName} · {reading ?? noReading}
+            </span>
+          ) : <>
+            <span className="flex items-center gap-1.5"><span className="h-3 w-3 border border-slate-300 bg-white" />{locale === "zh" ? "空地" : "Open"}</span>
+            <span className="flex items-center gap-1.5"><span className="h-3 w-3 bg-[#e7e7e2]" />{locale === "zh" ? "道路" : "Road"}</span>
+            <span className="flex items-center gap-1.5"><span className="studio-restricted h-3 w-3" />{locale === "zh" ? "限制区" : "Restricted"}</span>
+          </>}
+          <span className="border-l border-slate-200 pl-2">{locale === "zh" ? `每格边长 ${project.grid.cellSizeM} 米` : `${project.grid.cellSizeM} m per side`}</span>
+        </div>
       </div>
     </div>
   );

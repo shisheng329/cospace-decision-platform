@@ -342,7 +342,7 @@ describe("DecisionAssistantPanel", () => {
       return new Response(JSON.stringify({
         requestId: request.requestId,
         promptVersion: DECISION_INTENT_PROMPT_VERSION,
-        response: { type: "answer", message: "我会继续把A3作为保护对象。", evidenceRefs: [], claims: [] }
+        response: { type: "answer", message: "建议先检查中央区域的可用空地。", evidenceRefs: [], claims: [] }
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     });
     vi.stubGlobal("fetch", remoteFetch);
@@ -364,15 +364,20 @@ describe("DecisionAssistantPanel", () => {
     expect(screen.getAllByTestId("assistant-user-message")).toHaveLength(1);
     expect(remoteFetch).toHaveBeenCalledTimes(1);
 
-    fireEvent.change(screen.getByTestId("decision-requirement"), { target: { value: "但是别动A3" } });
+    fireEvent.change(screen.getByTestId("decision-requirement"), { target: { value: "接下来先看哪些地方？" } });
     fireEvent.click(screen.getByTestId("decision-generate"));
     await waitFor(() => expect(remoteFetch).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.getByText("我会继续把A3作为保护对象。")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("建议先检查中央区域的可用空地。")).toBeInTheDocument());
     expect(screen.getAllByTestId("assistant-user-message")).toHaveLength(2);
     expect(useDecisionAssistantStore.getState().conversation.map((message) => message.content)).toEqual(expect.arrayContaining([
       "帮我改善中央区域绿化",
-      "但是别动A3"
+      "接下来先看哪些地方？"
     ]));
+    fireEvent.change(screen.getByTestId("decision-requirement"), { target: { value: "但是别动A3" } });
+    fireEvent.click(screen.getByTestId("decision-generate"));
+    await waitFor(() => expect(screen.getByTestId("assistant-response-clarification")).toHaveTextContent("找不到单元 A3"));
+    expect(remoteFetch).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByTestId("assistant-user-message")).toHaveLength(3);
   }, 20_000);
 
   it("keeps an infeasible planner outcome as local provenance for the next question without creating failure state", async () => {
@@ -606,6 +611,32 @@ describe("DecisionAssistantPanel", () => {
     render(<LocaleProvider><DecisionAssistantPanel project={project} /></LocaleProvider>);
     expect(screen.getByTestId("assistant-end-current-goal")).toBeInTheDocument();
   });
+
+  it("P3 I revalidates the current goal after accepting a candidate, undoing and redoing", async () => {
+    useStudioStore.getState().setInitialLayout(project, []);
+    await seedActiveGoal();
+    const previous = getCurrentGoalSetVersion();
+    expect(useStudioStore.getState().createDemoCandidate(project)).toBe("valid");
+    const candidate = useStudioStore.getState().candidate;
+    if (!candidate) throw new Error("Expected a candidate");
+    const accepted = useStudioStore.getState().acceptCandidateOperation(project, candidate.operations[0].operation.id);
+    expect(accepted).toBe("valid");
+    const expectCurrentRevision = async () => {
+      const revision = useStudioStore.getState().workingRevisionId;
+      expect(revision).toBeDefined();
+      await waitFor(() => expect(getCurrentGoalSetVersion()).toMatchObject({
+        transition: "system_revalidate", baselineRevisionId: revision
+      }), { timeout: 5000 });
+      expect(getCurrentGoalSetVersion()?.goals[0].agentGoalId).toBe(previous?.goals[0].agentGoalId);
+    };
+    await expectCurrentRevision();
+    const acceptedVersion = getCurrentGoalSetVersion()?.versionId;
+    useStudioStore.getState().undo(project);
+    await expectCurrentRevision();
+    expect(getCurrentGoalSetVersion()?.versionId).not.toBe(acceptedVersion);
+    useStudioStore.getState().redo(project);
+    await expectCurrentRevision();
+  }, 20000);
 
   it("ends the current goal through the button without rejecting Candidate, clearing gate, or clearing conversation", async () => {
     useStudioStore.getState().setInitialLayout(project, []);

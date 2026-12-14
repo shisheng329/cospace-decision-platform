@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { decisionContextFixture } from "./fixtures/decision-context";
+import { observeAssistantReply } from "@/engines/decision-engine/agent-core/turn-memory";
 import type { WorkingMemoryKind } from "@/domain/agent-core";
 import {
   WorkingMemoryStore,
@@ -212,6 +214,29 @@ describe("WorkingMemoryStore candidate_reference invalidation", () => {
 });
 
 describe("WorkingMemoryStore pending_clarification consume protocol (D4)", () => {
+  it("P3 J keeps an unanswered question through a detour, then resolves only validated references", () => {
+    const store = new WorkingMemoryStore(makeDeps());
+    const context = decisionContextFixture();
+    observeAssistantReply(store, context, "t1", { type: "clarification", message: "哪个单元？", missingFields: ["displayCode"], assumptions: [] }, false);
+    observeAssistantReply(store, context, "t2", { type: "answer", message: "可以先查看评分。", claims: [], evidenceRefs: [] }, false);
+    expect(store.listActive()).toHaveLength(1);
+    const respond = (code: string, replaces = false) => observeAssistantReply(store, context, "t3", {
+      type: "intent", message: "调整单元", executableRequested: false, evidenceRefs: [], claims: [], assumptions: [],
+      intent: {
+        mode: "move", goals: [], regionIds: [], referencedDisplayCodes: [code], protectedDisplayCodes: [],
+        forbiddenOperations: [], preferredOperations: [], spaceUnitReferences: []
+      }
+    }, replaces);
+    respond("missing");
+    expect(store.listActive()[0].kind).toBe("pending_clarification");
+    respond("A1");
+    expect(store.list()[0].status).toBe("cleared");
+    expect(store.listActive()).toMatchObject([{ kind: "referent", value: { stableId: "placement-a", displayCode: "A1" } }]);
+    observeAssistantReply(store, context, "t4", { type: "clarification", message: "哪个区域？", missingFields: ["region"], assumptions: [] }, false);
+    respond("A1", true);
+    expect(store.list().at(-1)?.status).toBe("superseded");
+  });
+
   it("clears a pending clarification on a resolved signal", () => {
     const store = new WorkingMemoryStore(makeDeps());
     store.add(memory("pending_clarification", { missingField: "goalOrQuestion" }));

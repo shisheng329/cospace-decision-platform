@@ -156,6 +156,22 @@ describe("GoalManager new and identity", () => {
 });
 
 describe("GoalManager Scenario A", () => {
+  it("can return to a previous score limit and never reads a prohibition as permission", async () => {
+    const { manager } = setup();
+    for (const [i, limit] of [2, 1, 2].entries()) {
+      const version = committed(await manager.applyTransition({
+        proposal: proposal(i ? "refine" : "new", { sourceTurnId: `change-${i}` }),
+        expectedCurrentVersionId: manager.getCurrent()?.versionId,
+        context: context(), contextFingerprint: "fp-1",
+        sourceRequirement: `不允许删除，综合分最多降${limit}分`,
+        validatedIntent: intent(i ? [] : [goal("target-open-cell-ratio", "increase", "primary", "west")],
+          { forbiddenOperations: ["remove"], maxOverallScoreDecrease: limit })
+      }));
+      expect(version.constraints.filter(item => item.kind === "score_bound" && item.status === "active")).toHaveLength(1);
+      expect(manager.planningIntent()).toMatchObject({ forbiddenOperations: ["remove"], maxOverallScoreDecrease: limit });
+    }
+  });
+
   it("preserves agent identity across new/refine/continue without losing prior goals", async () => {
     const { manager } = setup();
 

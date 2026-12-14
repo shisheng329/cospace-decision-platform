@@ -382,6 +382,18 @@ describe("decision engine", () => {
     });
   });
 
+  it("keeps prohibitions out of local removal intents and preserves a separate optimization request", async () => {
+    const interpreter = new LocalDecisionLanguageInterpreter();
+    const ask = (message: string) => interpreter.interpret(assistantRequestFixture({ message }), new AbortController().signal);
+    for (const question of ["不要删除 A3", "如果删除 A3 会怎样", "do not remove A3"]) {
+      expect((await ask(question)).type).not.toBe("intent");
+    }
+    expect(await ask("帮我改善绿化，不要删除")).toMatchObject({
+      type: "intent", intent: { mode: "optimize", forbiddenOperations: ["remove"] }
+    });
+    expect(await ask("删除 A3")).toMatchObject({ type: "intent", intent: { mode: "remove" } });
+  });
+
   it("handles vague local requests with concrete guidance instead of generic rejections", async () => {
     const interpreter = new LocalDecisionLanguageInterpreter();
     const signal = new AbortController().signal;

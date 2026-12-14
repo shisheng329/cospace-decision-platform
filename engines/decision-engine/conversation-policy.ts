@@ -8,6 +8,24 @@ import type { DecisionProposal } from "@/domain/decision";
 const destructivePattern = /删除|移除|去掉|清除|\bremove\b|\bdelete\b/i;
 const displayCodePattern = /\b[A-Z]+[1-9][0-9]*\b/i;
 
+/** Mentioning an operation is not consent to propose it. Shared by both interpreters' confirmation path. */
+export function removalMention(message: string) {
+  if (!destructivePattern.test(message)) return "none";
+  const compact = message.replace(/\s+/g, "");
+  if (/(?:不|没|别|禁止|避免|无需|拒绝|取消|停止|防止|勿|严禁)[^，。！？,;；]*(?:删除|移除|去掉|清除)/.test(compact)
+    || /\b(?:not|never|avoid|without|no|don['’]t|can['’]t|cannot|mustn['’]t)\b[^,.!?;]*\b(?:remove|delete)\b/i.test(message)) return "prohibited";
+  if (/如果|假如|假设|要是|是否|为什么|怎么|能否|可否|会不会|会怎样|会如何|会有什么|吗[。！!]?$|[?？]/.test(compact)
+    || /\b(?:if|would|could|should|why|how|what)\b/i.test(message)) return "question";
+  return "requested";
+}
+
+export function noRemovalAnswer(zh: boolean): AssistantDecisionResponse {
+  return {
+    type: "answer", claims: [], evidenceRefs: [],
+    message: zh ? "未生成删除建议，当前布局保持不变。" : "No removal was proposed. The layout is unchanged."
+  };
+}
+
 export function appendConversationExchange(
   history: DecisionConversationMessage[],
   user: DecisionConversationMessage,
@@ -56,29 +74,35 @@ export function updateDestructiveIntentState(input: {
   previous?: DestructiveIntentState;
   userTurnId: string;
   userMessage: string;
+  selectedCode?: string;
   response: AssistantDecisionResponse;
 }): DestructiveIntentState | undefined {
   const intent = input.response.type === "intent" ? input.response.intent : input.response.type === "clarification" ? input.response.intentDraft : undefined;
   const responseRequestsRemove = intent?.mode === "remove";
-  const currentDestructive = destructivePattern.test(input.userMessage);
+  const mention = removalMention(input.userMessage);
   const currentCode = input.userMessage.toLocaleUpperCase().match(displayCodePattern)?.[0];
   const referencedCode = responseRequestsRemove ? intent.referencedDisplayCodes[0] : undefined;
 
-  if (currentDestructive) {
+  if (mention === "requested") {
+    const target = currentCode ?? (referencedCode === input.selectedCode ? referencedCode : undefined);
     return {
       operation: "remove",
       sourceUserTurnId: input.userTurnId,
       sourceUserMessage: input.userMessage,
-      targetPendingConfirmation: !(currentCode ?? referencedCode),
-      confirmedTargetCode: currentCode ?? referencedCode,
-      confirmedByUserTurnId: currentCode ?? referencedCode ? input.userTurnId : undefined
+      targetPendingConfirmation: !target,
+      confirmedTargetCode: target,
+      confirmedByUserTurnId: target ? input.userTurnId : undefined
     };
   }
-  if (input.previous?.targetPendingConfirmation && currentCode && responseRequestsRemove && referencedCode === currentCode) {
+  if (input.previous?.targetPendingConfirmation && currentCode && responseRequestsRemove && referencedCode === currentCode
+    && /^(?:就是|是|确认|选)?\s*[A-Z]+[1-9]\d*[。.!！]?$/i.test(input.userMessage.trim())) {
     return { ...input.previous, targetPendingConfirmation: false, confirmedTargetCode: currentCode, confirmedByUserTurnId: input.userTurnId };
   }
-  if (responseRequestsRemove && !input.previous) return undefined;
-  return input.previous;
+  // A read-only aside can keep an unanswered question, never a prior confirmation.
+  if (input.previous?.targetPendingConfirmation && mention === "none" && !currentCode
+    && (input.response.type === "answer" || intent?.mode === "analyze")
+    && !/取消|算了|不用了|停止|放弃|cancel|stop|never mind/i.test(input.userMessage)) return input.previous;
+  return undefined;
 }
 
 export function hasConfirmedDestructiveIntent(response: AssistantDecisionResponse, state?: DestructiveIntentState) {

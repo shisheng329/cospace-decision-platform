@@ -352,6 +352,8 @@ export type DimensionResult = {
 
 export type EvaluationResult = {
   formulaVersion: FormulaVersion;
+  /** Absent on historical snapshots that counted the closing sunlight sample. */
+  calculationRevision?: "sunlight-interval-v1";
   overallScore: number | null;
   completion: {
     completedIndicators: number;

@@ -40,14 +40,18 @@ import {
   type DecisionAssistantSessionResult,
   type PlanningContinuation
 } from "@/engines/decision-engine/assistant-session";
+import { AgentTurnStaleError } from "@/engines/decision-engine/agent-core/agent-turn-router";
 import { appendConversationExchange, plannerOutcomeConversationSummary } from "@/engines/decision-engine/conversation-policy";
 import { decisionMetricObservations, decisionMetricScoreChanges, decisionScoreDeltas } from "@/engines/decision-engine/metric-evaluation";
 import type { AssistantLayoutChangeRecord, LocalCandidateConversationSummary } from "@/engines/decision-engine/conversation-router";
 import {
   activateAgent,
-  commitAssistantLifecycleTurn,
+  getAgentSession,
+  createStudioAgentTurn,
+  finishAgentTurn,
+  revalidateAgent,
   endCurrentGoal as endCurrentGoalAgent,
-  recordProposalProvenance
+  getCurrentGoalSetVersion
 } from "./agent-runtime-bridge";
 import type { AgentEndGoalResult } from "@/engines/decision-engine/agent-core/agent-host-runtime";
 
@@ -78,6 +82,7 @@ type ProposalRequestInput = {
   locale?: AssistantLocale;
   designName?: string;
   activeCandidate?: LocalCandidateConversationSummary;
+  candidateGate?: () => import("@/engines/decision-engine/agent-core/agent-action-policy").AgentCandidateGateProjection;
   isCurrent?: () => boolean;
 };
 
@@ -155,17 +160,18 @@ type AssistantState = {
   contextualPrompt?: { triggerTransactionId: string; text: string };
   lastLayoutChange?: AssistantLayoutChangeRecord;
   setProposalInput: (value: string) => void;
-  setContextualPrompt: (triggerTransactionId: string, text: string) => void;
   clearConversation: () => void;
   appendCandidateReference: (candidateId: string, resumed?: boolean, content?: string) => void;
   clearProposal: () => void;
   restoreProposal: (proposal: DecisionProposal) => void;
   cancelAssistantRequest: () => void;
+  enterDesignScope: (projectId: string | undefined, designId?: string, unchangedSave?: { previousRevisionId: string; savedRevisionId: string }) => void;
+  resetSession: () => void;
   invalidateForLayoutChange: () => void;
   requestProposal: (input: ProposalRequestInput) => Promise<DecisionProposal | undefined>;
   requestAssistant: (input: ProposalRequestInput, recovery?: AssistantRecoveryRequest) => Promise<DecisionAssistantSessionResult | undefined>;
   recoverFailedAssistant: (input: ProposalRequestInput, mode: "remote" | "local") => Promise<DecisionAssistantSessionResult | undefined>;
-  planRetainedIntent: (input: ProposalRequestInput) => Promise<DecisionProposal | undefined>;
+  planRetainedIntent: (input: ProposalRequestInput, mode?: "refresh") => Promise<DecisionProposal | undefined>;
   regenerateRetainedFromCurrent: (input: ProposalRequestInput) => Promise<DecisionProposal | undefined>;
   endCurrentGoal: (input: ProposalRequestInput) => Promise<AgentEndGoalResult>;
   requestInsight: (project: Project, input: InsightRequestInput) => Promise<void>;
@@ -307,16 +313,6 @@ function assistantMessage(response: AssistantDecisionResponse) {
   return response.message.slice(0, 1000);
 }
 
-export function contextualPromptForTransaction(transaction: LayoutTransaction) {
-  const operation = transaction.operations[0];
-  if (!operation) return "分析刚刚完成的布局调整对方案评分和环境表现的影响";
-  if (operation.kind === "add") return "检查新增单元对绿化、日照和通行空间的影响";
-  if (operation.kind === "move") return "分析刚刚移动的空间单元对当前方案的主要影响";
-  if (operation.kind === "rotate") return "分析刚刚旋转的空间单元对日照、通风和空间关系的影响";
-  if (operation.kind === "remove") return "分析移除空间单元后对功能、环境和空间效率的影响";
-  return "分析刚刚完成的布局调整对方案评分和环境表现的影响";
-}
-
 const TIMELINE_LIMIT = 100;
 
 function appendTimeline(current: DecisionAssistantTimelineEntry[], ...entries: DecisionAssistantTimelineEntry[]) {
@@ -352,7 +348,6 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
   modelUnavailable: false,
   contextualPrompt: undefined,
   setProposalInput: (value) => set({ proposalInput: value }),
-  setContextualPrompt: (triggerTransactionId, text) => set({ contextualPrompt: { triggerTransactionId, text } }),
   clearConversation: () => {
     const state = get();
     if (
@@ -370,6 +365,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       assistantEvidenceCatalog: [],
       conversation: [],
       timeline: [],
+      lastLayoutChange: state.lastLayoutChange && { ...state.lastLayoutChange, comparisonMetricId: undefined },
       retainedIntent: undefined,
       retainedIntentBaseline: undefined,
       retainedIntentRequirement: undefined,
@@ -424,6 +420,35 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       repeatedCandidateNote: undefined
     });
   },
+  enterDesignScope: (projectId, designId, unchangedSave) => {
+    const previous = getAgentSession();
+    const project = projectId ?? previous?.projectId;
+    if (project) activateAgent(project, designId);
+    if (previous && previous.sessionId === getAgentSession()?.sessionId) {
+      const { lastLayoutChange, contextualPrompt } = get();
+      get().invalidateForLayoutChange();
+      if (unchangedSave && lastLayoutChange
+        && (lastLayoutChange.savedRevisionId ?? lastLayoutChange.sourceRevisionId) === unchangedSave.previousRevisionId) {
+        set({ lastLayoutChange: { ...lastLayoutChange, savedRevisionId: unchangedSave.savedRevisionId }, contextualPrompt });
+      }
+      return;
+    }
+    get().resetSession();
+  },
+  resetSession: () => {
+    clearCandidatePlanningGateSession();
+    proposalController?.abort();
+    insightController?.abort();
+    proposalController = undefined;
+    insightController = undefined;
+    activeAssistantIdentity = undefined;
+    activeAssistantRequestId = undefined;
+    activeAssistantTurn = undefined;
+    terminalAssistantRequestIds.clear();
+    lastMaterializedOptionShapes = [];
+    useRuntimeFailureStore.getState().clearAll();
+    set(useDecisionAssistantStore.getInitialState(), true);
+  },
   invalidateForLayoutChange: () => {
     clearCandidatePlanningGateSession();
     const assistantRequestWasActive = get().interactionStatus === "interpreting" || get().interactionStatus === "planning";
@@ -464,6 +489,8 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       insightSourceRevisionId: undefined,
       insightSourceContextFingerprint: undefined,
       insightSourceTransactionId: undefined,
+      lastLayoutChange: undefined,
+      contextualPrompt: undefined,
       proposal: undefined,
       proposalStatus: recoveryBecameStale ? "error" : "idle",
       proposalError: recoveryBecameStale ? "方案已更新，请基于最新方案重新生成。" : undefined,
@@ -563,6 +590,12 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
     const turnId = recovery?.snapshot.turnId ?? nextUuid("assistant-turn");
     if (!message) {
       set({ interactionStatus: "error", proposalStatus: "error", proposalError: "请描述你想了解或调整的空间问题。" });
+      return undefined;
+    }
+    const priorSession = getAgentSession();
+    activateAgent(input.project.id, input.designId);
+    if (priorSession && priorSession.sessionId !== getAgentSession()?.sessionId) {
+      get().resetSession();
       return undefined;
     }
     activeAssistantRequestId = requestId;
@@ -679,29 +712,17 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         ? undefined
         : activeAssistantIdentity;
       const plannerRequest = createPlannerRequest(input, bundle, requestId, requestedAt, controller);
-      let result: DecisionAssistantSessionResult;
-      if (recovery?.mode === "local") {
-        result = await localAssistantSession.interpretAndMaybePlan({
-          assistantRequest,
-          plannerRequest,
-          userTurnId: `${turnId}-user`,
-          previousDestructiveIntentState: get().destructiveIntentState,
-          activeCandidate: input.activeCandidate,
-          lastLayoutChange: get().lastLayoutChange,
-          getCurrentIdentity
-        });
-      } else {
-        result = await assistantSession.interpretAndMaybePlan({
-          assistantRequest,
-          plannerRequest,
-          userTurnId: `${turnId}-user`,
-          previousDestructiveIntentState: get().destructiveIntentState,
-          activeCandidate: input.activeCandidate,
-          lastLayoutChange: get().lastLayoutChange,
-          getCurrentIdentity
-        });
-      }
+      const agent = createStudioAgentTurn({ bundle, plannerRequest, turnId, isCurrent: () => Boolean(getCurrentIdentity()), candidateGate: input.candidateGate });
+      const session = recovery?.mode === "local" ? localAssistantSession : assistantSession;
+      const lastLayoutChange = get().lastLayoutChange;
+      const result = await session.interpretAndMaybePlan({
+        agent, assistantRequest, plannerRequest, userTurnId: `${turnId}-user`,
+        previousDestructiveIntentState: get().destructiveIntentState,
+        activeCandidate: input.activeCandidate, lastLayoutChange, getCurrentIdentity
+      });
       if (!getCurrentIdentity()) throw new DecisionAssistantStaleError();
+      const turn = agent.finish(result.proposal ? "proposal" : result.response.type === "clarification" ? "clarification" : "answer");
+      finishAgentTurn(turn.turnId, result.response);
       const plannerOutcomeSummary = result.proposal ? plannerOutcomeConversationSummary(result.proposal) : undefined;
       const conversation = appendConversationExchange(
         get().conversation,
@@ -718,20 +739,11 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         useRuntimeFailureStore.getState().protect(previousFailure.failureKey, false);
         useRuntimeFailureStore.getState().clear("assistant_turn", previousFailure.turnId);
       }
-      activateAgent(input.project.id, input.designId);
-      await commitAssistantLifecycleTurn({
-        turnId,
-        message,
-        response: result.response,
-        context: bundle.context,
-        contextFingerprint: bundle.contextFingerprint,
-        metricAliases: semanticContext.metricCatalog.flatMap((metric) => [metric.metricId, metric.label, ...metric.aliases]),
-        requestId
-      });
-      if (result.proposal) recordProposalProvenance(result.proposal.proposalId);
       set({
         assistantResponse: result.response,
-        assistantEvidenceCatalog: semanticContext.evidenceCatalog,
+        ...(lastLayoutChange && get().lastLayoutChange === lastLayoutChange
+          ? { lastLayoutChange: { ...lastLayoutChange, comparisonMetricId: agent.comparisonMetricId } } : {}),
+        assistantEvidenceCatalog: [...semanticContext.evidenceCatalog, ...agent.followUpEvidence],
         conversation,
         proposalInput: "",
         proposal: result.proposal,
@@ -776,7 +788,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       return result;
     } catch (error) {
       if (isAbortError(error) || activeAssistantRequestId !== requestId || controller.signal.aborted) return undefined;
-      const classified = error instanceof DecisionAssistantStaleError
+      const classified = error instanceof DecisionAssistantStaleError || error instanceof AgentTurnStaleError
         ? runtimeError("stale", "stale_context", { requestId, turnId }, { recoverability: "regenerate_current" })
         : classifyRuntimeError(error, { requestId, turnId }, "unknown");
       const stale = classified.stage === "stale";
@@ -862,12 +874,18 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         analysisState: input.analysisState,
         signal: controller.signal
       });
-      return await endCurrentGoalAgent({ context: bundle.context, contextFingerprint: bundle.contextFingerprint });
+      if (input.isCurrent && !input.isCurrent()) return { status: "no_session" };
+      const result = await endCurrentGoalAgent({ ...bundle, isCurrent: input.isCurrent });
+      if (result.status === "committed") {
+        finishAgentTurn(result.version.sourceTurnId);
+        get().cancelAssistantRequest();
+      }
+      return result;
     } finally {
       controller.abort();
     }
   },
-  planRetainedIntent: async (input) => {
+  planRetainedIntent: async (input, mode) => {
     const state = get();
     const continuation = state.planningContinuation;
     const continuationBaseline = state.planningContinuationBaseline;
@@ -878,7 +896,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
     proposalController?.abort();
     proposalController = new AbortController();
     const controller = proposalController;
-    const baseline = continuationBaseline ?? state.retainedIntentBaseline!;
+    let baseline = continuationBaseline ?? state.retainedIntentBaseline!;
     const continuationIdentity = continuation?.continuationId ?? baseline.requestId;
     useRuntimeFailureStore.getState().clear("continuation", continuationIdentity);
     activeAssistantIdentity = baseline;
@@ -895,11 +913,17 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         analysisState: input.analysisState,
         signal: controller.signal
       });
-      if (bundle.contextFingerprint !== baseline.contextFingerprint
-        || input.project.id !== baseline.projectId
-        || input.designId !== baseline.designId
-        || input.workingRevisionId !== baseline.workingRevisionId
-        || (input.isCurrent && !input.isCurrent())) {
+      if (controller.signal.aborted) return undefined;
+      if (input.project.id !== baseline.projectId || input.designId !== baseline.designId || (input.isCurrent && !input.isCurrent())) {
+        throw new DecisionAssistantStaleError();
+      }
+      if (mode === "refresh") {
+        baseline = {
+          ...baseline, workingRevisionId: input.workingRevisionId, contextFingerprint: bundle.contextFingerprint,
+          requestId: nextRequestId("regenerate-request", proposalSequence++)
+        };
+        activeAssistantIdentity = baseline;
+      } else if (bundle.contextFingerprint !== baseline.contextFingerprint || input.workingRevisionId !== baseline.workingRevisionId) {
         throw new DecisionAssistantStaleError();
       }
       const getCurrentIdentity = () => controller.signal.aborted
@@ -909,15 +933,18 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         : activeAssistantIdentity;
       const plannerRequest = createPlannerRequest(input, bundle, baseline.requestId, new Date().toISOString(), controller);
       stage = "planning";
-      const proposal = continuation
-        ? await assistantSession.planContinuation({ continuation, plannerRequest, baseline, getCurrentIdentity })
-        : await assistantSession.planRetainedIntent({
-          intent: state.retainedIntent!,
-          sourceRequirement: state.retainedIntentRequirement!,
-          plannerRequest,
-          baseline,
-          getCurrentIdentity
-        });
+      const agent = createStudioAgentTurn({
+        bundle, plannerRequest, turnId: baseline.requestId, isCurrent: () => Boolean(getCurrentIdentity()), candidateGate: input.candidateGate
+      });
+      await agent.refresh();
+      const { proposal, preparation } = await agent.execute("planning", continuation?.intent ?? state.retainedIntent!,
+        continuation?.sourceRequirement ?? state.retainedIntentRequirement!, state.destructiveIntentState);
+      if (!getCurrentIdentity()) throw new DecisionAssistantStaleError();
+      finishAgentTurn(agent.finish(proposal ? "proposal" : "answer").turnId);
+      if (!proposal) {
+        set({ proposalStatus: "idle", interactionStatus: "ready", proposalError: preparation.feasibility.issues[0] ?? "当前方案没有可执行的调整。" });
+        return undefined;
+      }
       set({
         proposal,
         proposalStatus: "ready",
@@ -931,10 +958,9 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         planningContinuationBaseline: undefined,
         continuationFailureKey: undefined
       });
-      recordProposalProvenance(proposal.proposalId);
       return proposal;
     } catch (error) {
-      if (isAbortError(error)) return undefined;
+      if (isAbortError(error) || controller.signal.aborted) return undefined;
       const stale = error instanceof DecisionAssistantStaleError;
       const classified = stale
         ? runtimeError("stale", "stale_context", { requestId: baseline.requestId, turnId: continuationIdentity }, { recoverability: "regenerate_current", cause: error })
@@ -954,83 +980,7 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       return undefined;
     }
   },
-  regenerateRetainedFromCurrent: async (input) => {
-    const state = get();
-    const continuation = state.planningContinuation;
-    const retained = state.retainedIntent;
-    if ((!continuation || !state.planningContinuationBaseline) && (!retained || !state.retainedIntentBaseline || !state.retainedIntentRequirement)) {
-      set({ interactionStatus: "error", proposalStatus: "error", proposalError: "当前没有可继续生成的调整目标。" });
-      return undefined;
-    }
-    proposalController?.abort();
-    proposalController = new AbortController();
-    const controller = proposalController;
-    const identity = continuation?.continuationId ?? state.retainedIntentBaseline!.requestId;
-    useRuntimeFailureStore.getState().clear("continuation", identity);
-    set({ interactionStatus: "planning", proposalStatus: "calculating", proposalError: undefined, proposal: undefined, continuationFailureKey: undefined });
-    let stage: "context_build" | "planning" = "context_build";
-    try {
-      const bundle = await buildDecisionContext({
-        project: input.project,
-        placedUnits: input.placedUnits,
-        workingRevisionId: input.workingRevisionId,
-        designId: input.designId,
-        selectedPlacementId: input.selectedPlacementId,
-        selectedSpaceUnitId: input.selectedSpaceUnitId,
-        analysisState: input.analysisState,
-        signal: controller.signal
-      });
-      const baseline: DecisionAssistantRequestIdentity = {
-        projectId: input.project.id,
-        designId: input.designId,
-        workingRevisionId: input.workingRevisionId,
-        contextFingerprint: bundle.contextFingerprint,
-        requestId: nextRequestId("regenerate-request", proposalSequence++)
-      };
-      activeAssistantIdentity = baseline;
-      const getCurrentIdentity = () => controller.signal.aborted
-        || activeAssistantIdentity?.requestId !== baseline.requestId
-        || (input.isCurrent && !input.isCurrent())
-        ? undefined
-        : activeAssistantIdentity;
-      const plannerRequest = createPlannerRequest(input, bundle, baseline.requestId, new Date().toISOString(), controller);
-      stage = "planning";
-      const proposal = continuation
-        ? await assistantSession.planContinuation({ continuation, plannerRequest, baseline, getCurrentIdentity })
-        : await assistantSession.planRetainedIntent({ intent: retained!, sourceRequirement: state.retainedIntentRequirement!, plannerRequest, baseline, getCurrentIdentity });
-      set({
-        proposal,
-        proposalStatus: "ready",
-        proposalError: undefined,
-        repeatedCandidateNote: deriveRepeatedCandidateNote(proposal),
-        interactionStatus: "ready",
-        retainedIntent: undefined,
-        retainedIntentBaseline: undefined,
-        retainedIntentRequirement: undefined,
-        planningContinuation: undefined,
-        planningContinuationBaseline: undefined,
-        continuationFailureKey: undefined
-      });
-      recordProposalProvenance(proposal.proposalId);
-      return proposal;
-    } catch (error) {
-      if (isAbortError(error)) return undefined;
-      const stale = error instanceof DecisionAssistantStaleError;
-      const classified = stale
-        ? runtimeError("stale", "stale_context", { requestId: identity, turnId: identity }, { recoverability: "regenerate_current", cause: error })
-        : classifyRuntimeError(error, { requestId: identity, turnId: identity }, stage);
-      const failure = recordRuntimeFailure("continuation", identity, classified);
-      reportDecisionRuntimeFailure("proposal", classified);
-      set({
-        proposal: undefined,
-        proposalStatus: "error",
-        interactionStatus: "error",
-        proposalError: undefined,
-        continuationFailureKey: failure.failureKey
-      });
-      return undefined;
-    }
-  },
+  regenerateRetainedFromCurrent: (input) => get().planRetainedIntent(input, "refresh"),
   requestInsight: async (project, input) => {
     insightController?.abort();
     insightController = new AbortController();
@@ -1062,6 +1012,9 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
       if (after.contextFingerprint !== sourceContextFingerprint) return;
       if (input.isCurrent && !input.isCurrent()) return;
       if (controller.signal.aborted || get().insightRequestId !== requestId) return;
+      if (getCurrentGoalSetVersion()) await revalidateAgent(after, () =>
+        !controller.signal.aborted && get().insightRequestId === requestId && (input.isCurrent?.() ?? true));
+      if (controller.signal.aborted || get().insightRequestId !== requestId) return;
       const insights = generateDecisionInsights({ before, after, transaction: input.transaction });
       if (input.isCurrent && !input.isCurrent()) return;
       const current = await buildDecisionContext({
@@ -1082,15 +1035,23 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
           const change = scoreChanges[entry.metricId];
           if (!change || change.before === null || change.after === null) return [];
           return [{ metricId: entry.metricId, label: entry.businessName.zh, before: change.before, after: change.after, delta: change.delta, unit: "分" }];
-        })
-        .filter((item) => Math.abs(item.delta ?? 0) > 1e-9)
-        .sort((left, right) => Math.abs(right.delta ?? 0) - Math.abs(left.delta ?? 0))
-        .slice(0, 6);
+        });
+      // Use the committed transaction, even if the user has since selected another unit.
+      const affectedIds = new Set(insights.flatMap(insight => insight.relatedPlacementIds));
+      const displayCodes = [...affectedIds].flatMap(id => {
+        const placement = current.context.placements.find(item => item.id === id)
+          ?? before.context.placements.find(item => item.id === id);
+        return placement?.displayCode ? [placement.displayCode] : [];
+      });
+      const operation = input.transaction.operations.length === 1 ? input.transaction.operations[0] : undefined;
+      const action = operation?.kind === "set-locked" ? undefined : operation?.kind;
+      const prompt = insights[0]?.suggestedIntent;
       const overallChange = scoreChanges.overall;
       const lastLayoutChange: AssistantLayoutChangeRecord = {
         changeId: `layout-change-${requestId}`,
         transactionId: input.triggerTransactionId ?? input.transaction.id,
         transactionLabel: input.transaction.label,
+        action, displayCodes, analysisPrompt: prompt,
         appliedAt: new Date().toISOString(),
         sourceRevisionId: input.sourceRevisionId,
         sourceContextFingerprint: current.contextFingerprint,
@@ -1098,16 +1059,14 @@ export const useDecisionAssistantStore = create<AssistantState>((set, get) => ({
         metricChanges
       };
       set({
-        insights: input.candidateReviewActive ? insights : insights,
+        insights,
         insightStatus: "ready",
         insightError: undefined,
         insightSourceRevisionId: input.sourceRevisionId,
         insightSourceContextFingerprint: current.contextFingerprint,
         insightSourceTransactionId: input.triggerTransactionId ?? input.transaction.id,
         lastLayoutChange,
-        contextualPrompt: insights[0]?.suggestedIntent
-          ? { triggerTransactionId: input.triggerTransactionId ?? input.transaction.id, text: insights[0].suggestedIntent }
-          : get().contextualPrompt
+        contextualPrompt: prompt ? { triggerTransactionId: lastLayoutChange.transactionId, text: prompt } : undefined
       });
     } catch (error) {
       if (isAbortError(error)) return;

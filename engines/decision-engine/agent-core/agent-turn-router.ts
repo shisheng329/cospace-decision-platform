@@ -15,11 +15,13 @@ import {
   type LocalCandidateConversationSummary
 } from "../conversation-router";
 import type { DecisionLanguageInterpreter } from "../language-interpreter";
+import { explicitConstraintTurn } from "../local-language-interpreter";
 
 export type AgentTurnRouterResult = {
   response: AssistantDecisionResponse;
   responseSource: "local_deterministic" | "provider";
   turnIntent?: AssistantTurnIntent;
+  comparisonMetricId?: string;
   transitionProposal?: AgentTransitionProposal;
 };
 
@@ -49,6 +51,7 @@ export type AgentTurnRouterInput = {
   activeCandidate?: LocalCandidateConversationSummary;
   lastLayoutChange?: AssistantLayoutChangeRecord;
   getCurrentIdentity: () => AgentTurnRouteIdentity | undefined;
+  continuationIntent?: import("@/domain/decision-assistant").DecisionIntent;
 };
 
 export class AgentTurnStaleError extends Error {
@@ -98,8 +101,10 @@ function normalized(value: string): string {
 
 const exactCancelPattern = /^(取消|算了|不用了|停止|cancel|stop|never mind)[。.!！]?$/i;
 const specificCancelPattern = /(取消|放弃|不做|不用|停止|算了).*(目标|方案|计划)/;
-const bareContinuePattern = /^(继续|接着|continue)([。.!！])?$/i;
-const explicitNewGoalPattern = /(新目标|换(一)?个目标|重新开始一个目标|开始一个新目标|startanewgoal|startnewgoal)/i;
+// Only an unqualified continuation can bypass interpretation. A suffix may
+// introduce a new constraint, a different object or a question.
+const bareContinuePattern = /^(?:(?:那|那么|请)?(?:继续|接着)(?:(?:刚才|之前|上一个|这个)(?:的)?(?:调整|目标|优化|建议|方案|规划)?)?(?:吧)?|continue(?:(?:the)?(?:previous|last|this)(?:plan|goal|adjustment)?)?)[。.!！]?$/i;
+const explicitNewGoalPattern = /(新目标|只(?:优化|考虑|调整)|换(一)?个目标|重新开始一个目标|开始一个新目标|startanewgoal|startnewgoal)/i;
 
 function isCancelLifecycle(message: string, metricAliases: readonly string[]): boolean {
   if (exactCancelPattern.test(message.trim())) return true;
@@ -114,11 +119,7 @@ function isCancelLifecycle(message: string, metricAliases: readonly string[]): b
 }
 
 function isContinueLifecycle(message: string): boolean {
-  const value = normalized(message);
-  if (bareContinuePattern.test(value)) return true;
-  return /继续(刚才|之前|上一个|这个)/.test(value)
-    || /接着(刚才|之前)/.test(value)
-    || /continue(the)?(previous|last|this)/.test(value);
+  return bareContinuePattern.test(normalized(message));
 }
 
 function isExplicitNewGoal(message: string): boolean {
@@ -194,16 +195,31 @@ export class AgentTurnRouter {
       semanticContext: assistantRequest.semanticContext,
       activeCandidate,
       contextFingerprint: assistantRequest.contextFingerprint,
-      lastLayoutChange
+      lastLayoutChange,
+      primaryMetricIds: input.continuationIntent?.goals.filter(goal => goal.priority === "primary").map(goal => goal.metricId)
     });
 
     let response: AssistantDecisionResponse;
     let responseSource: "local_deterministic" | "provider";
     let turnIntent: AssistantTurnIntent | undefined;
-    if (fastPath.resolved) {
+    let comparisonMetricId: string | undefined;
+    const constraint = input.continuationIntent ? explicitConstraintTurn(assistantRequest) : undefined;
+    if (constraint) {
+      response = constraint;
+      responseSource = "local_deterministic";
+      turnIntent = constraint.type === "intent" ? "refinement" : "clarification_response";
+    } else if (input.continuationIntent && isContinueLifecycle(assistantRequest.message)) {
+      response = {
+        type: "intent", intent: input.continuationIntent, executableRequested: true,
+        message: assistantRequest.semanticContext.locale === "zh" ? "沿用当前目标和已确认的限制生成建议。" : "Continuing with the current goals and constraints.",
+        evidenceRefs: [], claims: [], assumptions: []
+      };
+      responseSource = "local_deterministic";
+    } else if (fastPath.resolved) {
       response = fastPath.response;
       responseSource = "local_deterministic";
       turnIntent = fastPath.turnIntent;
+      comparisonMetricId = fastPath.comparisonMetricId;
     } else {
       response = await this.interpreter.interpret(assistantRequest, signal);
       responseSource = "provider";
@@ -229,6 +245,6 @@ export class AgentTurnRouter {
       throw new AgentTurnStaleError("identity");
     }
 
-    return { response, responseSource, turnIntent, transitionProposal };
+    return { response, responseSource, turnIntent, transitionProposal, comparisonMetricId };
   }
 }

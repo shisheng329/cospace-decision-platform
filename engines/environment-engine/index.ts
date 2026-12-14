@@ -219,21 +219,26 @@ function evaluateSunlight(context: EvaluationContext, parameters: ScoringParamet
   const heights = buildingHeightMap(context);
   const samplesPerAxis = Math.max(1, Math.round(context.site.cellSizeM / spacing));
   const day = dayOfYear(monthDay);
+  const durationMinutes = Math.round((end - start) * 60);
+  if (stepMinutes <= 0 || durationMinutes < 0) throw new Error("Invalid sunlight analysis interval");
+  // Each sample represents the interval starting at that time. The end is exclusive.
+  const intervals: Array<ReturnType<typeof solarPosition> & { minutes: number }> = [];
+  for (let elapsed = 0; elapsed < durationMinutes; elapsed += stepMinutes) {
+    const sun = solarPosition({ latitude, longitude, utcOffsetHours, day, localHour: start + elapsed / 60, northAngleDeg: context.site.northAngleDeg });
+    if (sun.altitude > 0) intervals.push({ ...sun, minutes: Math.min(stepMinutes, durationMinutes - elapsed) });
+  }
   const values = outdoorCells.map((cell) => {
-    let totalHours = 0;
+    let totalMinutes = 0;
     for (let sampleRow = 0; sampleRow < samplesPerAxis; sampleRow += 1) {
       for (let sampleCol = 0; sampleCol < samplesPerAxis; sampleCol += 1) {
         const x = (cell.col + (sampleCol + 0.5) / samplesPerAxis) * context.site.cellSizeM;
         const z = (cell.row + (sampleRow + 0.5) / samplesPerAxis) * context.site.cellSizeM;
-        let sunlitSteps = 0;
-        for (let hour = start; hour <= end + 1e-9; hour += stepMinutes / 60) {
-          const sun = solarPosition({ latitude, longitude, utcOffsetHours, day, localHour: hour, northAngleDeg: context.site.northAngleDeg });
-          if (sun.altitude > 0 && !isSunOccluded(context, heights, x, z, sampleHeight, sun.altitude, sun.azimuth)) sunlitSteps += 1;
+        for (const sun of intervals) {
+          if (!isSunOccluded(context, heights, x, z, sampleHeight, sun.altitude, sun.azimuth)) totalMinutes += sun.minutes;
         }
-        totalHours += sunlitSteps * stepMinutes / 60;
       }
     }
-    return { ...cell, value: totalHours / (samplesPerAxis * samplesPerAxis) };
+    return { ...cell, value: totalMinutes / (60 * samplesPerAxis * samplesPerAxis) };
   });
   const averageHours = values.reduce((sum, cell) => sum + cell.value, 0) / values.length;
   const score = 100 * values.reduce((sum, cell) => sum + Math.min(1, cell.value / targetHours), 0) / values.length;
@@ -390,7 +395,7 @@ function greenLayer(outdoorCells: OutdoorAnalysisCell[]): ScalarGridResult {
 function sunlightLayer(options: { status: IndicatorStatus; cells: Array<GridCellRef & { value: number }>; warnings: string[] }): ScalarGridResult {
   return {
     kind: "scalar-grid", layerId: "sunlight", formulaId: "sunlight_v2", formulaVersion: "platform_v2", status: options.status, estimated: true,
-    provenance: { source: "platform_v2", method: "deterministic_solar_position_and_envelope_occlusion", precision: { zh: "简化包络级日照估算，不是法规级日照分析。", en: "Simplified envelope-level sunlight estimate; not regulation-grade." }, deterministic: true },
+    provenance: { source: "platform_v2", method: "solar_position_and_envelope_occlusion_interval_minutes", precision: { zh: "简化包络级日照估算，不是法规级日照分析。", en: "Simplified envelope-level sunlight estimate; not regulation-grade." }, deterministic: true },
     min: options.cells.length ? Math.min(...options.cells.map((cell) => cell.value)) : null,
     max: options.cells.length ? Math.max(...options.cells.map((cell) => cell.value)) : null,
     unit: "h", legend: { zh: "简化日照时数", en: "Simplified sunlight hours" }, cells: options.cells, warnings: options.warnings

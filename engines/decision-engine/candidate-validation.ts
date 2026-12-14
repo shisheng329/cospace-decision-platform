@@ -4,7 +4,7 @@ import type { PlacedSpaceUnit, Project } from "@/domain/types";
 import { candidateOperationStatus, projectCandidateLayout } from "@/engines/candidate-layout-engine";
 import { applyLayoutTransaction, createLayoutTransaction } from "@/engines/layout-operation-engine";
 import { buildDecisionContext } from "./context";
-import { fingerprintLayout } from "./fingerprint";
+import { fingerprintDecisionContext, fingerprintLayout } from "./fingerprint";
 import { buildIntentTargetAggregate } from "./intent-target";
 import { getStableAnalysisDomain } from "./analysis-domain";
 import { decisionMetricObservations, decisionScoreDeltas } from "./metric-evaluation";
@@ -41,6 +41,24 @@ export async function validateCandidateContext(input: {
     reason: !baseRevisionMatches ? "revision" : !layoutMatches ? "layout" : !contextMatches ? "context" : undefined
   } as const;
 }
+
+/** A save changes identity, but cannot make a mismatched recommendation fresh. */
+export async function prepareCandidateSave(
+  input: Parameters<typeof validateCandidateContext>[0], designId: string, revisionId: string
+) {
+  const validation = await validateCandidateContext(input);
+  const baseline = {
+    designId, revisionId, candidateId: input.candidate.id, expectedUpdatedAt: input.candidate.updatedAt,
+    expectedRevisionId: input.workingRevisionId, expectedDesignId: input.designId
+  };
+  if (!validation.ok) return { ...baseline, fingerprints: undefined };
+  const context = { ...validation.bundle.context, designId, workingRevisionId: revisionId };
+  const [baseLayoutFingerprint, baseContextFingerprint] = await Promise.all([
+    fingerprintLayout(context), fingerprintDecisionContext(context)
+  ]);
+  return { ...baseline, fingerprints: { baseLayoutFingerprint, baseContextFingerprint } };
+}
+
 function stableAnalysisDomain(project: Project, layerId: string): readonly [number, number] {
   return getStableAnalysisDomain(project, layerId);
 }

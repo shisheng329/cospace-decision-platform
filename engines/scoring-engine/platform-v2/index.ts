@@ -246,6 +246,7 @@ function evaluateWithShared(context: EvaluationContext, ruleSet: ScoringRuleSet,
   const completedIndicators = indicators.filter((indicator) => indicator.status === "complete" || indicator.status === "estimated").length;
   return {
     formulaVersion: "platform_v2",
+    calculationRevision: "sunlight-interval-v1",
     overallScore,
     completion: { completedIndicators, totalIndicators: 12, ratio: completedIndicators / 12 },
     dimensions,

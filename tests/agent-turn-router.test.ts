@@ -244,6 +244,30 @@ describe("AgentTurnRouter transition derivation", () => {
     expect(result.transitionProposal?.transition).toBe("continue");
   });
 
+  it("keeps appended restrictions and questions out of the bare continue shortcut", async () => {
+    const prior = intentResponse("optimize");
+    if (prior.type !== "intent") throw new Error("Expected intent");
+    const next = intentResponse("optimize");
+    if (next.type !== "intent") throw new Error("Expected intent");
+    next.intent.protectedDisplayCodes = ["A10"];
+    const spy = spyInterpreter(next);
+    const currentGoalSetVersion = makeGoalSetVersion();
+    const router = new AgentTurnRouter(spy.interpreter);
+    const result = await router.route({
+      ...buildInput({ message: "继续刚才的调整，但不要动 A10", currentGoalSetVersion }),
+      continuationIntent: prior.intent
+    });
+    expect(spy.called()).toBe(1);
+    expect(result.transitionProposal?.transition).toBe("refine");
+    expect(result.response).toMatchObject({ intent: { protectedDisplayCodes: ["A10"] } });
+    const question = await new AgentTurnRouter(spyInterpreter(answerResponse()).interpreter).route({
+      ...buildInput({ message: "继续刚才的方案会怎样？", currentGoalSetVersion }),
+      continuationIntent: prior.intent
+    });
+    expect(question.response.type).toBe("answer");
+    expect(question.transitionProposal).toBeUndefined();
+  });
+
   it("does not fabricate new when a continue phrase has no active GoalSet", async () => {
     const spy = spyInterpreter(clarificationResponse());
     const router = new AgentTurnRouter(spy.interpreter);

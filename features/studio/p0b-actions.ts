@@ -138,7 +138,9 @@ function materializeCandidateTransaction(read: ReadState, transaction: LayoutTra
   let hydration = hydratePlacementInstanceNumbers(read().placedUnits, { nextBySpaceUnitId: { ...(read().nextInstanceNumberBySpaceUnitId ?? {}) }, numberByPlacementId: {} }).state;
   const operations = transaction.operations.map((operation) => {
     if (operation.kind !== "add") return operation;
-    const result = hydratePlacementInstanceNumbers([operation.placement], hydration);
+    // Older saved previews can carry a speculative number. The Design allocator
+    // owns the actual number used both for evaluation and for the commit.
+    const result = hydratePlacementInstanceNumbers([{ ...operation.placement, instanceNumber: undefined }], hydration);
     hydration = result.state;
     return { ...operation, placement: result.placedUnits[0] };
   });
@@ -728,11 +730,9 @@ export function rejectCandidateAction(read: ReadState, write: WriteState): Candi
   return saveCandidateState(finalCandidate, write, { candidatePreviewOpen: false, canvasInteractionMode: "select", hoveredCandidateOperationId: undefined });
 }
 
-export function restoreDesignVersionAction(project: Project, version: DesignVersion, read: ReadState, write: WriteState): LayoutOperationStatus {
-  const designId = read().activeLayoutId;
-  if (!designId || version.designId !== designId) return "not_found";
+export function createRestoreTransaction(placedUnits: PlacedSpaceUnit[], version: DesignVersion): LayoutTransaction {
   const operations: LayoutOperation[] = [];
-  read().placedUnits.forEach((placement) => {
+  placedUnits.forEach((placement) => {
     let removable = placement;
     if (placement.locked) {
       removable = { ...placement, locked: false };
@@ -741,16 +741,5 @@ export function restoreDesignVersionAction(project: Project, version: DesignVers
     operations.push({ id: makeLayoutOperationId("remove"), kind: "remove", placement: removable });
   });
   version.placedUnits.forEach((placement) => operations.push({ id: makeLayoutOperationId("add"), kind: "add", placement: { ...placement } }));
-  const status = operations.length === 0 ? "valid" : read().executeTransaction(project, createLayoutTransaction("Restore design version", operations, "restore"));
-  if (status !== "valid") return status;
-  new LocalStorageDesignRepository().restoreVersion(designId, version.id);
-  const restoredAnalysisState = version.analysisState ?? {
-    visibilityProbes: [],
-    activeProbeId: undefined,
-    spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } }
-  };
-  write({ visibilityProbes: restoredAnalysisState.visibilityProbes.map((probe) => ({ ...probe })), activeProbeId: restoredAnalysisState.activeProbeId, spatialAnalysisParameters: { sunlight: { ...restoredAnalysisState.spatialAnalysisParameters.sunlight }, wind: { ...restoredAnalysisState.spatialAnalysisParameters.wind }, visibility: { ...restoredAnalysisState.spatialAnalysisParameters.visibility } } });
-  const revision = persistWorkingRevision(project, read, write);
-  write({ activeLayoutId: designId, workingRevisionId: revision.id, candidate: undefined, candidatePreviewOpen: false });
-  return "valid";
+  return createLayoutTransaction("Restore design version", operations, "restore");
 }

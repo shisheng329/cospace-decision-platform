@@ -16,6 +16,8 @@ import {
   type PlacementNumberHydrationState
 } from "@/engines/placement-code-engine";
 import { canDeleteDesign } from "@/domain/design-permissions";
+import { isActiveCandidate, isCandidateOptionEvaluationFresh, nextCandidateUpdatedAt } from "@/engines/candidate-layout-engine";
+import type { prepareCandidateSave } from "@/engines/decision-engine/candidate-validation";
 import { normalizeDecisionProposalSnapshot } from "@/engines/decision-engine/schema";
 import { LocalStorageDesignActorRepository } from "./LocalStorageDesignActorRepository";
 
@@ -337,6 +339,9 @@ function hydrateCandidate(
     ...candidate,
     operations: candidate.operations.map((entry) => {
       const operation = entry.operation;
+      // An unaccepted add is only a preview. Reading it must not advance the
+      // formal allocator or assign the next number to every alternative.
+      if (operation.kind === "add" && candidate.operationStatuses?.[operation.id] !== "accepted") return entry;
       if (operation.kind === "add" || operation.kind === "remove") {
         return { ...entry, operation: { ...operation, placement: hydrate(operation.placement) } };
       }
@@ -430,6 +435,7 @@ function upgradeEnvelope(parsed: ParsedEnvelope, actorId?: string): DesignStorag
       revision.placedUnits.forEach((placement) => mergeNumber(placement.spaceUnitId, placement.instanceNumber === undefined ? undefined : placement.instanceNumber + 1));
     });
     candidates.filter((candidate) => candidate.designId === design.id).forEach((candidate) => candidate.operations.forEach((entry) => {
+      if (entry.operation.kind === "add" && candidate.operationStatuses?.[entry.operation.id] !== "accepted") return;
       const placement = entry.operation.kind === "move" || entry.operation.kind === "rotate" || entry.operation.kind === "set-locked" ? entry.operation.after : entry.operation.placement;
       mergeNumber(placement.spaceUnitId, placement.instanceNumber === undefined ? undefined : placement.instanceNumber + 1);
     }));
@@ -481,6 +487,7 @@ export type CoordinatedWorkingCommitInput = {
   projectId: string;
   designId?: string;
   expectedRevisionId?: string;
+  restoreVersionId?: string;
   revision: Omit<WorkingLayoutRevision, "revisionNumber">;
   nextInstanceNumberBySpaceUnitId: Record<string, number>;
   draftId?: string;
@@ -668,20 +675,48 @@ export class LocalStorageDesignRepository {
     return version ? { ...version, placedUnits: clonePlacements(version.placedUnits), analysisState: cloneAnalysisState(version.analysisState ?? LEGACY_ANALYSIS_STATE_V1_1) } : undefined;
   }
 
+  listDesignSnapshots(projectId?: string) {
+    const { designs, versions } = this.readEnvelope();
+    const byDesign = new Map<string, DesignVersion[]>();
+    for (const version of versions) {
+      const group = byDesign.get(version.designId) ?? [];
+      group.push(version);
+      byDesign.set(version.designId, group);
+    }
+    return designs.flatMap(design => {
+      if (projectId && design.projectId !== projectId) return [];
+      const history = byDesign.get(design.id) ?? [];
+      const current = history.find(version => version.id === design.currentVersionId);
+      if (!current) return [];
+      return [{
+        record: { ...design, nextInstanceNumberBySpaceUnitId: { ...design.nextInstanceNumberBySpaceUnitId } },
+        layout: this.toLegacyLayout(design, current),
+        versions: history.sort((a, b) => b.versionNumber - a.versionNumber).map(version => ({
+          ...version, placedUnits: clonePlacements(version.placedUnits),
+          analysisState: cloneAnalysisState(version.analysisState ?? LEGACY_ANALYSIS_STATE_V1_1)
+        }))
+      }];
+    });
+  }
+
   listDesigns(projectId?: string): DesignLayout[] {
-    return this.listDesignRecords(projectId)
-      .map((design) => this.toLegacyLayout(design))
-      .filter((design): design is DesignLayout => Boolean(design));
+    const { designs, versions } = this.readEnvelope();
+    const byId = new Map(versions.map(version => [version.id, version]));
+    return designs.flatMap(design => {
+      const current = byId.get(design.currentVersionId);
+      return current && current.designId === design.id && (!projectId || projectId === design.projectId)
+        ? [this.toLegacyLayout(design, current)] : [];
+    });
   }
 
   getDesign(designId: string) {
-    const design = this.getDesignRecord(designId);
-    return design ? this.toLegacyLayout(design) : undefined;
+    const { designs, versions } = this.readEnvelope();
+    const design = designs.find(item => item.id === designId);
+    const version = versions.find(item => item.id === design?.currentVersionId && item.designId === designId);
+    return design && version ? this.toLegacyLayout(design, version) : undefined;
   }
 
-  private toLegacyLayout(design: Design): DesignLayout | undefined {
-    const version = this.getVersion(design.currentVersionId);
-    if (!version) return undefined;
+  private toLegacyLayout(design: Design, version: DesignVersion): DesignLayout {
     return {
       designId: design.id,
       projectId: design.projectId,
@@ -780,7 +815,8 @@ export class LocalStorageDesignRepository {
   saveDesignWithWorkingRevision(
     design: DesignLayout,
     revisionInput: Omit<WorkingLayoutRevision, "id" | "revisionNumber" | "createdAt"> & { id?: string; createdAt?: string },
-    source: DesignVersionSource = "save"
+    source: DesignVersionSource = "save",
+    review?: Awaited<ReturnType<typeof prepareCandidateSave>>
   ) {
     const envelope = this.readEnvelope();
     const existing = envelope.designs.find((item) => item.id === design.designId);
@@ -803,6 +839,29 @@ export class LocalStorageDesignRepository {
     const hydrated = { placedUnits: reconciled.placedUnits };
     const nextCounter = reconciled.nextCounter;
     const now = revisionInput.createdAt ?? design.updatedAt;
+    let savedCandidate: CandidateLayout | undefined;
+    if (review) {
+      const current = envelope.candidates.find(item => item.id === review.candidateId);
+      if (!isActiveCandidate(current) || current.projectId !== design.projectId
+        || existing?.id !== review.expectedDesignId || current.designId !== review.expectedDesignId
+        || review.designId !== design.designId || review.revisionId !== revisionInput.id
+        || previousRevision?.id !== review.expectedRevisionId || current.updatedAt !== review.expectedUpdatedAt
+        || current.baseRevisionId !== review.expectedRevisionId
+        || envelope.workingRevisions.some(item => item.id === review.revisionId)
+        || hydrated.placedUnits.some((item, index) => item.instanceNumber !== design.placedUnits[index].instanceNumber)) {
+        throw new DesignRevisionConflictError("The review or working layout changed before saving.");
+      }
+      // Keep the original proposal snapshot as provenance. Only a still-fresh
+      // option can retain its evaluation across an identity-only save.
+      const updatedAt = nextCandidateUpdatedAt(current.updatedAt);
+      const fingerprints = review.fingerprints;
+      savedCandidate = fingerprints ? {
+        ...current, ...fingerprints, designId: review.designId, baseRevisionId: review.revisionId, updatedAt,
+        options: current.options?.map(option => isCandidateOptionEvaluationFresh(current, option)
+          ? { ...option, evaluationRevisionId: review.revisionId, evaluationContextFingerprint: fingerprints.baseContextFingerprint }
+          : option)
+      } : { ...current, status: "stale", updatedAt };
+    }
     const version: DesignVersion = {
       id: versionId,
       designId: design.designId,
@@ -853,11 +912,12 @@ export class LocalStorageDesignRepository {
         : [record, ...envelope.designs],
       versions: [...envelope.versions, version],
       workingRevisions: [...envelope.workingRevisions, revision],
+      candidates: envelope.candidates.map(item => savedCandidate?.id === item.id ? savedCandidate : item),
       draftInstanceAllocators: existing
         ? envelope.draftInstanceAllocators
         : envelope.draftInstanceAllocators.filter((allocator) => allocator !== draftAllocator)
     });
-    return { version, revision };
+    return { version, revision, candidate: savedCandidate };
   }
 
   restoreVersion(designId: string, versionId: string, updatedAt = new Date().toISOString()) {
@@ -935,17 +995,46 @@ export class LocalStorageDesignRepository {
     }
     const storedCounter = existingDesign?.nextInstanceNumberBySpaceUnitId ?? existingDraft?.nextInstanceNumberBySpaceUnitId ?? {};
     const hintedCounter = existingDesign ? { ...storedCounter } : mergeInstanceCounters(storedCounter, input.nextInstanceNumberBySpaceUnitId);
-    const reconciled = reconcileAuthoritativePlacements(input.revision.placedUnits, latest?.placedUnits ?? [], hintedCounter);
+    const source = input.restoreVersionId === undefined ? undefined : envelope.versions.find(version =>
+      version.id === input.restoreVersionId && version.designId === input.designId);
+    if (input.restoreVersionId !== undefined && (!source || existingDesign?.projectId !== input.projectId)) {
+      throw new DesignRevisionConflictError("The selected version no longer belongs to this design.");
+    }
+    const reconciled = reconcileAuthoritativePlacements(source?.placedUnits ?? input.revision.placedUnits, latest?.placedUnits ?? [], hintedCounter);
     const revisionNumber = matching.reduce((max, revision) => Math.max(max, revision.revisionNumber), 0) + 1;
     const revision: WorkingLayoutRevision = {
       ...input.revision,
       revisionNumber,
       placedUnits: clonePlacements(reconciled.placedUnits),
       instanceNumberSnapshot: { ...reconciled.nextCounter },
-      analysisState: cloneAnalysisState(input.revision.analysisState ?? LEGACY_ANALYSIS_STATE_V1_1)
+      analysisState: cloneAnalysisState((source ? source.analysisState : input.revision.analysisState) ?? LEGACY_ANALYSIS_STATE_V1_1)
     };
+    // A restore must publish its immutable version, working revision and candidate state in one write.
+    let versions = envelope.versions;
+    if (source && existingDesign) {
+      const versionNumber = versions.reduce((max, item) => item.designId === source.designId ? Math.max(max, item.versionNumber) : max, 0) + 1;
+      revision.baseVersionId = `version-${source.designId}-${versionNumber}-${Date.now()}`;
+      versions = [...versions, {
+        ...source,
+        id: revision.baseVersionId,
+        versionNumber,
+        parentVersionId: existingDesign.currentVersionId,
+        source: "restore",
+        restoredFromVersionId: source.id,
+        placedUnits: clonePlacements(revision.placedUnits),
+        analysisState: revision.analysisState,
+        createdAt: revision.createdAt,
+        schemaVersion: DESIGN_SCHEMA_VERSION
+      }];
+    }
     const designs = existingDesign
-      ? envelope.designs.map((design) => design.id === existingDesign.id ? { ...design, currentWorkingRevisionId: revision.id, nextInstanceNumberBySpaceUnitId: { ...reconciled.nextCounter }, updatedAt: revision.createdAt } : design)
+      ? envelope.designs.map((design) => design.id === existingDesign.id ? {
+        ...design,
+        currentVersionId: source ? revision.baseVersionId ?? design.currentVersionId : design.currentVersionId,
+        currentWorkingRevisionId: revision.id,
+        nextInstanceNumberBySpaceUnitId: { ...reconciled.nextCounter },
+        updatedAt: revision.createdAt
+      } : design)
       : envelope.designs;
     const draftInstanceAllocators: DraftInstanceAllocator[] = existingDesign
       ? envelope.draftInstanceAllocators
@@ -956,7 +1045,7 @@ export class LocalStorageDesignRepository {
         ? envelope.candidates.map((candidate) => candidate.id === persistedCandidate.id ? persistedCandidate : candidate)
         : [...envelope.candidates, persistedCandidate]
       : envelope.candidates;
-    this.writeEnvelope({ ...envelope, designs, workingRevisions: [...envelope.workingRevisions, revision], draftInstanceAllocators, candidates });
+    this.writeEnvelope({ ...envelope, designs, versions, workingRevisions: [...envelope.workingRevisions, revision], draftInstanceAllocators, candidates });
     return { revision, candidate: persistedCandidate, nextInstanceNumberBySpaceUnitId: reconciled.nextCounter };
   }
   saveWorkingRevision(input: Omit<WorkingLayoutRevision, "id" | "revisionNumber" | "createdAt"> & { createdAt?: string }) {

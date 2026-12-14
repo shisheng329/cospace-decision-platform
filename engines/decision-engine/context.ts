@@ -6,7 +6,7 @@ import { getPlacedCells } from "@/engines/geometry-engine";
 import { getPlacementDisplayCode } from "@/engines/placement-code-engine";
 import { evaluateLayoutBundle } from "@/engines/scoring-engine/platform-v2";
 import { resolveGridSurface } from "@/engines/grid-surface-engine";
-import { defaultSpatialAnalysisParameters } from "@/repositories/local-storage/LocalStorageAnalysisRepository";
+import { defaultSpatialAnalysisParameters } from "@/domain/spatial-analysis";
 import { fingerprintDecisionContext, sha256Fingerprint } from "./fingerprint";
 import { parseDecisionContext } from "./schema";
 import { buildDecisionMetricCatalog } from "./metric-catalog";
@@ -129,6 +129,7 @@ export async function buildDecisionContext(input: DecisionContextBuildInput): Pr
       analysisId: "analysisId" in layer && typeof layer.analysisId === "string" ? layer.analysisId : undefined,
       placements,
       parameters,
+      ...(layer.layerId === "sunlight" ? { calculationRevision: bundle.evaluationResult.calculationRevision } : {}),
       surfaceRevision
     }),
     summary: {

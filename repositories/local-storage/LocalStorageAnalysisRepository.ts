@@ -1,3 +1,4 @@
+import { defaultSpatialAnalysisParameters } from "@/domain/spatial-analysis";
 import { z } from "zod";
 import type { SpatialAnalysisParameters, VisibilityProbe } from "@/domain/types";
 
@@ -19,7 +20,7 @@ const probeSchema = z.object({ id: z.string().min(1), name: z.string().min(1).op
 const parametersSchema = z.object({ sunlight: z.object({ azimuthDeg: z.number().finite(), elevationDeg: z.number().finite() }), wind: z.object({ directionDeg: z.number().finite(), referenceSpeed: z.number().positive() }), visibility: z.object({ defaultEyeHeightM: z.number().positive() }) });
 const schema = z.object({ schemaVersion: z.literal(ANALYSIS_SCHEMA_VERSION), projectId: z.string().min(1), activeLayer: z.enum(["green-ratio", "sunlight", "wind", "visibility"]).optional(), opacity: z.number().min(0.1).max(0.9), auxiliary: z.object({ grid: z.boolean(), unitOutlines: z.boolean(), unitNames: z.boolean() }), visibilityProbes: z.array(probeSchema).max(10), activeProbeId: z.string().min(1).optional(), spatialAnalysisParameters: parametersSchema });
 const legacySchema = z.object({ schemaVersion: z.literal("1.0.0"), projectId: z.string().min(1), activeLayer: z.enum(["green-ratio", "sunlight", "wind", "visibility"]).optional(), opacity: z.number().min(0.1).max(0.9), auxiliary: z.object({ grid: z.boolean(), unitOutlines: z.boolean(), unitNames: z.boolean() }), probe: probeSchema.optional() });
-export function defaultSpatialAnalysisParameters(): SpatialAnalysisParameters { return { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } }; }
+export { defaultSpatialAnalysisParameters };
 export function defaultAnalysisPreferences(projectId: string): StudioAnalysisPreferences { return { schemaVersion: ANALYSIS_SCHEMA_VERSION, projectId, opacity: 0.55, auxiliary: { grid: true, unitOutlines: true, unitNames: true }, visibilityProbes: [], spatialAnalysisParameters: defaultSpatialAnalysisParameters() }; }
 function resolveStorage(explicit?: Storage) { return explicit ?? (typeof window === "undefined" ? undefined : window.localStorage); }
 const storageKey = (projectId: string) => `${ANALYSIS_STORAGE_PREFIX}.${projectId}.v1`;

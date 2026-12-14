@@ -8,10 +8,11 @@ import type { DecisionProposal, DecisionRequestEnvelope, GroundedGoalSet } from 
 import { DeterministicDecisionPlanner } from "./local-provider";
 import type { DecisionLanguageInterpreter } from "./language-interpreter";
 import { routeLocalConversationTurn, type AssistantLayoutChangeRecord, type LocalCandidateConversationSummary } from "./conversation-router";
-import { hasConfirmedDestructiveIntent, updateDestructiveIntentState } from "./conversation-policy";
+import { hasConfirmedDestructiveIntent, noRemovalAnswer, removalMention, updateDestructiveIntentState } from "./conversation-policy";
 import { decisionScoreDeltas } from "./metric-evaluation";
 import type { DecisionFeasibility } from "./goal-grounder";
 import { DecisionPlanningStageError } from "./generalized-planner";
+import type { AgentAssistantTurn } from "./agent-core/agent-assistant-turn";
 import { runtimeError } from "./runtime-error";
 
 export type DecisionAssistantRequestIdentity = Pick<DecisionAssistantRequestEnvelope, "projectId" | "designId" | "workingRevisionId" | "contextFingerprint" | "requestId">;
@@ -121,33 +122,47 @@ export class DecisionAssistantSession {
     assistantRequest: DecisionAssistantRequestEnvelope;
     plannerRequest: DecisionRequestEnvelope;
     userTurnId: string;
+    agent?: AgentAssistantTurn;
     previousDestructiveIntentState?: DestructiveIntentState;
     activeCandidate?: LocalCandidateConversationSummary;
     lastLayoutChange?: AssistantLayoutChangeRecord;
     getCurrentIdentity: () => DecisionAssistantRequestIdentity | undefined;
   }): Promise<DecisionAssistantSessionResult> {
     const baseline = identityFrom(input.assistantRequest);
-    const fastPath = routeLocalConversationTurn({ message: input.assistantRequest.message, semanticContext: input.assistantRequest.semanticContext, activeCandidate: input.activeCandidate, contextFingerprint: input.assistantRequest.contextFingerprint, lastLayoutChange: input.lastLayoutChange });
-    const responseSource = fastPath.resolved ? "local_deterministic" as const : "provider" as const;
-    const response = fastPath.resolved
+    const fastPath = input.agent ? undefined : routeLocalConversationTurn({ message: input.assistantRequest.message, semanticContext: input.assistantRequest.semanticContext, activeCandidate: input.activeCandidate, contextFingerprint: input.assistantRequest.contextFingerprint, lastLayoutChange: input.lastLayoutChange });
+    const routed = input.agent ? await input.agent.route(this.interpreter, input) : undefined;
+    let responseSource = routed?.responseSource ?? (fastPath?.resolved ? "local_deterministic" as const : "provider" as const);
+    let response = routed?.response ?? (fastPath?.resolved
       ? fastPath.response
-      : await this.interpreter.interpret(input.assistantRequest, input.plannerRequest.signal);
+      : await this.interpreter.interpret(input.assistantRequest, input.plannerRequest.signal));
     if (!sameIdentity(baseline, input.getCurrentIdentity())) throw new DecisionAssistantStaleError();
 
     const destructiveIntentState = updateDestructiveIntentState({
       previous: input.previousDestructiveIntentState,
       userTurnId: input.userTurnId,
       userMessage: input.assistantRequest.message,
+      selectedCode: input.assistantRequest.semanticContext.selection?.displayCode,
       response
     });
-    if (response.type !== "intent") return { response, responseSource, destructiveIntentState };
-    if (response.intent.mode === "remove" && !hasConfirmedDestructiveIntent(response, destructiveIntentState)) {
-      return { response: destructiveClarification(response), responseSource, destructiveIntentState };
+    if (response.type === "intent" && response.intent.mode === "remove" && !hasConfirmedDestructiveIntent(response, destructiveIntentState)) {
+      const mention = removalMention(input.assistantRequest.message);
+      response = mention === "prohibited" || mention === "question"
+        ? noRemovalAnswer(input.assistantRequest.semanticContext.locale === "zh")
+        : destructiveClarification(response);
+      responseSource = "local_deterministic";
     }
+    if (input.agent) {
+      const validated = await input.agent.resolve(input.assistantRequest, response);
+      if (validated.type !== response.type) responseSource = "local_deterministic";
+      response = validated;
+    }
+    if (response.type !== "intent") return { response, responseSource, destructiveIntentState };
     if (!response.executableRequested || response.assumptions.some((assumption) => assumption.requiresConfirmation)) {
       let preparation;
       try {
-        preparation = await this.planner.prepare(input.plannerRequest.input.context, response.intent, input.assistantRequest.message);
+        preparation = input.agent
+          ? (await input.agent.execute("feasibility", response.intent, input.assistantRequest.message, destructiveIntentState)).preparation
+          : await this.planner.prepare(input.plannerRequest.input.context, response.intent, input.assistantRequest.message);
       } catch (error) {
         const stage = error instanceof DecisionPlanningStageError ? error.stage : "grounding";
         throw runtimeError(stage, `runtime_${stage}`, baseline, { cause: error });
@@ -185,7 +200,19 @@ export class DecisionAssistantSession {
     }
     let proposal: DecisionProposal;
     try {
-      proposal = await this.planner.generate(input.plannerRequest, response.intent, input.assistantRequest.message);
+      if (input.agent) {
+        const result = await input.agent.execute("planning", response.intent, input.assistantRequest.message, destructiveIntentState);
+        if (!result.proposal) return {
+          response: notActionablePlanningAnswer({
+            response, goalSet: result.preparation.goalSet, feasibility: result.preparation.feasibility,
+            locale: input.assistantRequest.semanticContext.locale
+          }),
+          responseSource: "local_deterministic", destructiveIntentState
+        };
+        proposal = result.proposal;
+      } else {
+        proposal = await this.planner.generate(input.plannerRequest, response.intent, input.assistantRequest.message);
+      }
     } catch (error) {
       const stage = error instanceof DecisionPlanningStageError ? error.stage : "planning";
       throw runtimeError(stage, `runtime_${stage}`, baseline, { cause: error });

@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useState } from "react";
+import { formatRatio } from "@/features/space-units/unit-formatters";
 import type { Project } from "@/domain/types";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { formatEvaluationMessage } from "../evaluation-messages";
@@ -19,13 +21,44 @@ export function ScoreDashboard({ project }: { project: Project }) {
   const evaluationError = useStudioStore((state) => state.evaluationError);
   const recompute = useStudioStore((state) => state.recompute);
 
+  const zh = locale === "zh";
+  const layoutId = useStudioStore((state) => state.activeLayoutId);
+  const scope = `${project.id}:${layoutId ?? "draft"}`;
+  const [history, setHistory] = useState<{ scope: string; score: number; generatedAt: string; delta?: number }>();
+
+  useEffect(() => {
+    if (evaluationStatus === "idle" || !placedUnits.length) {
+      setHistory(undefined);
+      return;
+    }
+    if (evaluationStatus !== "complete" || evaluationResult?.overallScore == null) return;
+    const score = Number(evaluationResult.overallScore.toFixed(1));
+    const { generatedAt } = evaluationResult;
+    setHistory((last) => {
+      if (last?.scope !== scope) return { scope, score, generatedAt };
+      if (last.generatedAt === generatedAt) return last;
+      return { scope, score, generatedAt, delta: Number((score - last.score).toFixed(1)) };
+    });
+  }, [evaluationResult, evaluationStatus, placedUnits.length, scope]);
+
   if (evaluationStatus === "idle") {
+    const steps = zh
+      ? ["从单元库选择建筑或景观", "点击白色空地，放下第一个单元", "查看评分，再保存到方案库"]
+      : ["Choose a building or landscape", "Place it on open ground", "Check the score, then save to the gallery"];
     return (
       <div className="p-4">
-        <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-          <h3 className="text-sm font-bold text-slate-800">{locale === "zh" ? "尚未开始评价" : "Evaluation has not started"}</h3>
-          <p className="mt-1 text-xs leading-5 text-slate-500">{locale === "zh" ? "请先在画布中放置空间单元，系统将自动计算当前方案。" : "Place a SpaceUnit on the canvas to evaluate the current layout."}</p>
-        </div>
+        <h3 className="text-sm font-semibold text-slate-900">{zh ? "设计你的第一个方案" : "Create your first design"}</h3>
+        <ol className="mt-3 space-y-3 text-xs">
+          {steps.map((step, index) => {
+            const active = index === (selectedSpaceUnitId ? 1 : 0);
+            return (
+              <li key={step} className={`flex items-center gap-2.5 ${active ? "font-semibold text-blue-800" : "text-slate-600"}`} aria-current={active ? "step" : undefined}>
+                <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full font-medium ${active ? "bg-blue-600 text-white" : "bg-slate-100"}`}>{index + 1}</span>
+                {step}
+              </li>
+            );
+          })}
+        </ol>
       </div>
     );
   }
@@ -60,34 +93,38 @@ export function ScoreDashboard({ project }: { project: Project }) {
   const complete = evaluationStatus === "complete";
   const overall = complete ? evaluationResult?.overallScore : null;
   const availableLayerCount = getAvailableEvaluationLayers(environmentLayers).length;
-  const statusText = complete
-    ? (locale === "zh" ? "五维十二指标综合评估" : "Five-dimension, twelve-indicator evaluation")
-    : (locale === "zh"
-        ? `已完成 ${evaluationResult?.completion.completedIndicators ?? 0}/12 项；缺失指标不会折算为 0 分。`
-        : `${evaluationResult?.completion.completedIndicators ?? 0}/12 indicators complete; missing results are not shown as zero.`);
+  const delta = history?.scope === scope && history.generatedAt === evaluationResult?.generatedAt ? history.delta : undefined;
 
   return (
     <div className="p-3">
-      <div className="mb-3">
-        <div className="text-4xl font-extrabold text-blue-600">{overall === null || overall === undefined ? "--" : Number(overall.toFixed(1))}</div>
-        <p className={`mt-0.5 text-xs ${complete ? "text-slate-500" : "text-amber-700"}`}>{statusText}</p>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1" role="status">
+        <span className="text-xs font-medium text-slate-600">{zh ? "综合评分" : "Overall"}</span>
+        <strong className="text-2xl font-semibold tabular-nums text-blue-700">{overall?.toFixed(1) ?? "—"}</strong>
+        {complete && delta != null && (
+          <span className={`ml-auto text-xs font-medium ${delta > 0 ? "text-emerald-700" : delta < 0 ? "text-amber-800" : "text-slate-500"}`}>
+            {zh ? "较上次评分 " : "Since last score "}{delta > 0 ? "+" : ""}{delta.toFixed(1)}
+          </span>
+        )}
       </div>
-      <div className="mb-3 grid grid-cols-2 gap-2 text-xs">
-        <div className="rounded-lg bg-slate-50 p-2.5"><div className="text-slate-400">{locale === "zh" ? "已放置" : "Placed"}</div><div className="text-lg font-bold">{placedUnits.length}</div></div>
-        <div className="rounded-lg bg-slate-50 p-2.5"><div className="text-slate-400">{locale === "zh" ? "可用图层" : "Available layers"}</div><div className="text-lg font-bold">{availableLayerCount}</div></div>
-      </div>
+      {!complete && <p className="mt-1 text-xs leading-5 text-amber-800">
+        {zh ? `已完成 ${evaluationResult?.completion.completedIndicators ?? 0}/12 项，缺失指标不计为零分。` : `${evaluationResult?.completion.completedIndicators ?? 0}/12 indicators available. Missing results do not count as zero.`}
+      </p>}
+      <p className="mb-2 mt-1 text-xs leading-5 text-slate-500">
+        {zh ? `已放置 ${placedUnits.length} 个单元 · ${availableLayerCount} 个可用图层` : `${placedUnits.length} units · ${availableLayerCount} layers available`}
+      </p>
+      {evaluationResult && <RadarPanel project={project} evaluationResult={evaluationResult} />}
+      <p className="my-2 text-xs leading-5 text-slate-500">{zh ? "日照和风环境为估算，供比较布局时参考。" : "Sunlight and wind are estimates for comparing designs."}</p>
       {selectedUnit ? (
-        <div className="mb-3 rounded-lg border border-blue-100 bg-blue-50 p-3 text-xs text-slate-700">
+        <div className="mb-3 border-l-2 border-blue-500 bg-blue-50/60 px-3 py-2 text-xs text-slate-700">
           <div className="font-bold text-blue-800">{locale === "zh" ? "当前选中单元" : "Selected unit"}: {t(selectedUnit.name)}</div>
           <div className="mt-2 grid grid-cols-2 gap-2">
             <span>{locale === "zh" ? "尺寸" : "Size"}: {selectedUnit.footprint.w} x {selectedUnit.footprint.h}</span>
             <span>{locale === "zh" ? "高度" : "Height"}: {formatUnitHeight(selectedUnit.heightM, locale)}</span>
-            <span>{locale === "zh" ? "绿化" : "Green"}: {Math.round((selectedUnit.metrics.greenRatio ?? 0) * 100)}%</span>
-            <span>{locale === "zh" ? "开放" : "Public"}: {Math.round((selectedUnit.metrics.publicRatio ?? 0) * 100)}%</span>
+            <span>{locale === "zh" ? "绿化" : "Green"}: {formatRatio(selectedUnit.metrics.greenRatio, locale)}</span>
+            <span>{locale === "zh" ? "开放" : "Public"}: {formatRatio(selectedUnit.metrics.publicRatio, locale)}</span>
           </div>
         </div>
       ) : null}
-      {evaluationResult ? <RadarPanel project={project} evaluationResult={evaluationResult} /> : null}
     </div>
   );
 }

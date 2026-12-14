@@ -95,6 +95,23 @@ describe("platform_v2 environmental evaluation", () => {
     }
   });
 
+  it.each([["15:00", 6], ["14:45", 5.75], ["09:10", 1 / 6]] as const)(
+    "counts only elapsed sunlight through %s on an unobstructed site",
+    async (end, hours) => {
+      const { project } = await environmentFixture();
+      const context = buildEvaluationContext(project, { placedUnits: [] });
+      const parameters = new ScoringParameterResolver({
+        ...project.scoringTargets,
+        parameters: project.scoringTargets.parameters.map(p => p.id === "sl_end_time" ? { ...p, value: end } : p)
+      });
+      const result = evaluateEnvironment(context, parameters);
+      expect(result.indicators.sunlight_v2.rawValue).toBeCloseTo(hours, 9);
+      const sunlight = result.layers.find(layer => layer.layerId === "sunlight");
+      expect(sunlight?.max).toBeCloseTo(hours, 9);
+      expect(sunlight?.min).toBeCloseTo(hours, 9);
+    }
+  );
+
   it("marks sunlight and wind as simplified estimates", async () => {
     const { context, parameters } = await environmentFixture();
     const result = evaluateEnvironment(context, parameters);

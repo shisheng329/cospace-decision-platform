@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { existsSync, mkdtempSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   acquireNextLock,
   canonicalRepoPath,
@@ -10,7 +12,9 @@ import {
   updateLockChild
 } from "@/scripts/next-runtime-guard.mjs";
 
-const repoRoot = process.cwd();
+// A stale-lock fixture must never overwrite a running Studio's real Next lock.
+const repoRoot = mkdtempSync(join(tmpdir(), "cospace-lock-test-"));
+afterAll(() => rmdirSync(repoRoot));
 const acquired: Array<ReturnType<typeof acquireNextLock>> = [];
 
 afterEach(() => {

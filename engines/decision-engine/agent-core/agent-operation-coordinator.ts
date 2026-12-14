@@ -1,7 +1,8 @@
 import type { AgentOperation } from "@/domain/agent-core";
 import type { CandidateLayout } from "@/domain/design";
 import type { DecisionIntent, DecisionIntentMode } from "@/domain/decision-assistant";
-import type { DecisionRequestEnvelope } from "@/domain/decision";
+import type { GroundedPlanningPreparation } from "../generalized-planner";
+import type { DecisionProposal, DecisionRequestEnvelope } from "@/domain/decision";
 import type { AgentTurnRouteIdentity } from "./agent-turn-router";
 import {
   AgentToolRegistry,
@@ -99,6 +100,7 @@ export type AgentOperationInput = {
   getCurrentIdentity: () => AgentTurnRouteIdentity | undefined;
   intent?: DecisionIntent;
   sourceRequirement?: string;
+  plannerRequest?: DecisionRequestEnvelope;
   metricId?: string;
   regionId?: string;
   reference?: string;
@@ -114,6 +116,8 @@ export type AgentOperationResult = {
   toolSequence: string[];
   operations: AgentOperation[];
   outcome: unknown;
+  preparation?: GroundedPlanningPreparation;
+  proposal?: DecisionProposal;
 };
 
 function sameIdentity(left: AgentTurnRouteIdentity, right: AgentTurnRouteIdentity | undefined): boolean {
@@ -244,8 +248,10 @@ export class AgentOperationCoordinator {
 
   private requestEnvelope(snapshot: AgentProjectSnapshot, input: AgentOperationInput): DecisionRequestEnvelope {
     return {
-      requestId: `${input.scope.sessionId}:${input.scope.projectId}:plan`,
-      requestedAt: this.now(),
+      evaluateCandidate: input.plannerRequest?.evaluateCandidate,
+      evaluatePlan: input.plannerRequest?.evaluatePlan,
+      requestId: input.baseline.requestId,
+      requestedAt: input.plannerRequest?.requestedAt ?? this.now(),
       signal: input.signal,
       input: { context: snapshot.context, normalizedRequirement: input.sourceRequirement ?? "" }
     };
@@ -364,7 +370,7 @@ export class AgentOperationCoordinator {
           input.memory.add({
             kind: "referent",
             scope: "session",
-            value: { kind: (outcome.value as ResolvedReference).kind, stableId: (outcome.value as ResolvedReference).id, displayCode: (outcome.value as ResolvedReference).displayCode },
+            value: { referenceKind: (outcome.value as ResolvedReference).kind, stableId: (outcome.value as ResolvedReference).id, displayCode: (outcome.value as ResolvedReference).displayCode },
             provenance: { source: "local_engine", turnId: input.baseline.turnId },
             observedRevisionId: snapshot.workingRevisionId,
             observedFingerprint: snapshot.contextFingerprint
@@ -391,7 +397,7 @@ export class AgentOperationCoordinator {
           tool.execute({ snapshot, intent: input.intent!, sourceRequirement: input.sourceRequirement! }, this.runtime(), input.signal)
         );
         assertNotStale(input);
-        return { pipeline: input.pipeline, toolSequence: ["getCurrentProjectContext", "checkPlanningFeasibility"], outcome };
+        return { pipeline: input.pipeline, toolSequence: ["getCurrentProjectContext", "checkPlanningFeasibility"], outcome, preparation: outcome.preparation };
       }
 
       case "planning": {
@@ -406,26 +412,27 @@ export class AgentOperationCoordinator {
           return {
             pipeline: input.pipeline,
             toolSequence: ["getCurrentProjectContext", "checkPlanningFeasibility"],
+            preparation: feasibility.preparation,
             outcome: { status: "infeasible", reason: feasibility.issues[0] }
           };
         }
         const request = this.requestEnvelope(snapshot, input);
         const planTool = this.deps.registry.resolve("requestCandidatePlan")!;
         const outcome = await this.record(input, "requestCandidatePlan", snapshot, boundedIntentProjection(input.intent), () =>
-          planTool.execute({ request, intent: input.intent!, sourceRequirement: input.sourceRequirement! }, this.runtime(), input.signal)
+          planTool.execute({ request, intent: input.intent!, sourceRequirement: input.sourceRequirement!, preparation: feasibility.preparation }, this.runtime(), input.signal)
         );
         assertNotStale(input);
         if (input.memory) {
           input.memory.add({
             kind: "planning_outcome",
             scope: "session",
-            value: { feasible: true, goalSetVersionId: input.baseline.contextFingerprint },
+            value: { feasible: outcome.operations.length > 0 },
             provenance: { source: "local_engine", turnId: input.baseline.turnId },
             observedRevisionId: snapshot.workingRevisionId,
             observedFingerprint: snapshot.contextFingerprint
           });
         }
-        return { pipeline: input.pipeline, toolSequence: ["getCurrentProjectContext", "checkPlanningFeasibility", "requestCandidatePlan"], outcome };
+        return { pipeline: input.pipeline, toolSequence: ["getCurrentProjectContext", "checkPlanningFeasibility", "requestCandidatePlan"], outcome, proposal: outcome, preparation: feasibility.preparation };
       }
 
       case "candidate_state":

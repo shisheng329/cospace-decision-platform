@@ -253,7 +253,7 @@ export function UnitBuilderPage({ project }: { project: Project }) {
       return;
     }
     if (placements.length === 0) {
-      setMessage(locale === "zh" ? "请至少放置一个 Base Unit 后再保存。" : "Place at least one BaseUnit before saving.");
+      setMessage(locale === "zh" ? "请至少放置一个基础单元后再保存。" : "Place at least one BaseUnit before saving.");
       return;
     }
 
@@ -282,7 +282,7 @@ export function UnitBuilderPage({ project }: { project: Project }) {
       saveUserSpaceUnit(spaceUnit);
 
       const success = locale === "zh"
-        ? "组合已保存为空间单元，可在 Studio 和空间单元管理页使用。"
+        ? "组合已保存。到设计工作台的单元库中选择“自定义”，就能找到它。"
         : "Composition saved as a SpaceUnit and is available in Studio and SpaceUnit management.";
       const fallback = locale === "zh"
         ? "轴测预览未生成，已使用首个 Base Unit 图片。"
@@ -292,7 +292,7 @@ export function UnitBuilderPage({ project }: { project: Project }) {
       const code = error instanceof Error ? error.message : "unknown";
       const textByCode = {
         name_required: locale === "zh" ? "请先填写组合名称。" : "Enter a composition name first.",
-        empty_composition: locale === "zh" ? "请至少放置一个 Base Unit 后再保存。" : "Place at least one BaseUnit before saving.",
+        empty_composition: locale === "zh" ? "请至少放置一个基础单元后再保存。" : "Place at least one BaseUnit before saving.",
         invalid_base_unit_reference: locale === "zh" ? "组合中存在无效 Base Unit，请重新检查。" : "The composition contains an invalid BaseUnit reference."
       } as Record<string, string>;
       setMessage(textByCode[code] ?? (locale === "zh" ? "保存失败，请检查组合后重试。" : "Save failed. Check the composition and try again."));
@@ -395,9 +395,9 @@ export function UnitBuilderPage({ project }: { project: Project }) {
       <div className="mx-auto max-w-[1500px] px-4 py-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="text-xs font-bold uppercase text-blue-600">Unit Builder</div>
-            <h1 className="mt-1 text-xl font-bold">{locale === "zh" ? "Base Unit 自由组合" : "BaseUnit composition"}</h1>
-            <p className="mt-1 text-sm text-slate-500">{locale === "zh" ? "选择真实 Base Unit 后点击网格放置；保存后会创建 SpaceUnit 并清空编辑器。" : "Select a real BaseUnit and click the grid to place it. Saving creates a SpaceUnit and clears the editor."}</p>
+            <div className="text-xs font-medium text-slate-500">{locale === "zh" ? "单元组合" : "Unit Builder"}</div>
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight">{locale === "zh" ? "基础单元组合" : "BaseUnit composition"}</h1>
+            <p className="mt-1 text-sm text-slate-500">{locale === "zh" ? "选择基础单元，点击网格放置。保存后会创建空间单元并清空编辑器。" : "Select a real BaseUnit and click the grid to place it. Saving creates a SpaceUnit and clears the editor."}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" onClick={copySelection} disabled={!selectedPlacementId} className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-semibold hover:bg-slate-50 disabled:opacity-40"><Copy size={16} />{locale === "zh" ? "复制" : "Copy"}</button>
@@ -410,12 +410,12 @@ export function UnitBuilderPage({ project }: { project: Project }) {
         </div>
 
         {message ? <div className="mb-3 rounded-md bg-blue-50 px-3 py-2 text-sm text-blue-700">{message}</div> : null}
-        <div className="grid gap-4 lg:grid-cols-[300px_minmax(430px,1fr)_360px]">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)_290px] xl:grid-cols-[300px_minmax(430px,1fr)_360px]">
           <section className="min-h-[620px] overflow-hidden rounded-md border border-slate-200 bg-white">
             <div className="border-b border-slate-200 px-3 py-2 text-sm font-bold">{locale === "zh" ? `真实 Base Unit（${project.baseUnits.length}）` : `Real BaseUnits (${project.baseUnits.length})`}</div>
-            <div className="max-h-[580px] space-y-2 overflow-y-auto p-3">
+            <div className="max-h-[580px] divide-y divide-slate-100 overflow-y-auto [scrollbar-width:thin]">
               {project.baseUnits.map((unit) => (
-                <button key={unit.id} type="button" onClick={() => { setSelectedBaseUnitId(unit.id); setSelectedPlacementId(undefined); setPlacementRotation(0); }} className={`flex w-full gap-3 rounded-md border p-2 text-left ${selectedBaseUnitId === unit.id ? "border-blue-400 bg-blue-50" : "border-slate-200 hover:border-blue-200"}`}>
+                <button key={unit.id} type="button" onClick={() => { setSelectedBaseUnitId(unit.id); setSelectedPlacementId(undefined); setPlacementRotation(0); }} className={`flex w-full items-center gap-3 border-l-[3px] p-3 text-left focus-visible:-outline-offset-2 ${selectedBaseUnitId === unit.id ? "border-l-blue-600 bg-blue-50" : "border-l-transparent hover:bg-slate-50"}`}>
                   <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded bg-slate-50"><Image src={unit.previewImage} alt={t(unit.name)} fill sizes="56px" className="object-contain" loading="lazy" /></div>
                   <div className="min-w-0"><div className="text-sm font-bold">{t(unit.name)}</div><div className="mt-1 text-xs text-slate-500">{unit.category === "building" ? (locale === "zh" ? "建筑" : "Building") : (locale === "zh" ? "景观" : "Landscape")} / {formatUnitHeight(unit.heightM, locale)}</div><div className="mt-1 text-[11px] text-slate-400">{unit.id}</div></div>
                 </button>
@@ -437,7 +437,7 @@ export function UnitBuilderPage({ project }: { project: Project }) {
             </div>
           </section>
 
-          <section className="rounded-md border border-slate-200 bg-white p-4">
+          <section className="min-w-0 overflow-x-auto rounded-md border border-slate-200 bg-white p-4">
             <div className="mb-3 flex items-center justify-between gap-3"><div className="text-sm font-bold">{locale === "zh" ? "6 × 6 组合网格" : "6 × 6 composition grid"}</div><div className="text-xs text-slate-500">{locale === "zh" ? `待放置旋转 ${placementRotation}°` : `Placement rotation ${placementRotation}°`}</div></div>
             <div ref={gridRef} onMouseMove={onGridMouseMove} onMouseUp={stopDragging} onMouseLeave={stopDragging} className="relative mx-auto grid w-max overflow-hidden border border-slate-300" style={{ gridTemplateColumns: `repeat(${builderCols}, ${cellPx}px)`, gridTemplateRows: `repeat(${builderRows}, ${cellPx}px)` }}>
               {Array.from({ length: builderRows * builderCols }).map((_, index) => {

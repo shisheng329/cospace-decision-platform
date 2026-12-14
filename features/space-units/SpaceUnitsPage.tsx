@@ -51,11 +51,10 @@ export function SpaceUnitsPage({ project }: { project: Project }) {
   return (
     <>
       <ProjectNav project={activeProject} />
-      <div className="mx-auto max-w-7xl px-4 py-8">
+      <div className="page-wrap py-9">
         <SectionTitle
-          eyebrow={locale === "zh" ? "真实与自定义空间单元" : "Real and custom units"}
           title={locale === "zh" ? "空间单元管理" : "SpaceUnit management"}
-          description={locale === "zh" ? "SpaceUnit 是 Studio 中直接放置的对象；BaseUnit 用于 Unit Builder 组合。" : "SpaceUnits are placed in Studio; BaseUnits are composed in Unit Builder."}
+          description={locale === "zh" ? "在设计工作台放置建筑和景观，也可以到“单元组合”中创建新单元。" : "SpaceUnits are placed in Studio; BaseUnits are composed in Unit Builder."}
         />
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {activeProject.spaceUnits.map((unit) => {
@@ -66,18 +65,18 @@ export function SpaceUnitsPage({ project }: { project: Project }) {
 
             return (
               <Card key={unit.id} className="overflow-hidden p-0">
-                <div className="relative aspect-[4/3] border-b border-slate-200 bg-slate-50">
-                  <Image unoptimized={unit.previewImage.startsWith("data:")} src={unit.previewImage} alt={t(unit.name)} fill sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw" className="object-contain p-3" loading="lazy" />
+                <div className="relative aspect-[16/10] border-b border-slate-100 bg-white">
+                  <Image unoptimized={unit.previewImage.startsWith("data:")} src={unit.previewImage} alt={t(unit.name)} fill sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw" className="object-contain p-5" loading="lazy" />
                 </div>
                 <div className="p-4">
                   <div className="flex items-start justify-between gap-3">
-                    <h2 className="min-w-0 truncate font-bold">{t(unit.name)}</h2>
-                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${isCustom ? "bg-violet-50 text-violet-700" : "bg-blue-50 text-blue-700"}`}>{sourceLabel}</span>
+                    <h2 className="min-w-0 truncate font-semibold">{t(unit.name)}</h2>
+                    <span className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-medium ${isCustom ? "bg-violet-50 text-violet-700" : "bg-slate-100 text-slate-600"}`}>{sourceLabel}</span>
                   </div>
-                  <p className="mt-2 line-clamp-2 text-sm text-slate-500">{t(unit.description)}</p>
+                  <p className="mt-2 line-clamp-2 min-h-10 text-sm text-slate-600">{t(unit.description)}</p>
                   <div className="mt-3 text-xs text-slate-500">{categoryLabel(unit.category, locale)} / {formatGridCells(unit.simulationGeometry.footprintCells.length, locale)} / {formatLengthM(unit.heightM, locale)}</div>
                   <div className="mt-4 flex items-center gap-2">
-                    <button type="button" onClick={() => setDetailUnit(unit)} className="rounded-md bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-100">
+                    <button type="button" onClick={() => setDetailUnit(unit)} className="rounded-md border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:border-blue-400 hover:text-blue-700">
                       {locale === "zh" ? "查看详情" : "View details"}
                     </button>
                     {isCustom ? (
@@ -122,7 +121,7 @@ export function SpaceUnitsPage({ project }: { project: Project }) {
                       ? `该单元被 ${deleteDialog.references.designCount} 个本地方案中的 ${deleteDialog.references.instanceCount} 个实例引用。请先从相关方案中移除后再删除。`
                       : `This unit is referenced by ${deleteDialog.references.instanceCount} instances across ${deleteDialog.references.designCount} local designs. Remove those instances first.`)
                     : (locale === "zh"
-                      ? `将删除“${t(deleteDialog.unit.name)}”。此操作不会删除 Unit Builder 草稿。`
+                      ? `将删除“${t(deleteDialog.unit.name)}”。此操作不会删除单元组合草稿。`
                       : `“${t(deleteDialog.unit.name)}” will be deleted. Unit Builder drafts are not affected.`)}
                 </p>
               </div>

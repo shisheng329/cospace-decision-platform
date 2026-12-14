@@ -1,4 +1,4 @@
-import type { AssistantDecisionResponse, AssistantLocale, AssistantTurnIntent, DecisionAssistantSemanticContext } from "@/domain/decision-assistant";
+import type { AssistantDecisionResponse, AssistantLocale, AssistantTurnIntent, DecisionAssistantSemanticContext, DecisionEvidenceCatalogItem, DecisionIntent } from "@/domain/decision-assistant";
 import { buildCapabilityAnswer, isCapabilityQuestion } from "./semantic-context";
 
 export type LocalCandidateConversationSummary = {
@@ -27,8 +27,15 @@ export type AssistantLayoutChangeRecord = {
   changeId: string;
   transactionId: string;
   transactionLabel: string;
+  action?: "move" | "rotate" | "add" | "remove";
+  displayCodes?: string[];
+  analysisPrompt?: string;
   appliedAt: string;
   sourceRevisionId: string;
+  /** Only an unchanged save within the same session can extend this comparison. */
+  savedRevisionId?: string;
+  /** The last read-only comparison topic, independent of the planning goal. */
+  comparisonMetricId?: string;
   sourceContextFingerprint: string;
   overall: { before: number | null; after: number | null; delta: number | null; unit: string };
   metricChanges: Array<{
@@ -42,7 +49,7 @@ export type AssistantLayoutChangeRecord = {
 };
 
 export type LocalConversationRoute =
-  | { resolved: true; turnIntent: AssistantTurnIntent; response: AssistantDecisionResponse }
+  | { resolved: true; turnIntent: AssistantTurnIntent; response: AssistantDecisionResponse; comparisonMetricId?: string }
   | { resolved: false };
 
 function normalized(value: string) {
@@ -220,7 +227,7 @@ function candidateDecisionExplanation(input: {
 function localizeOperationLabel(label: string, locale: AssistantLocale) {
   const zh = locale === "zh";
   if (/add/i.test(label)) return zh ? "新增空间单元" : "adding a space unit";
-  if (/move/i.test(label)) return zh ? "移动空间单元" : "moving a space unit";
+  if (/^move/i.test(label)) return zh ? "移动空间单元" : "moving a space unit";
   if (/rotate/i.test(label)) return zh ? "旋转空间单元" : "rotating a space unit";
   if (/remove/i.test(label)) return zh ? "删除空间单元" : "removing a space unit";
   if (/undo/i.test(label)) return zh ? "撤销" : "undo";
@@ -229,10 +236,61 @@ function localizeOperationLabel(label: string, locale: AssistantLocale) {
   return label || (zh ? "最近一次调整" : "the latest adjustment");
 }
 
+function describeEdit(change: AssistantLayoutChangeRecord, locale: AssistantLocale) {
+  const codes = change.displayCodes ?? [];
+  const label = change.action || !codes.length
+    ? localizeOperationLabel(change.action ?? change.transactionLabel, locale)
+    : locale === "zh" ? "布局调整" : "layout change";
+  return [label, codes.slice(0, 3).join("、"), codes.length > 3 ? "…" : ""].filter(Boolean).join(" ");
+}
+
+// Only committed, locally verified facts. Chat text cannot create an object or goal.
+export function followUpEvidence(
+  context: DecisionAssistantSemanticContext, intent?: DecisionIntent, change?: AssistantLayoutChangeRecord
+) {
+  const zh = context.locale === "zh";
+  const evidence: DecisionEvidenceCatalogItem[] = [];
+  const goals = intent?.goals.filter(goal => goal.priority === "primary").flatMap(goal => {
+    const label = context.metricCatalog.find(metric => metric.metricId === goal.metricId)?.label;
+    const region = context.regions.find(item => item.regionId === goal.regionId)?.label;
+    if (!label || (goal.regionId && !region)) return [];
+    const direction = zh ? { increase: "提高", decrease: "降低", preserve: "保持", assess: "评估" }[goal.direction] : goal.direction;
+    return [[direction, region, label].filter(Boolean).join(zh ? "" : " ")];
+  });
+  if (goals?.length) evidence.push({
+    evidenceId: "ev_active_goals", kind: "constraint", label: zh ? "当前主要目标" : "Current primary goals",
+    value: goals.join(zh ? "、" : ", ").slice(0, 300)
+  });
+  if (change?.displayCodes?.length) evidence.push({
+    evidenceId: "ev_latest_edit", kind: "analysis", label: zh ? "最近已完成的操作" : "Latest committed edit",
+    value: describeEdit(change, context.locale).slice(0, 300)
+  });
+  return evidence.slice(0, Math.max(0, 100 - context.evidenceCatalog.length));
+}
+
 function signedNumber(value: number | null) {
   if (value === null) return "--";
   const number = Number(value.toFixed(2));
-  return `${number >= 0 ? "+" : ""}${number}`;
+  return number === 0 ? "0" : `${number > 0 ? "+" : ""}${number}`;
+}
+
+function scoreComparison(change: AssistantLayoutChangeRecord["overall"], zh: boolean) {
+  const { before, after, delta } = change;
+  const start = before === null ? "--" : formatNumber(before);
+  const end = after === null ? "--" : formatNumber(after);
+  let values = `${start} → ${end}`;
+  let difference: string;
+  if (delta === null) difference = zh ? "无法比较" : "comparison unavailable";
+  else if (delta === 0) difference = zh ? "没有变化" : "unchanged";
+  else if (Math.abs(delta) < 0.01) {
+    if (start === end) values = zh ? `约 ${end}` : `about ${end}`;
+    difference = zh ? `${delta > 0 ? "上升" : "下降"}不足 0.01 分` : `${delta > 0 ? "up" : "down"} by less than 0.01 pts`;
+  } else {
+    // Round consistently with the two displayed endpoints, leaving raw scores untouched.
+    const diff = before === null || after === null ? delta : Number(end) - Number(start);
+    difference = `${signedNumber(diff)} ${zh ? "分" : "pts"}`;
+  }
+  return zh ? `${values}（${difference}）` : `${values} (${difference})`;
 }
 
 function usableChange<T extends { before: number | null; after: number | null }>(change: T): change is T & { before: number; after: number } {
@@ -256,21 +314,37 @@ function currentMetricValue(metricId: string, context: DecisionAssistantSemantic
  * committed layout transaction. Without a record the assistant answers
  * honestly instead of delegating to a model that cannot know the answer.
  */
-function layoutChangeResponse(message: string, context: DecisionAssistantSemanticContext, lastLayoutChange?: AssistantLayoutChangeRecord) {
+function layoutChangeResponse(message: string, context: DecisionAssistantSemanticContext, lastLayoutChange?: AssistantLayoutChangeRecord, primaryMetricIds: string[] = []) {
   if (definitionAsk.test(message) || /(为什么|为何|原因)/i.test(message)) return undefined;
   // Candidate-option questions ("方案 A 的…提高了多少") are answered from the
   // option's own observations by candidateChangeResponse.
   if (/方案\s*[A-Za-z]|[A-Za-z]\s*方案|候选/i.test(message)) return undefined;
-  const asksQuantity = /(多少|几分|几个点|多大|怎么样|如何)/i.test(message);
-  if (!asksQuantity) return undefined;
-  const hasChangeVerb = /(提高|提升|降低|下降|改善|优化|变化|变了)/i.test(message);
-  const hasOperationContext = /(移动|调整|旋转|新增|删除|移除|撤销|恢复|动了|操作|之前|以后|前后)/i.test(message);
-  // Hypothetical future questions ("能提高多少") are planning questions, not
-  // change questions; they must not hijack this route.
-  if (/(能|可以|会)\s*(提高|提升|改善|优化)/i.test(message) && !hasOperationContext) return undefined;
-  if (!hasChangeVerb) return undefined;
-  const metric = matchMetric(message, context);
-  if (!metric && !hasOperationContext) return undefined;
+  const text = normalized(message).replace(/[？?！!。.]$/, "");
+  if (/(如果|假如|假设|打算|准备|将要|再转|再移|能否|可以|能提高|会不会|会提高|还会|whatif)/i.test(text)) return undefined;
+  const explicit = matchMetric(message, context);
+  const asksOverall = /(总分|综合评?分|总体评分|overallscore)/i.test(text);
+  const asksQuantity = /(多少|几分|几个点|多大|怎么样|如何)/i.test(text) && /(提高|提升|降低|下降|改善|优化|变化|变了)/i.test(text);
+  const hasOperationContext = /(移动|调整|旋转|新增|删除|移除|撤销|恢复|动了|操作|之前|以后|前后)/i.test(text);
+  const suggested = lastLayoutChange?.analysisPrompt && text === normalized(lastLayoutChange.analysisPrompt);
+  const afterEdit = /(?:旋转|移动|调整|新增|移除|删除|操作)(?:了|完成)?(?:前后|后|之后).*(?:分析|效果|变化|影响|怎么样|如何|改善|好点|变好|提高了吗)/.test(text);
+  const implicit = /^(?:那么?)?(?:它|这个指标|这项)?(?:现在|这次|这样|刚才|刚刚|调整后)?(?:有|有没有|是否)?(?:好点了|好些了|改善了?|变好了?|提高了?|提升了?|效果怎么样|什么变化|变化了?|变了|怎么样了?)(?:吗|么|呢)?$/.test(text);
+  const shortMetric = (explicit || asksOverall) && /^(?:那|那么)?[^，。！？]{1,24}呢$/.test(text) && !/优化|增加|减少|删除|帮我|再/.test(text);
+  const previousMetric = suggested ? undefined : lastLayoutChange?.comparisonMetricId;
+  const followUp = Boolean(lastLayoutChange && (suggested || afterEdit || implicit || shortMetric));
+  if (!followUp && !(asksQuantity && (hasOperationContext || explicit || asksOverall || previousMetric || (lastLayoutChange && primaryMetricIds.length)))) return undefined;
+
+  // A completed edit is evidence only for its own objects and operation.
+  const mentioned = message.toUpperCase().match(/[A-Z]+[1-9]\d*/g) ?? [];
+  if (mentioned.some(code => !lastLayoutChange?.displayCodes?.includes(code))) return undefined;
+  if (lastLayoutChange?.action) {
+    const expected = /旋转/.test(text) ? "rotate" : /移动/.test(text) ? "move" : /新增/.test(text) ? "add" : /移除|删除/.test(text) ? "remove" : undefined;
+    if (expected && expected !== lastLayoutChange.action) return undefined;
+  }
+  if (mentioned.length && (lastLayoutChange?.displayCodes?.length ?? 0) > 1) return undefined;
+  const focus = new Set(primaryMetricIds);
+  const topic = explicit?.metricId ?? (asksOverall ? "overall" : previousMetric)
+    ?? (focus.size === 1 ? primaryMetricIds[0] : undefined);
+  const metric = topic === "overall" ? undefined : context.metricCatalog.find(item => item.metricId === topic);
 
   const chinese = context.locale === "zh";
   const metricLabel = metric?.label;
@@ -286,38 +360,38 @@ function layoutChangeResponse(message: string, context: DecisionAssistantSemanti
       : `${currentText}I do not yet have a snapshot from before the latest adjustment, so I cannot report the exact before/after change. From now on I record a comparison after every adjustment — ask me again after your next change.`;
     const evidenceRefs = metric ? [metric.definitionEvidenceId] : [];
     return {
-      type: "answer" as const,
-      message: messageText,
-      evidenceRefs,
-      claims: evidenceRefs.map((evidenceId) => ({ evidenceId, claimType: "supports" as const }))
+      response: {
+        type: "answer" as const, message: messageText, evidenceRefs,
+        claims: evidenceRefs.map((evidenceId) => ({ evidenceId, claimType: "supports" as const }))
+      }
     };
   }
 
-  const label = localizeOperationLabel(lastLayoutChange.transactionLabel, context.locale);
-  const overall = lastLayoutChange.overall;
-  const overallText = chinese
-    ? `综合评分 ${overall.before === null ? "--" : Number(overall.before.toFixed(2))} → ${overall.after === null ? "--" : Number(overall.after.toFixed(2))}（${signedNumber(overall.delta)} 分）`
-    : `Overall score ${overall.before === null ? "--" : Number(overall.before.toFixed(2))} → ${overall.after === null ? "--" : Number(overall.after.toFixed(2))} (${signedNumber(overall.delta)} pts)`;
+  const label = describeEdit(lastLayoutChange, context.locale);
+  const overallText = `${chinese ? "综合评分" : "Overall score"} ${scoreComparison(lastLayoutChange.overall, chinese)}`;
   const changes = lastLayoutChange.metricChanges
-    .filter((change) => usableChange(change) && Math.abs(change.delta ?? 0) > 0)
-    .sort((left, right) => Math.abs(right.delta ?? 0) - Math.abs(left.delta ?? 0));
+    .filter((change) => usableChange(change) && (focus.has(change.metricId) || Math.abs(change.delta ?? 0) > 0))
+    .sort((left, right) => Number(focus.has(right.metricId)) - Number(focus.has(left.metricId)) || Math.abs(right.delta ?? 0) - Math.abs(left.delta ?? 0));
   let messageText: string;
   if (metric) {
     const change = lastLayoutChange.metricChanges.find((item) => item.metricId === metric.metricId);
     if (change && usableChange(change)) {
+      const comparison = scoreComparison(change, chinese);
       messageText = chinese
-        ? `最近一次调整（${label}）后：${metricLabel} ${Number(change.before.toFixed(2))} → ${Number(change.after.toFixed(2))}（${signedNumber(change.delta)} ${change.unit || "分"}），${overallText}。`
-        : `After the latest adjustment (${label}): ${metricLabel} ${Number(change.before.toFixed(2))} → ${Number(change.after.toFixed(2))} (${signedNumber(change.delta)} ${change.unit || "pts"}), ${overallText}.`;
+        ? `最近一次调整（${label}）后，全场${metricLabel}评分 ${comparison}。${overallText}。`
+        : `After the latest adjustment (${label}): ${metricLabel} ${comparison}, ${overallText}.`;
     } else {
       const current = currentMetricValue(metric.metricId, context);
       messageText = chinese
         ? `最近一次调整（${label}）中，${metricLabel} 没有可用变化数据${current ? `；当前为 ${Number(current.value.toFixed(2))}${current.unit ? ` ${current.unit}` : ""}` : ""}。${overallText}。`
         : `${metricLabel} has no usable change data for the latest adjustment (${label})${current ? `; currently ${Number(current.value.toFixed(2))}${current.unit ? ` ${current.unit}` : ""}` : ""}. ${overallText}.`;
     }
+  } else if (topic === "overall") {
+    messageText = chinese
+      ? `最近一次调整（${label}）后，${overallText}。`
+      : `After the latest adjustment (${label}), ${overallText}.`;
   } else {
-    const top = changes.filter(usableChange).slice(0, 3).map((change) => chinese
-      ? `${change.label} ${Number(change.before.toFixed(2))} → ${Number(change.after.toFixed(2))}（${signedNumber(change.delta)} ${change.unit || "分"}）`
-      : `${change.label} ${Number(change.before.toFixed(2))} → ${Number(change.after.toFixed(2))} (${signedNumber(change.delta)} ${change.unit || "pts"})`);
+    const top = changes.slice(0, 3).map(change => `${change.label} ${scoreComparison(change, chinese)}`);
     const changeText = top.length > 0 ? (chinese ? `主要指标变化：${top.join("、")}。` : `Main metric changes: ${top.join(", ")}.`) : "";
     messageText = chinese
       ? `最近一次调整（${label}）后：${overallText}。${changeText}`
@@ -325,10 +399,11 @@ function layoutChangeResponse(message: string, context: DecisionAssistantSemanti
   }
   const evidenceRefs = metric ? [metric.definitionEvidenceId] : [];
   return {
-    type: "answer" as const,
-    message: messageText,
-    evidenceRefs,
-    claims: evidenceRefs.map((evidenceId) => ({ evidenceId, claimType: "supports" as const }))
+    comparisonMetricId: metric?.metricId ?? (topic === "overall" ? "overall" : undefined),
+    response: {
+      type: "answer" as const, message: messageText, evidenceRefs,
+      claims: evidenceRefs.map((evidenceId) => ({ evidenceId, claimType: "supports" as const }))
+    }
   };
 }
 
@@ -405,6 +480,7 @@ export function routeLocalConversationTurn(input: {
   activeCandidate?: LocalCandidateConversationSummary;
   contextFingerprint?: string;
   lastLayoutChange?: AssistantLayoutChangeRecord;
+  primaryMetricIds?: string[];
 }): LocalConversationRoute {
   const candidateAnswer = candidateDecisionExplanation(input);
   if (candidateAnswer) return candidateAnswer;
@@ -412,11 +488,13 @@ export function routeLocalConversationTurn(input: {
   if (changeAnswer) {
     return { resolved: true, turnIntent: "explanation_question", response: changeAnswer };
   }
-  const candidateChangeAnswer = candidateChangeResponse(input);
+  const asksOption = /方案\s*[A-Za-z]|[A-Za-z]\s*方案|候选|推荐|选项|建议|option/i.test(input.message);
+  const candidateChangeAnswer = asksOption || (!input.lastLayoutChange && !input.activeCandidate?.stale)
+    ? candidateChangeResponse(input) : undefined;
   if (candidateChangeAnswer) return candidateChangeAnswer;
-  const layoutChangeAnswer = layoutChangeResponse(input.message, input.semanticContext, input.lastLayoutChange);
+  const layoutChangeAnswer = layoutChangeResponse(input.message, input.semanticContext, input.lastLayoutChange, input.primaryMetricIds);
   if (layoutChangeAnswer) {
-    return { resolved: true, turnIntent: "explanation_question", response: layoutChangeAnswer };
+    return { resolved: true, turnIntent: "explanation_question", ...layoutChangeAnswer };
   }
   const groundedMetricAnswer = metricExplanationResponse(input.message, input.semanticContext, input.contextFingerprint);
   if (groundedMetricAnswer) {

@@ -124,14 +124,14 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   const [newMessageAvailable, setNewMessageAvailable] = useState(false);
   const timelineRef = useRef<HTMLDivElement>(null);
   const activeGateLease = useRef<CandidatePlanningGateLease | undefined>(undefined);
-  const previousTimelineLength = useRef(0);
+  const previousEntryId = useRef<string | undefined>(undefined);
   const timelineWasNearBottom = useRef(true);
   const candidateId = candidate?.id;
   const studyStage = useStudyStore((state) => state.active?.session.stage);
   const studyBlocked = studyStage === "introduction" || studyStage === "manual" || studyStage === "completed";
   const activeCandidate = isActiveCandidate(candidate);
   const [agentUiRevision, setAgentUiRevision] = useState(0);
-  const agentProjection = getAgentUiProjection();
+  const agentProjection = getAgentUiProjection(locale);
   const currentGoalVersion = getCurrentGoalSetVersion();
   const currentGoalSummary = agentProjection.currentGoalSummary;
   const goalTransitions = agentProjection.goalTransitions;
@@ -165,25 +165,27 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
     appendCandidateReference(candidate.id, true);
   }, [activeCandidate, appendCandidateReference, candidate, timeline.length]);
 
+  const latestEntry = timeline.at(-1);
   useEffect(() => {
     const element = timelineRef.current;
-    if (!element || timeline.length <= previousTimelineLength.current) {
-      previousTimelineLength.current = timeline.length;
+    const previous = previousEntryId.current;
+    previousEntryId.current = latestEntry?.entryId;
+    if (!element || !latestEntry || previous === latestEntry.entryId) return;
+    const review = latestEntry.kind === "candidate" || latestEntry.kind === "resumed-candidate";
+    if (previous && !timelineWasNearBottom.current && latestEntry.kind !== "user" && !review) {
+      setNewMessageAvailable(true);
       return;
     }
-    if (timelineWasNearBottom.current || previousTimelineLength.current === 0) {
-      if (typeof element.scrollTo === "function") {
-        element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
-      } else {
-        element.scrollTop = element.scrollHeight;
-      }
-      timelineWasNearBottom.current = true;
-      setNewMessageAvailable(false);
+    // Scroll only the conversation. The bottom of a long review is the dismissal action.
+    const firstOption = review && element.querySelector<HTMLElement>("[data-candidate-option-card]");
+    if (firstOption) {
+      element.scrollTop += firstOption.getBoundingClientRect().top - element.getBoundingClientRect().top - 6;
     } else {
-      setNewMessageAvailable(true);
+      element.scrollTop = element.scrollHeight;
     }
-    previousTimelineLength.current = timeline.length;
-  }, [timeline.length]);
+    timelineWasNearBottom.current = true;
+    setNewMessageAvailable(false);
+  }, [latestEntry]);
 
   function requestInput() {
     const ensuredRevisionId = workingRevisionId ?? ensureWorkingRevision(project);
@@ -200,6 +202,17 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
       analysisState,
       selectedPlacementId: baseline.selectedPlacedId,
       selectedSpaceUnitId: baseline.selectedSpaceUnitId,
+      candidateGate: () => {
+        const { candidate: current, candidatePlanningGate: gate } = useStudioStore.getState();
+        const lease = activeGateLease.current;
+        const activeId = isActiveCandidate(current) ? current.id : undefined;
+        return {
+          activeCandidateId: activeId, gatePhase: gate?.phase, mutationBlocked: Boolean(activeId && gate?.candidateId === activeId),
+          planningAuthorizedByHostGate: Boolean(gate && lease && gate.candidateId === activeId
+            && gate.gateId === lease.gateId && gate.activeAssistantOperationId === lease.assistantOperationId
+            && gate.workingRevisionId === capturedRevisionId)
+        };
+      },
       activeCandidate: candidate ? {
         stale: !activeCandidate,
         options: candidateOptions(candidate).map((option) => ({
@@ -284,7 +297,7 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
     if (activeGateLease.current?.assistantOperationId === assistantOperationId) activeGateLease.current = undefined;
   }
 
-  async function continuePlanning() {
+  async function continuePlanning(refresh = false) {
     setCandidateError(undefined);
     const input = requestInput();
     if (!input) {
@@ -294,7 +307,7 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
     const assistantOperationId = nextAssistantGateOperationId("assistant-continuation");
     const lease = beginCandidatePlanningGate(assistantOperationId);
     activeGateLease.current = lease;
-    const nextProposal = await planRetainedIntent(input);
+    const nextProposal = await (refresh ? regenerateRetainedFromCurrent(input) : planRetainedIntent(input));
     if (nextProposal) createCandidateFromProposal(nextProposal, lease);
     else if (lease) resolveCandidatePlanningTurn(lease, "turn_failed");
     if (activeGateLease.current?.assistantOperationId === assistantOperationId) activeGateLease.current = undefined;
@@ -395,7 +408,7 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
   const latestAssistantRequestId = [...timeline].reverse().find((entry) => entry.kind === "assistant")?.requestId;
   const showExamples = !timeline.some((entry) => entry.kind === "user");
   const composerPrompts = [...new Set([
-    ...(contextualPrompt ? [contextualPrompt.text] : []),
+    ...(contextualPrompt && insightStatus !== "calculating" ? [contextualPrompt.text] : []),
     ...(showExamples ? examples : [])
   ])].slice(0, 2);
   const recoveryActions = recoveryActionsForFailure(failedTurn);
@@ -404,20 +417,20 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
     ? proposalError
     : undefined;
 
-  return <section className="flex h-full min-h-0 flex-col bg-white" aria-label={chinese ? "智能助手" : "Decision assistant"} data-testid="decision-assistant-panel" data-assistant-state={assistantState} data-agent-ui-revision={agentUiRevision}>
-    <header className="flex shrink-0 items-center gap-1.5 border-b border-slate-200 px-3 py-2">
+  return <section className="studio-assistant flex h-full min-h-0 flex-col overflow-y-auto bg-white" aria-label={chinese ? "智能助手" : "Decision assistant"} data-testid="decision-assistant-panel" data-assistant-state={assistantState} data-agent-ui-revision={agentUiRevision}>
+    <header className="flex shrink-0 items-center gap-1.5 px-3 pt-1.5">
       {showHeader ? <><Sparkles size={14} className="text-blue-600" /><h2 className="text-sm font-extrabold text-slate-800">{chinese ? "智能助手" : "Decision assistant"}</h2></> : null}
-      {hasActiveGoal ? <button type="button" data-testid="assistant-end-current-goal" onClick={() => void handleEndCurrentGoal()} className="rounded px-1.5 py-0.5 text-[9px] font-bold text-slate-500 underline">{chinese ? "结束当前目标" : "End current goal"}</button> : null}
+      {hasActiveGoal ? <button type="button" data-testid="assistant-end-current-goal" disabled={busy} onClick={() => void handleEndCurrentGoal()} className="rounded px-1.5 py-0.5 text-[9px] font-bold text-slate-500 underline">{chinese ? "结束当前目标" : "End current goal"}</button> : null}
       {conversation.length > 0 ? <button type="button" disabled={clearDisabled} onClick={() => { clearConversation(); }} className="ml-auto text-[9px] font-bold text-slate-500 underline disabled:text-slate-300 disabled:no-underline">{chinese ? "清空对话" : "Clear"}</button> : null}
-      <button type="button" aria-label={chinese ? "查看AI数据说明" : "View AI data notice"} aria-expanded={showDataNotice} onClick={() => setShowDataNotice((value) => !value)} className="ml-auto rounded p-1 text-slate-500 hover:bg-slate-100"><Info size={13} /></button>
+      <button type="button" aria-label={chinese ? "查看AI数据说明" : "View AI data notice"} aria-expanded={showDataNotice} onClick={() => setShowDataNotice((value) => !value)} className="ml-auto inline-flex items-center gap-1 rounded p-1 text-[11px] text-slate-500 hover:bg-slate-100"><Info size={13} />{chinese ? "AI 数据说明" : "AI data notice"}</button>
     </header>
     {goalSummaryText ? <div className="shrink-0 border-b border-slate-100 px-3 py-1.5 text-[10px] font-semibold text-slate-700" data-testid="assistant-current-goal-summary">{goalSummaryText}</div> : null}
     {goalTransitionTexts.length > 0 ? <div className="shrink-0 border-b border-slate-100 px-3 py-1.5 text-[10px] text-slate-600" data-testid="assistant-goal-transitions">{goalTransitionTexts.join(" · ")}</div> : null}
     {candidateProvenance === "different" ? <div className="shrink-0 border-b border-slate-100 px-3 py-1.5 text-[10px] font-semibold text-amber-700" data-testid="assistant-candidate-old-goal">{chinese ? "基于旧目标生成" : "Generated for previous goals"}</div> : null}
-    {showDataNotice ? <p className="mx-3 mt-2 shrink-0 rounded-md bg-slate-50 p-2 text-[10px] leading-4 text-slate-600" data-testid="assistant-data-notice">{chinese ? "自然语言需求会发送至AI服务进行语义理解；空间计算和最终布局修改仍由CoSpace完成。仅发送理解需求所需的方案摘要。" : "Natural-language requests are sent to an AI service for semantic interpretation. Spatial computation and final layout changes remain in CoSpace, and only the summary needed for interpretation is sent."}</p> : null}
+    {showDataNotice ? <p className="mx-3 mt-2 shrink-0 rounded-md bg-slate-50 p-2 text-[10px] leading-4 text-slate-600" data-testid="assistant-data-notice">{chinese ? "部分追问可直接用本地评分回答。需要 AI 服务时，会附上最近的对话，仅发送理解需求所需的方案摘要，包括当前目标和最近操作的单元代号。空间计算和布局修改由 CoSpace 完成。" : "Some questions use local scores directly. When interpretation needs an AI service, it receives your request, recent conversation and a layout summary including the current goals and recently edited unit codes. CoSpace computes scores and applies layout changes locally."}</p> : null}
 
-    <div ref={timelineRef} className="relative min-h-0 flex-1 scroll-pb-32 space-y-2 overflow-y-auto px-3 pb-32 pt-2" data-testid="assistant-conversation-timeline" onScroll={(event) => { const element = event.currentTarget; const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 72; timelineWasNearBottom.current = nearBottom; if (nearBottom) setNewMessageAvailable(false); }}>
-      {timeline.length === 0 && insights.length === 0 ? <p className="rounded-lg bg-slate-50 p-3 text-[11px] leading-5 text-slate-600">{chinese ? "直接描述你对方案的疑问、感受或调整目标。我会先判断是在回答问题、解释分析，还是需要计算可执行方案。" : "Describe a question, concern, or design goal. I will determine whether to answer, explain, or calculate an executable plan."}</p> : null}
+    <div ref={timelineRef} className="relative min-h-20 flex-1 scroll-pb-32 space-y-2 overflow-y-auto px-3 pb-4 pt-2" data-testid="assistant-conversation-timeline" onScroll={(event) => { const element = event.currentTarget; const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 72; timelineWasNearBottom.current = nearBottom; if (nearBottom) setNewMessageAvailable(false); }}>
+      {timeline.length === 0 && insights.length === 0 ? <p className="px-1 text-xs leading-5 text-slate-600">{chinese ? "试着问“哪一项得分最低？”或说“保留宿舍，增加绿地”。调整建议可先预览，采用后才生效。" : "Try “Which score is lowest?” or “Keep the dorms and add greenery.” Preview suggestions before accepting them."}</p> : null}
       {insightStatus === "calculating" ? <div role="status" className="flex items-center gap-1 rounded-md bg-blue-50 px-2 py-1.5 text-[10px] text-blue-700"><LoaderCircle size={12} className="animate-spin" />{chinese ? "正在分析布局" : "Analyzing layout"}</div> : null}
       {insightStatus === "error" && insightError ? <div role="alert" className="rounded-md bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700">{chinese ? `布局分析暂时未能完成（${insightError}），下一次布局调整会自动重试。` : `Layout analysis could not finish (${insightError}); it will retry on the next adjustment.`}</div> : null}
       {insights.length > 0 ? <div className="space-y-2" data-testid="decision-insights">{insights.map((insight) => <article key={insight.insightId} className="mr-6 rounded-lg border border-blue-100 bg-blue-50 p-2" data-insight-severity={insight.severity}><div className="flex items-center gap-1 text-[11px] font-bold text-slate-800"><Lightbulb size={12} />{insight.title}</div><p className="mt-0.5 text-[10px] leading-4 text-slate-700">{insight.description}</p></article>)}</div> : null}
@@ -430,7 +443,7 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
       })}
       {timeline.length === 0 && assistantResponse ? <AssistantResponseCard response={assistantResponse} evidence={assistantEvidenceCatalog} onPlan={() => void continuePlanning()} planning={interactionStatus === "planning"} planningLabel={planningContinuation?.ctaLabel} chinese={chinese} /> : null}
       {timeline.length === 0 && !assistantResponse && proposal ? <CandidateReview project={project} proposal={proposal} onDismissCompletion={() => setDismissedCompletionId(candidateId)} /> : null}
-      {visibleProposalError || candidateError || candidateFailure || continuationFailure ? <div role="alert" data-runtime-stage={candidateFailure?.error.stage ?? continuationFailure?.error.stage} className="rounded-md bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700"><span>{candidateFailure?.error.safeMessage ?? continuationFailure?.error.safeMessage ?? candidateError ?? visibleProposalError}</span>{candidateFailure && proposal ? <button type="button" onClick={() => createCandidateFromProposal(proposal)} className="ml-2 font-bold underline">{chinese ? "重试" : "Retry"}</button> : null}{continuationFailure && continuationFailure.error.recoverability === "retry" ? <button type="button" onClick={() => void continuePlanning()} className="ml-2 font-bold underline">{chinese ? "重试" : "Retry"}</button> : null}{continuationFailure && continuationFailure.error.recoverability === "regenerate_current" ? <button type="button" onClick={() => { const next = requestInput(); if (next) void regenerateRetainedFromCurrent(next); }} className="ml-2 font-bold underline">{chinese ? "基于最新方案重新生成" : "Regenerate from current layout"}</button> : null}</div> : null}
+      {visibleProposalError || candidateError || candidateFailure || continuationFailure ? <div role="alert" data-runtime-stage={candidateFailure?.error.stage ?? continuationFailure?.error.stage} className="rounded-md bg-rose-50 px-2 py-1.5 text-[10px] text-rose-700"><span>{candidateFailure?.error.safeMessage ?? continuationFailure?.error.safeMessage ?? candidateError ?? visibleProposalError}</span>{candidateFailure && proposal ? <button type="button" onClick={() => createCandidateFromProposal(proposal)} className="ml-2 font-bold underline">{chinese ? "重试" : "Retry"}</button> : null}{continuationFailure && continuationFailure.error.recoverability === "retry" ? <button type="button" onClick={() => void continuePlanning()} className="ml-2 font-bold underline">{chinese ? "重试" : "Retry"}</button> : null}{continuationFailure && continuationFailure.error.recoverability === "regenerate_current" ? <button type="button" onClick={() => void continuePlanning(true)} className="ml-2 font-bold underline">{chinese ? "基于最新方案重新生成" : "Regenerate from current layout"}</button> : null}</div> : null}
       {failedTurn && recoveryActions.length > 0 ? <div className="flex gap-1.5" data-testid="assistant-recovery-actions" data-recovery-state={recoveryState}>
         {recoveryActions.includes("retry") || recoveryActions.includes("regenerate_current") ? <button type="button" disabled={busy || recoveryRunning} data-testid={recoveryActions.includes("regenerate_current") ? "assistant-regenerate-current" : "assistant-retry"} onClick={() => void recoverFailedTurn("remote")} className="flex-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700 disabled:bg-slate-100 disabled:text-slate-400">{recoveryRunning ? (chinese ? "正在恢复…" : "Recovering…") : recoveryActions.includes("regenerate_current") ? (chinese ? "基于最新方案重新生成" : "Regenerate from current layout") : (chinese ? "重试" : "Retry")}</button> : null}
         {recoveryActions.includes("local_fallback") ? <button type="button" disabled={busy || recoveryRunning} data-testid="assistant-use-basic" onClick={() => void recoverFailedTurn("local")} className="flex-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700 disabled:bg-slate-100 disabled:text-slate-400">{recoveryRunning ? (chinese ? "正在恢复…" : "Recovering…") : (chinese ? "使用基础解析" : "Use basic parser")}</button> : null}
@@ -440,11 +453,11 @@ export function DecisionAssistantPanel({ project, showHeader = true }: { project
     </div>
       {newMessageAvailable ? <button type="button" className="mx-auto -mt-8 mb-1 z-20 rounded-full bg-slate-800 px-3 py-1 text-[10px] font-bold text-white shadow" onClick={() => { const element = timelineRef.current; if (element) element.scrollTo({ top: element.scrollHeight, behavior: "smooth" }); timelineWasNearBottom.current = true; setNewMessageAvailable(false); }}>{chinese ? "↓ 新消息" : "↓ New message"}</button> : null}
 
-    <div className="sticky bottom-0 z-10 shrink-0 border-t border-slate-200 bg-white p-2.5" data-testid="assistant-composer">
+    <div className="assistant-compose sticky bottom-0 z-10 shrink-0 border-t border-slate-200 bg-white p-3" data-testid="assistant-composer">
       {studyBlocked ? <p className="mb-1.5 rounded-md bg-amber-50 px-2 py-1.5 text-[10px] font-semibold text-amber-800">{chinese ? "研究流程当前未进入AI辅助阶段。" : "The study has not entered the AI-assisted stage."}</p> : null}
-      <textarea id="decision-requirement" data-testid="decision-requirement" maxLength={2000} disabled={studyBlocked} value={proposalInput} onChange={(event) => setProposalInput(event.target.value)} placeholder={chinese ? "描述你的想法、问题或希望调整的空间，例如“中央区域有点拥挤，帮我优化一下”" : "Describe an idea, question, or desired spatial change."} className="min-h-16 w-full resize-y select-text rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs outline-none focus:border-blue-400 disabled:bg-slate-100" />
-      {composerPrompts.length > 0 ? <div className="mt-1.5 grid grid-cols-1 gap-1" data-testid="assistant-local-examples">{composerPrompts.map((example) => <button key={example} type="button" onClick={() => { setProposalInput(example); document.getElementById("decision-requirement")?.focus(); }} className="truncate rounded-full border border-slate-200 bg-white px-2 py-1 text-left text-[9px] text-slate-600 hover:border-blue-300 hover:text-blue-700">{example}</button>)}</div> : null}
-      <div className="mt-1.5 flex gap-1.5"><button type="button" data-testid="decision-generate" onClick={generate} disabled={busy || studyBlocked} className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-blue-600 px-2 py-1.5 text-[11px] font-bold text-white disabled:bg-slate-300">{busy ? <LoaderCircle size={12} className="animate-spin" /> : <Send size={12} />}{busy ? (chinese ? interactionStatus === "planning" ? "正在计算…" : "正在理解…" : interactionStatus === "planning" ? "Planning…" : "Interpreting…") : (chinese ? "发送" : "Send")}</button>{busy ? <button type="button" data-testid="decision-cancel" onClick={cancelCurrentAssistantRequest} className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700"><XCircle size={12} />{chinese ? "取消" : "Cancel"}</button> : null}</div>
+      <textarea id="decision-requirement" data-testid="decision-requirement" maxLength={2000} disabled={studyBlocked} value={proposalInput} onChange={(event) => setProposalInput(event.target.value)} aria-label={chinese ? "输入问题或调整目标" : "Question or design goal"} placeholder={chinese ? "输入问题或调整目标…" : "Describe an idea, question, or desired spatial change."} className="block min-h-14 w-full resize-y select-text rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs outline-none placeholder:text-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-100" />
+      {composerPrompts.length > 0 ? <div className="assistant-prompts mt-1.5 grid grid-cols-1 gap-0.5" data-testid="assistant-local-examples">{composerPrompts.map((example) => <button key={example} type="button" onClick={() => { setProposalInput(example); document.getElementById("decision-requirement")?.focus(); }} className="truncate rounded px-1 py-1 text-left text-[11px] text-slate-600 before:mr-1.5 before:text-slate-400 before:content-['↗'] hover:bg-slate-50 hover:text-blue-700">{example}</button>)}</div> : null}
+      <div className="mt-1.5 flex justify-end gap-1.5"><button type="button" data-testid="decision-generate" onClick={generate} disabled={busy || studyBlocked} className="inline-flex items-center justify-center gap-1.5 rounded-md bg-slate-800 px-4 py-1.5 text-xs font-medium text-white hover:bg-slate-950 disabled:bg-slate-300">{busy ? <LoaderCircle size={12} className="animate-spin" /> : <Send size={12} />}{busy ? (chinese ? interactionStatus === "planning" ? "正在计算…" : "正在理解…" : interactionStatus === "planning" ? "Planning…" : "Interpreting…") : (chinese ? "发送" : "Send")}</button>{busy ? <button type="button" data-testid="decision-cancel" onClick={cancelCurrentAssistantRequest} className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-700"><XCircle size={12} />{chinese ? "取消" : "Cancel"}</button> : null}</div>
     </div>
   </section>;
 }

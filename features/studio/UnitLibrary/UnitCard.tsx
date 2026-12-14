@@ -1,62 +1,55 @@
 "use client";
 
 import Image from "next/image";
-import { RotateCw } from "lucide-react";
-import type { KeyboardEvent, MouseEvent } from "react";
+import { Info, Star } from "lucide-react";
 import type { SpaceUnit } from "@/domain/types";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { categoryLabel, formatBounds, formatGridCells, formatLengthM } from "@/features/space-units/unit-formatters";
-import { useStudioStore } from "../studio-store";
 
-export function UnitCard({ unit, active, onOpenDetails }: { unit: SpaceUnit; active: boolean; onOpenDetails: (unit: SpaceUnit) => void }) {
+type UnitCardProps = {
+  unit: SpaceUnit;
+  active: boolean;
+  compact: boolean;
+  favorite: boolean;
+  count: number;
+  onPick: () => void;
+  onFavorite: () => void;
+  onOpenDetails: (unit: SpaceUnit) => void;
+};
+
+export function UnitCard({ unit, active, compact, favorite, count, onPick, onFavorite, onOpenDetails }: UnitCardProps) {
   const { locale, t } = useLocale();
-  const selectSpaceUnit = useStudioStore((state) => state.selectSpaceUnit);
-
-  function openDetails(event: MouseEvent<HTMLButtonElement>) {
-    event.stopPropagation();
-    onOpenDetails(unit);
-  }
-
-  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      selectSpaceUnit(unit.id);
-    }
-  }
+  const name = t(unit.name);
+  const summary = [categoryLabel(unit.category, locale), formatBounds(unit.footprint.w, unit.footprint.h, locale), formatLengthM(unit.heightM, locale)].join(" · ");
+  const details = locale === "zh" ? "查看详情" : "Details";
+  const star = favorite ? (locale === "zh" ? "取消收藏" : "Unfavorite") : (locale === "zh" ? "收藏单元" : "Favorite unit");
 
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={() => selectSpaceUnit(unit.id)}
-      onKeyDown={onKeyDown}
-      onDoubleClick={() => onOpenDetails(unit)}
-      className={`rounded-lg border p-2.5 text-left transition ${active ? "border-blue-300 bg-blue-50 shadow-sm" : "border-slate-200 bg-white hover:border-blue-200 hover:bg-slate-50 hover:shadow-sm"}`}
-    >
-      <div className="flex gap-2.5">
-        <div className="relative h-[52px] w-[52px] shrink-0 overflow-hidden rounded-md border border-slate-200 bg-slate-50">
-          <Image unoptimized={unit.previewImage.startsWith("data:")} src={unit.previewImage} alt={t(unit.name)} fill sizes="52px" className="object-contain p-1" loading="lazy" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-start gap-2">
-            <div className="min-w-0 flex-1 truncate text-sm font-bold leading-5 text-slate-900">{t(unit.name)}</div>
-            <button type="button" onClick={openDetails} className="shrink-0 rounded-md px-2 py-1 text-[11px] font-bold leading-none text-blue-700 hover:bg-blue-100">
-              {locale === "zh" ? "详情" : "Details"}
-            </button>
-          </div>
-          <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-4 text-slate-500">
-            <span>{categoryLabel(unit.category, locale)}</span>
-            <span>·</span>
-            <span>{formatGridCells(unit.simulationGeometry.footprintCells.length, locale)}</span>
-            <span>·</span>
-            <span>{formatBounds(unit.footprint.w, unit.footprint.h, locale)}</span>
-            <span>·</span>
-            <span>{formatLengthM(unit.heightM, locale)}</span>
-            {unit.rotatable ? <RotateCw size={12} className="shrink-0" /> : null}
-          </div>
-          <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-500">{t(unit.description)}</p>
-        </div>
-      </div>
+    <div className={`relative min-w-0 rounded-md border transition-colors ${active ? "border-blue-600 bg-blue-50 ring-1 ring-inset ring-blue-600" : "border-slate-200 bg-white hover:border-blue-300"}`}>
+      <button
+        type="button"
+        aria-pressed={active}
+        title={`${name} · ${summary}\n${t(unit.description)}`}
+        onClick={onPick}
+        onDoubleClick={() => onOpenDetails(unit)}
+        className={`flex h-full w-full min-w-0 items-center rounded-md text-left focus-visible:-outline-offset-2 ${compact ? "gap-2 p-2 pr-9" : "flex-col px-1.5 pb-2 pt-1"}`}
+      >
+        <span className={`relative block shrink-0 ${compact ? "h-14 w-14" : "h-[68px] w-[74px]"}`}>
+          <Image unoptimized={unit.previewImage.startsWith("data:")} src={unit.previewImage} alt="" fill sizes="80px" className="object-contain mix-blend-multiply" loading="lazy" />
+        </span>
+        <span className={`block min-w-0 max-w-full ${compact ? "flex-1" : "text-center"}`}>
+          <span className={`block text-[13px] font-semibold leading-5 ${active ? "text-blue-800" : "text-slate-900"}`}>{name}</span>
+          <span className="block text-[11px] leading-4 text-slate-600">{compact ? summary : `${formatGridCells(unit.simulationGeometry.footprintCells.length, locale)} · ${formatLengthM(unit.heightM, locale)}`}</span>
+          {compact ? <span className="mt-1 line-clamp-2 text-xs text-slate-500">{t(unit.description)}</span> : null}
+        </span>
+        {count > 0 ? <span className={`absolute rounded bg-slate-700 px-1 text-[10px] font-medium text-white ${compact ? "left-1 top-1" : "bottom-auto left-1 top-8"}`}><span className="sr-only">{locale === "zh" ? "已放置" : "Placed"}</span>×{count}</span> : null}
+      </button>
+      <button type="button" title={star} aria-label={`${star} · ${name}`} aria-pressed={favorite} onClick={onFavorite} className={`absolute top-0 grid h-7 w-7 place-items-center rounded text-slate-400 hover:text-amber-600 aria-pressed:text-amber-600 ${compact ? "right-0" : "left-0"}`}>
+        <Star size={14} fill={favorite ? "currentColor" : "none"} />
+      </button>
+      <button type="button" title={details} aria-label={`${details} · ${name}`} onClick={() => onOpenDetails(unit)} className={`absolute right-0 grid h-7 w-7 place-items-center rounded text-slate-500 hover:text-blue-700 ${compact ? "bottom-0" : "top-0"}`}>
+        <Info size={15} />
+      </button>
     </div>
   );
 }

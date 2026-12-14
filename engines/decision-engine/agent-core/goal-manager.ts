@@ -106,6 +106,7 @@ export type GoalManagerResult =
 export type GoalManagerTransitionInput = {
   proposal: AgentTransitionProposal;
   expectedCurrentVersionId?: string;
+  isCurrent?: () => boolean;
   context: DecisionContext;
   contextFingerprint: string;
   sourceRequirement: string;
@@ -279,8 +280,9 @@ function detectConstraintReleases(
     [/(?:可以|允许|不再禁止)\s*(?:rotate|旋转)/i, "rotate"],
     [/(?:可以|允许|不再禁止)\s*(?:add|新增|添加|放置)/i, "add"]
   ];
+  const permissions = source.replace(/(?:不(?:再)?|未|禁止)\s*(?:可以|允许)/g, "");
   for (const [pattern, operation] of operationRelease) {
-    if (pattern.test(source)) pushIdentity({ kind: "forbidden_operation", operation });
+    if (pattern.test(permissions)) pushIdentity({ kind: "forbidden_operation", operation });
   }
 
   if (/(?:取消|解除|不用|无需|不再)\s*(?:综合)?评分\s*(?:限制|下降|约束)/.test(source)
@@ -396,6 +398,14 @@ export class GoalManager {
     return this.current ? clone(this.current) : undefined;
   }
 
+  planningIntent(): DecisionIntent | undefined {
+    if (!this.current) return undefined;
+    const entries = this.reconstructGoalEntries(this.current)?.filter(entry =>
+      !isTerminal(entry.goal) && entry.goal.status !== "suspended" && entry.descriptor !== undefined);
+    const facts = constraintFactsFromConstraints(this.deps.sessionId, this.current.constraints);
+    return entries?.length && facts ? materializeIntent(entries, facts) : undefined;
+  }
+
   async applyTransition(input: GoalManagerTransitionInput): Promise<GoalManagerResult> {
     if (input.expectedCurrentVersionId !== this.current?.versionId) {
       return rejected("cas_mismatch", "GoalSet version changed; the expected version does not match the current version.");
@@ -501,8 +511,6 @@ export class GoalManager {
     const goalEntries = this.reconstructGoalEntries(current);
     if (!goalEntries) return rejected("invalid_transition", "AgentGoal semanticKey is malformed.");
 
-    this.applyLocalLifecyclePhrases(goalEntries, input.sourceRequirement, input.context.metricCatalog);
-
     for (const intentGoal of input.validatedIntent.goals) {
       const descriptor = descriptorFromIntentGoal(intentGoal);
       const key = semanticKey(descriptor);
@@ -536,6 +544,7 @@ export class GoalManager {
       }
     }
 
+    this.applyLocalLifecyclePhrases(goalEntries, input.sourceRequirement, input.context.metricCatalog);
     const constraints = this.mergeConstraints(current.constraints, input.validatedIntent, input.sourceRequirement, input.proposal.sourceTurnId);
     return this.commit({
       goalSetId: current.goalSetId,
@@ -699,16 +708,17 @@ export class GoalManager {
     for (const spec of specs) {
       const id = constraintId(this.deps.sessionId, spec.identity);
       const prior = result.find((constraint) => constraint.constraintId === id);
-      if (prior) {
-        if (prior.status === "cancelled") prior.status = "active";
-        continue;
-      }
+      if (prior?.status === "active") continue;
       if (spec.kind === "score_bound") {
         for (const constraint of result) {
           if (constraint.kind === "score_bound" && constraint.status === "active") {
             constraint.status = "superseded";
           }
         }
+      }
+      if (prior) {
+        prior.status = "active";
+        continue;
       }
       result.push({
         constraintId: id,
@@ -816,6 +826,9 @@ export class GoalManager {
       groundedGoalSet,
       createdAt: this.deps.now()
     };
+    // Grounding is asynchronous. The entry check alone cannot protect a late completion.
+    if (input.isCurrent && !input.isCurrent()) return rejected("baseline_mismatch", "The request is no longer current.");
+    if (input.expectedCurrentVersionId !== this.current?.versionId) return rejected("cas_mismatch", "The active goals changed during grounding.");
     this.current = version;
     return { status: "committed", version: clone(version) };
   }

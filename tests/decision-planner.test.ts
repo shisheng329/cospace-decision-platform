@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { DecisionIntent } from "@/domain/decision-assistant";
 import type { DecisionRequestEnvelope } from "@/domain/decision";
+import { AgentAssistantTurn } from "@/engines/decision-engine/agent-core/agent-assistant-turn";
+import { AgentHostRuntime } from "@/engines/decision-engine/agent-core/agent-host-runtime";
+import { fingerprintDecisionContext } from "@/engines/decision-engine/fingerprint";
 import { DeterministicDecisionPlanner } from "@/engines/decision-engine/local-provider";
 import { applyMinimalClarificationPolicy } from "@/engines/decision-engine/semantic-policy";
 import { appendConversationExchange, hasConfirmedDestructiveIntent, plannerOutcomeConversationSummary, updateDestructiveIntentState } from "@/engines/decision-engine/conversation-policy";
@@ -56,6 +59,57 @@ describe("deterministic decision planner", () => {
     expect(first.operations[0]?.operation.kind).toBe(second.operations[0]?.operation.kind);
   });
 
+  it("P3 K sends the same goal version and baseline through the tools deterministically", async () => {
+    const request = plannerRequest();
+    const { context } = request.input;
+    const host = new AgentHostRuntime();
+    host.activate({ projectId: context.projectId, designId: context.designId, actorId: "actor" });
+    const bundle = { context, contextFingerprint: await fingerprintDecisionContext(context) };
+    const message = "中间有点挤，帮我调整";
+    const result = await host.commitAssistantLifecycleTurn({
+      ...bundle, turnId: "new", message, response: {
+        type: "intent", message, executableRequested: true, evidenceRefs: [], claims: [], assumptions: [], intent: intent()
+      }
+    });
+    if (result.status !== "committed") throw new Error("expected a committed goal");
+    const generate = async (id: string) => {
+      const turn = new AgentAssistantTurn({ host, bundle, plannerRequest: { ...request, requestId: id }, turnId: id, isCurrent: () => true });
+      const plan = await turn.execute("planning", intent(), message);
+      const completed = turn.finish("proposal");
+      expect(completed.operations.map(operation => operation.toolName)).toEqual([
+        "getCurrentProjectContext", "checkPlanningFeasibility", "requestCandidatePlan"
+      ]);
+      expect(completed.goalSetVersionAfter).toBe(result.version.versionId);
+      return plan.proposal;
+    };
+    const first = await generate("request-1");
+    const second = await generate("request-2");
+    expect(first?.operations.length).toBeGreaterThan(0);
+    expect(first).toEqual(second);
+    expect(host.resolveProposalProvenance(first!.proposalId)).toBe(result.version.versionId);
+    expect(host.getEventLog()?.list().filter(event => event.eventType === "tool_invoked")).toHaveLength(6);
+  });
+
+  it("P3 C answers a failed-plan follow-up without accepting a new goal from the provider", async () => {
+    const request = plannerRequest();
+    const { context } = request.input;
+    const host = new AgentHostRuntime();
+    host.activate({ projectId: context.projectId, designId: context.designId, actorId: "actor" });
+    const bundle = { context, contextFingerprint: await fingerprintDecisionContext(context) };
+    const turn = new AgentAssistantTurn({ host, bundle, plannerRequest: request, turnId: "why", isCurrent: () => true });
+    const previous = await turn.execute("planning", intent({
+      goals: [{ metricId: "target-open-cell-ratio", direction: "increase", priority: "primary", regionId: "central" }],
+      protectedDisplayCodes: ["A1"]
+    }), "优化，保护 A1");
+    expect(previous.proposal?.operations ?? []).toHaveLength(0);
+    expect(host.getMemory()?.listActive().at(-1)).toMatchObject({ kind: "planning_outcome", value: { feasible: false } });
+    const answer = await turn.resolve(assistantRequestFixture({ message: "为什么没有方案？" }), {
+      type: "intent", message: "开始另一项调整", executableRequested: true, evidenceRefs: [], claims: [], assumptions: [], intent: intent()
+    });
+    expect(answer.type).toBe("answer");
+    expect(host.getCurrent()).toBeUndefined();
+  });
+
   it("never moves a protected placement during optimization", async () => {
     const proposal = await new DeterministicDecisionPlanner().generate(plannerRequest(), intent({ goals: [{ metricId: "target-open-cell-ratio", direction: "increase", priority: "primary", regionId: "central" }], protectedDisplayCodes: ["A1"] }), "中央区域拥挤，但不要动 A1");
     expect(proposal.operations).toEqual([]);
@@ -87,10 +141,32 @@ describe("conversation and semantic policy", () => {
     const firstResponse = { type: "clarification" as const, message: "A2 还是 A3？", missingFields: ["targetDisplayCode"], assumptions: [], intentDraft: intent({ mode: "remove", goals: [], regionIds: [], referencedDisplayCodes: [], forbiddenOperations: [] }) };
     const pending = updateDestructiveIntentState({ userTurnId: "user-1", userMessage: "删除一个住宿单元", response: firstResponse });
     expect(pending?.targetPendingConfirmation).toBe(true);
+    const aside = { type: "answer" as const, message: "现有评分。", claims: [], evidenceRefs: [] };
+    const stillPending = updateDestructiveIntentState({
+      previous: pending, userTurnId: "aside", userMessage: "总分是多少？", response: aside
+    });
+    expect(stillPending).toEqual(pending);
+    expect(updateDestructiveIntentState({ previous: pending, userTurnId: "stop", userMessage: "不要删除了", response: aside })).toBeUndefined();
     const confirmedResponse = { type: "intent" as const, message: "将删除 A3", executableRequested: true, evidenceRefs: [], claims: [], assumptions: [], intent: intent({ mode: "remove", goals: [], regionIds: [], referencedDisplayCodes: ["A3"], forbiddenOperations: [] }) };
-    const confirmed = updateDestructiveIntentState({ previous: pending, userTurnId: "user-2", userMessage: "A3", response: confirmedResponse });
+    const confirmed = updateDestructiveIntentState({ previous: stillPending, userTurnId: "user-2", userMessage: "A3", response: confirmedResponse });
     expect(hasConfirmedDestructiveIntent(confirmedResponse, confirmed)).toBe(true);
     expect(hasConfirmedDestructiveIntent(confirmedResponse, undefined)).toBe(false);
+  });
+
+  it("does not authorize removal through prohibitions, questions or an unrelated code after clarification", () => {
+    const response = { type: "intent" as const, message: "删除 A3", executableRequested: true, claims: [], evidenceRefs: [], assumptions: [],
+      intent: intent({ mode: "remove", goals: [], regionIds: [], referencedDisplayCodes: ["A3"], forbiddenOperations: [] }) };
+    const pending = updateDestructiveIntentState({ userMessage: "删除一个单元", userTurnId: "first",
+      response: { type: "clarification", message: "要删除哪个？", missingFields: ["displayCode"], assumptions: [] } });
+    const prior = updateDestructiveIntentState({ userMessage: "删除 A3", userTurnId: "old", response });
+    expect(hasConfirmedDestructiveIntent(response, prior)).toBe(true);
+    for (const userMessage of ["不要删除 A3", "不要把 A3 删除", "禁止移除 A3", "A3 不能删除", "不允许删除 A3",
+      "如果删除 A3 会怎样？", "可以删除 A3 吗", "do not remove A3", "Don't delete A3", "保护 A3", "移动 A3 到中央"]) {
+      for (const previous of [pending, prior]) {
+        const state = updateDestructiveIntentState({ previous, userMessage, userTurnId: "next", response });
+        expect(hasConfirmedDestructiveIntent(response, state), userMessage).toBe(false);
+      }
+    }
   });
 
   it("bounds conversation to six exchanges and 6000 characters", () => {

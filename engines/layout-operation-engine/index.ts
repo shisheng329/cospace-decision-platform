@@ -2,7 +2,7 @@ import type { LayoutOperation, LayoutOperationSource, LayoutTransaction, LayoutT
 import type { PlacedSpaceUnit, Project } from "@/domain/types";
 import { validatePlacement } from "@/engines/geometry-engine";
 
-function placementEquals(left: PlacedSpaceUnit, right: PlacedSpaceUnit) {
+export function placementEquals(left: PlacedSpaceUnit, right: PlacedSpaceUnit) {
   return left.id === right.id
     && left.spaceUnitId === right.spaceUnitId
     && left.row === right.row

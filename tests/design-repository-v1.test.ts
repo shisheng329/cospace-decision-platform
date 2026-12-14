@@ -98,6 +98,28 @@ describe("LocalStorageDesignRepository v1", () => {
     expect(quotaStorage.getItem(LEGACY_DESIGN_STORAGE_KEY)).toBe(rawV0);
   });
 
+  it("reads the gallery and all version histories from a single consistent storage snapshot", () => {
+    const storage = createStorage();
+    const repository = new LocalStorageDesignRepository(storage);
+    repository.saveDesign(design());
+    repository.saveDesign(design({ placedUnits: [] }));
+    repository.saveDesign(design({ designId: "second" }));
+    repository.saveDesign(design({ projectId: "other", designId: "excluded" }));
+    let reads = 0;
+    const read = storage.getItem;
+    storage.getItem = key => {
+      if (key === DESIGN_STORAGE_KEY) reads++;
+      return read(key);
+    };
+    const snapshot = repository.listDesignSnapshots(design().projectId);
+    expect(reads).toBe(1);
+    expect(snapshot).toHaveLength(2);
+    const entry = snapshot.find(item => item.record.id === design().designId);
+    expect(entry?.versions.map(version => version.versionNumber)).toEqual([2, 1]);
+    expect(entry?.layout.placedUnits).toHaveLength(0);
+    expect(entry?.record.currentVersionId).toBe(entry?.versions[0].id);
+  });
+
   it("creates immutable child versions and restores history as a new version", () => {
     const storage = createStorage();
     const repository = new LocalStorageDesignRepository(storage);
@@ -118,6 +140,72 @@ describe("LocalStorageDesignRepository v1", () => {
     expect(restored.restoredFromVersionId).toBe(v1.id);
     expect(repository.listVersions("design-v1")).toHaveLength(3);
     expect(repository.getVersion(v1.id)?.placedUnits).toHaveLength(1);
+  });
+
+  it("writes restored analysis, the child version and its working revision atomically", () => {
+    const options = { failV1Writes: false };
+    const storage = createStorage(options);
+    const repository = new LocalStorageDesignRepository(storage);
+    const first = design({ analysisState: {
+      ...LEGACY_ANALYSIS_STATE_V1_1,
+      spatialAnalysisParameters: { ...LEGACY_ANALYSIS_STATE_V1_1.spatialAnalysisParameters, visibility: { defaultEyeHeightM: 1.8 } }
+    } });
+    const v1 = repository.saveDesign(first);
+    const { version, revision } = repository.saveDesignWithWorkingRevision(design({ placedUnits: [] }), {
+      projectId: first.projectId, placedUnits: []
+    });
+    const restore = () => repository.commitWorkingLayout({
+      projectId: first.projectId, designId: first.designId,
+      expectedRevisionId: revision.id, restoreVersionId: v1.id, nextInstanceNumberBySpaceUnitId: {},
+      revision: { ...revision, id: "restored-working", placedUnits: first.placedUnits }
+    });
+    const before = storage.getItem(DESIGN_STORAGE_KEY);
+    options.failV1Writes = true;
+    expect(restore).toThrow(/Quota/);
+    expect(storage.getItem(DESIGN_STORAGE_KEY)).toBe(before);
+    options.failV1Writes = false;
+    const restored = restore().revision;
+    const versions = repository.listVersions(first.designId);
+    expect(versions).toHaveLength(3);
+    expect(versions[0]).toMatchObject({
+      parentVersionId: version.id, restoredFromVersionId: v1.id, source: "restore",
+      placedUnits: restored.placedUnits, analysisState: first.analysisState
+    });
+    expect(restored).toMatchObject({ baseVersionId: versions[0].id, analysisState: first.analysisState });
+    expect(repository.getDesignRecord(first.designId)).toMatchObject({ currentWorkingRevisionId: restored.id, currentVersionId: versions[0].id });
+    expect(restore).toThrow();
+    expect(repository.listVersions(first.designId)).toHaveLength(3);
+  });
+
+  it("keeps the draft review intact on save failure and refuses to revive a concurrent rejection", () => {
+    const options = { failV1Writes: false };
+    const storage = createStorage(options);
+    const repository = new LocalStorageDesignRepository(storage);
+    const { projectId, designId } = design();
+    const draft = repository.saveWorkingRevision({ projectId, placedUnits: design().placedUnits });
+    const pending = candidate({ baseRevisionId: draft.id });
+    repository.saveCandidate(pending);
+    const save = () => repository.saveDesignWithWorkingRevision(
+      design({ placedUnits: draft.placedUnits }), { id: "new-revision", projectId, designId, placedUnits: draft.placedUnits },
+      "save", {
+        revisionId: "new-revision", designId, expectedDesignId: undefined, expectedRevisionId: draft.id,
+        candidateId: pending.id, expectedUpdatedAt: pending.updatedAt,
+        fingerprints: { baseContextFingerprint: "a".repeat(64), baseLayoutFingerprint: "b".repeat(64) }
+      }
+    );
+    repository.getActiveCandidate(projectId);
+    const before = storage.getItem(DESIGN_STORAGE_KEY);
+    options.failV1Writes = true;
+    expect(save).toThrow(/Quota/);
+    expect(storage.getItem(DESIGN_STORAGE_KEY)).toBe(before);
+    options.failV1Writes = false;
+    new LocalStorageDesignRepository(storage).saveCandidate({
+      ...pending, status: "rejected", operationStatuses: { "op-1": "rejected" },
+      updatedAt: "2026-07-01T01:00:00.000Z"
+    });
+    expect(save).toThrow(/review or working layout/);
+    expect(repository.getActiveCandidate(projectId, designId)).toBeUndefined();
+    expect(repository.getDesign(designId)).toBeUndefined();
   });
 
   it("persists working revisions and candidate review state", () => {

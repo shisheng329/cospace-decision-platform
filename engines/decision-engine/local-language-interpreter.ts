@@ -7,7 +7,8 @@ import type {
 } from "@/domain/decision-assistant";
 import type { DecisionLanguageInterpreter } from "./language-interpreter";
 import { isNegatedMention } from "./spatial-direction";
-import { explicitAdjustmentRequest } from "./semantic-policy";
+import { applyMinimalClarificationPolicy, explicitAdjustmentRequest } from "./semantic-policy";
+import { noRemovalAnswer, removalMention } from "./conversation-policy";
 
 function normalized(value: string) {
   return value.toLocaleLowerCase().replace(/\s+/g, "");
@@ -21,9 +22,57 @@ function referencedCodes(message: string) {
   return [...new Set(message.toLocaleUpperCase().match(/\b[A-Z]+[1-9][0-9]*\b/g) ?? [])];
 }
 
-function requestedMode(message: string): DecisionIntentMode | undefined {
+/** Match only complete restriction-only turns. Leave mixed instructions to the interpreter. */
+export function explicitConstraintTurn(request: DecisionAssistantRequestEnvelope): AssistantDecisionResponse | undefined {
+  const clauses = request.message.replace(/\s+/g, "").replace(/[。！!]$/, "").split(/[，,；;]/);
+  const zh = request.semanticContext.locale === "zh";
+  const protectedCodes = new Set<string>();
+  let forbidRemoval = false;
+  let bound: number | undefined;
+  for (const clause of clauses) {
+    const part = clause.replace(/^(?:但是|但|并且|同时|请)/, "");
+    if (/^(?:不要|不能|不许|不允许|不可以|不得|禁止|别|不)(?:删除|移除)(?:任何)?(?:空间)?(?:单元)?$/.test(part)) {
+      forbidRemoval = true;
+      continue;
+    }
+    const code = (part.match(/^(?:不要动|不要移动|别动|保护|保留|不能动)([a-z]+[1-9]\d*)$/i)
+      ?? part.match(/^([a-z]+[1-9]\d*)(?:不能动|不要动|别动|不许动)$/i))?.[1].toUpperCase();
+    if (code) {
+      protectedCodes.add(code);
+      continue;
+    }
+    const score = part.match(/^(?:综合评分|综合分|总分)?(?:最多(?:降|下降|降低)|(?:降幅|下降)不超过)(\d+(?:\.\d+)?|[零一二两三四五六七八九十])分$/)?.[1];
+    if (!score || bound !== undefined) return undefined;
+    bound = /^\d/.test(score) ? Number(score) : "零一二三四五六七八九十".indexOf(score.replace("两", "二"));
+    if (bound > 100) return undefined;
+  }
+  const protectedDisplayCodes = [...protectedCodes];
+  const unknown = protectedDisplayCodes.find(code => request.semanticContext.selection?.displayCode !== code
+    && !request.semanticContext.references.some(item => item.displayCode === code));
+  if (unknown) return {
+    type: "clarification", missingFields: ["displayCode"], assumptions: [],
+    message: zh ? `找不到单元 ${unknown}，请核对代号。本轮限制尚未添加。` : `Unknown unit ${unknown}. Check its code. No restrictions were added.`
+  };
+  const restrictions = [
+    forbidRemoval && (zh ? "不删除单元" : "no removals"),
+    bound !== undefined && (zh ? `综合评分最多下降 ${bound} 分` : `overall score drop at most ${bound} points`),
+    protectedCodes.size > 0 && (zh ? `保护 ${protectedDisplayCodes.join("、")}` : `protect ${protectedDisplayCodes.join(", ")}`)
+  ].filter(Boolean);
+  return {
+    type: "intent", executableRequested: false, assumptions: [], evidenceRefs: [], claims: [],
+    message: zh ? `已记下限制，${restrictions.join("，")}。输入“继续”可按当前目标和限制生成建议。`
+      : `Restrictions updated. ${restrictions.join(", ")}. Type “continue” to plan with the current goal and restrictions.`,
+    intent: {
+      mode: "optimize", goals: [], regionIds: [], referencedDisplayCodes: [], protectedDisplayCodes,
+      forbiddenOperations: forbidRemoval ? ["remove"] : [], preferredOperations: [], spaceUnitReferences: [],
+      ...(bound === undefined ? {} : { maxOverallScoreDecrease: bound })
+    }
+  };
+}
+
+function requestedMode(message: string, removal: ReturnType<typeof removalMention>): DecisionIntentMode | undefined {
   const value = normalized(message);
-  if (includesAny(value, ["删除", "移除", "remove", "delete"])) return "remove";
+  if (removal === "requested") return "remove";
   if (includesAny(value, ["旋转", "rotate"])) return "rotate";
   if (includesAny(value, ["移动", "挪", "move"])) return "move";
   if (includesAny(value, ["新增一个", "增加一个", "放置一个", "添加一个", "add"])) return "add";
@@ -118,7 +167,11 @@ export class LocalDecisionLanguageInterpreter implements DecisionLanguageInterpr
       };
     }
 
-    const mode = requestedMode(request.message);
+    const removal = removalMention(request.message);
+    const mode = requestedMode(request.message, removal);
+    if (removal === "question" || (removal === "prohibited" && !mode)) {
+      return noRemovalAnswer(request.semanticContext.locale === "zh");
+    }
     const regions = matchingRegions(request);
     const goals = matchingGoals(request, regions.length === 1 ? regions[0]?.regionId : undefined);
     const analysisQuestion = includesAny(value, ["分析", "检查", "问题", "怎么样", "如何", "合理吗", "多少", "当前", "现状", "最大问题", "看看", "评估", "能不能", "可以吗"]);
@@ -171,12 +224,19 @@ export class LocalDecisionLanguageInterpreter implements DecisionLanguageInterpr
       };
     }
     if (mode === "optimize" && goals.length === 0) {
-      return {
+      const clarification: AssistantDecisionResponse = {
         type: "clarification",
         message: "请说明希望改善的具体指标；本地解析不会猜测或补造目标。",
         missingFields: ["goalMetric"],
         assumptions: []
       };
+      if (codes.length || regions.length > 1) return clarification;
+      const inferred = applyMinimalClarificationPolicy(clarification, request);
+      if (inferred.type !== "intent" || !inferred.intent.goals.length
+        || !inferred.intent.goals.every(goal => request.semanticContext.metricCatalog.some(item => item.metricId === goal.metricId))) {
+        return clarification;
+      }
+      return inferred;
     }
 
     const selectedCode = request.semanticContext.selection?.displayCode;
@@ -193,7 +253,7 @@ export class LocalDecisionLanguageInterpreter implements DecisionLanguageInterpr
       regionIds: regions.map((region) => region.regionId),
       referencedDisplayCodes,
       protectedDisplayCodes,
-      forbiddenOperations: [],
+      forbiddenOperations: removal === "prohibited" ? ["remove"] : [],
       preferredOperations: mode === "optimize" || mode === "analyze" ? [] : [mode],
       spaceUnitReferences: []
     };

@@ -1,8 +1,8 @@
 ﻿"use client";
 
 import type { LucideIcon } from "lucide-react";
-import { Box, CheckCircle2, Copy, MousePointer2, Move3d, Redo2, RotateCcw, RotateCw, Share2, Square, SplitSquareHorizontal, Undo2 } from "lucide-react";
-import { useState } from "react";
+import { Box, Check, MousePointer2, Move3d, PanelsTopLeft, Redo2, RotateCcw, RotateCw, Save, Share2, Square, SplitSquareHorizontal, Undo2 } from "lucide-react";
+import { useEffect, useState } from "react";
 import type { Project, ViewMode } from "@/domain/types";
 import { useLocale } from "@/components/layout/LocaleProvider";
 import { useStudioStore } from "../studio-store";
@@ -15,12 +15,19 @@ const modes: Array<{ id: ViewMode; label: { zh: string; en: string }; icon: Luci
 ];
 
 function toolButtonClass(active = false) {
-  return `inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-bold transition ${active ? "bg-blue-600 text-white shadow-sm" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 hover:text-slate-950"}`;
+  return `inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1.5 rounded px-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${active ? "bg-blue-600 text-white" : "text-slate-600 hover:bg-slate-100 hover:text-slate-950"}`;
 }
 
 export function StudioToolbar({ project, onSave, onResetLayout }: { project: Project; onSave: () => void; onResetLayout: () => void }) {
   const { locale, t, ui } = useLocale();
-  const [shareCopied, setShareCopied] = useState(false);
+  const [linkMessage, setLinkMessage] = useState<"copied" | "error">();
+  const shareCopied = linkMessage === "copied";
+  const copyLabel = locale === "zh" ? "复制页面链接（不含本地方案）" : "Copy page link (local design not included)";
+  useEffect(() => {
+    if (!linkMessage) return;
+    const timer = window.setTimeout(() => setLinkMessage(undefined), 4500);
+    return () => window.clearTimeout(timer);
+  }, [linkMessage]);
   const viewMode = useStudioStore((state) => state.viewMode);
   const rotationMode = useStudioStore((state) => state.rotationMode);
   const selectedSpaceUnitId = useStudioStore((state) => state.selectedSpaceUnitId);
@@ -38,9 +45,9 @@ export function StudioToolbar({ project, onSave, onResetLayout }: { project: Pro
     const url = typeof window === "undefined" ? "" : window.location.href;
     try {
       await navigator.clipboard.writeText(url);
-      setShareCopied(true);
+      setLinkMessage("copied");
     } catch {
-      setShareCopied(false);
+      setLinkMessage("error");
     }
   }
 
@@ -50,43 +57,64 @@ export function StudioToolbar({ project, onSave, onResetLayout }: { project: Pro
   }
 
   return (
-    <div className="pointer-events-none absolute left-4 right-4 top-3 z-20 flex items-start justify-between gap-3">
-      <div className="pointer-events-auto flex min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto rounded-lg border border-slate-200/80 bg-white/95 p-1 shadow-sm backdrop-blur [scrollbar-width:none]">
-        <button type="button" onClick={activateSelectTool} className={toolButtonClass(!selectedSpaceUnitId)} title={locale === "zh" ? "选择工具，退出连续放置" : "Select tool, exit placement"}>
-          <MousePointer2 size={14} /> <span>{ui("select")}</span>
+    <div className="studio-toolbar z-20 flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white p-2">
+      <div className="flex items-center gap-0.5">
+        <button
+          type="button"
+          onClick={activateSelectTool}
+          aria-label={ui("select")}
+          aria-pressed={!selectedSpaceUnitId}
+          className={`${toolButtonClass()} aria-pressed:bg-blue-50 aria-pressed:text-blue-700`}
+          title={locale === "zh" ? "选择工具，退出连续放置" : "Select tool, exit placement"}
+        >
+          <MousePointer2 size={16} /> <span className="tool-label">{ui("select")}</span>
         </button>
-        {modes.map((mode) => {
-          const Icon = mode.icon;
-          return (
-            <button key={mode.id} type="button" onClick={() => setViewMode(mode.id)} className={toolButtonClass(viewMode === mode.id)}>
-              <Icon size={14} /> <span>{t(mode.label)}</span>
-            </button>
-          );
-        })}
-        <button type="button" disabled={viewMode === "2d"} onClick={toggleRotationMode} className={`${toolButtonClass(rotationMode)} disabled:cursor-not-allowed disabled:opacity-40`}>
-          <RotateCw size={14} /> <span className="hidden xl:inline">{ui("rotateView")}</span><span className="xl:hidden">{locale === "zh" ? "旋转" : "Rotate"}</span>
+        <span className="mx-1 h-5 border-l border-slate-200" />
+        {modes.map((mode) => (
+          <button
+            key={mode.id}
+            type="button"
+            aria-pressed={viewMode === mode.id}
+            onClick={() => setViewMode(mode.id)}
+            className={toolButtonClass(viewMode === mode.id)}
+          >
+            <mode.icon size={15} className="mode-icon" />
+            {t(mode.label)}
+          </button>
+        ))}
+      </div>
+      <div className="flex items-center gap-0.5">
+        <button type="button" title={ui("rotateView")} aria-label={ui("rotateView")} aria-pressed={rotationMode} disabled={viewMode === "2d"} onClick={toggleRotationMode} className={toolButtonClass(rotationMode)}>
+          <RotateCw size={16} /> <span className="tool-label">{ui("rotateView")}</span>
         </button>
-        <button type="button" onClick={resetViewportScale} className={toolButtonClass(false)}>
-          <RotateCcw size={14} /> <span className="hidden xl:inline">{ui("resetZoom")}</span><span className="xl:hidden">{locale === "zh" ? "缩放" : "Reset"}</span>
+        <button type="button" title={ui("resetZoom")} aria-label={ui("resetZoom")} onClick={resetViewportScale} className={toolButtonClass()}>
+          <RotateCcw size={16} /> <span className="tool-label">{ui("resetZoom")}</span>
         </button>
-        <button type="button" aria-label={locale === "zh" ? "\u64A4\u9500\u5E03\u5C40\u64CD\u4F5C" : "Undo layout operation"} title={locale === "zh" ? "\u64A4\u9500 (Ctrl+Z)" : "Undo (Ctrl+Z)"} disabled={!canUndo} onClick={() => undo(project)} className={`${toolButtonClass(false)} disabled:cursor-not-allowed disabled:opacity-40`}>
-          <Undo2 size={14} /> <span className="hidden xl:inline">{locale === "zh" ? "\u64A4\u9500" : "Undo"}</span>
+        <span className="mx-1 h-5 border-l border-slate-200" />
+        <button type="button" aria-label={locale === "zh" ? "撤销布局操作" : "Undo layout operation"} title={locale === "zh" ? "撤销 (Ctrl+Z)" : "Undo (Ctrl+Z)"} disabled={!canUndo} onClick={() => undo(project)} className={toolButtonClass()}>
+          <Undo2 size={16} /> <span className="tool-label">{locale === "zh" ? "撤销" : "Undo"}</span>
         </button>
-        <button type="button" aria-label={locale === "zh" ? "\u91CD\u505A\u5E03\u5C40\u64CD\u4F5C" : "Redo layout operation"} title={locale === "zh" ? "\u91CD\u505A (Ctrl+Shift+Z)" : "Redo (Ctrl+Shift+Z)"} disabled={!canRedo} onClick={() => redo(project)} className={`${toolButtonClass(false)} disabled:cursor-not-allowed disabled:opacity-40`}>
-          <Redo2 size={14} /> <span className="hidden xl:inline">{locale === "zh" ? "\u91CD\u505A" : "Redo"}</span>
+        <button type="button" aria-label={locale === "zh" ? "重做布局操作" : "Redo layout operation"} title={locale === "zh" ? "重做 (Ctrl+Shift+Z)" : "Redo (Ctrl+Shift+Z)"} disabled={!canRedo} onClick={() => redo(project)} className={toolButtonClass()}>
+          <Redo2 size={16} /> <span className="tool-label">{locale === "zh" ? "重做" : "Redo"}</span>
         </button>
       </div>
-
-      <div className="pointer-events-auto flex shrink-0 flex-nowrap items-center justify-end gap-1.5 rounded-lg border border-slate-200/80 bg-white/95 p-1 shadow-sm backdrop-blur">
-        <button type="button" onClick={onSave} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-blue-600 px-3 text-xs font-bold text-white shadow-sm transition hover:bg-blue-700">
-          <CheckCircle2 size={15} /> {ui("saveLayout")}
+      {linkMessage ? (
+        <p role="status" className="pointer-events-none absolute right-2 top-12 z-40 max-w-[90%] rounded bg-slate-900 px-3 py-2 text-xs leading-5 text-white shadow">
+          {shareCopied
+            ? (locale === "zh" ? "已复制页面链接。方案保存在此浏览器中，链接不包含方案数据。" : "Link copied. The design stays in this browser and is not included in the link.")
+            : (locale === "zh" ? "无法复制，请从地址栏复制网址。" : "Copy the URL from the address bar instead.")}
+        </p>
+      ) : null}
+      <div className="ml-auto flex items-center gap-0.5">
+        <button type="button" onClick={onSave} className={`${toolButtonClass(true)} mr-1 whitespace-nowrap hover:bg-blue-700`}>
+          <Save size={15} /> {ui("saveLayout")}
         </button>
-        <button type="button" onClick={shareCurrentView} className={toolButtonClass(false)}>
-          {shareCopied ? <Copy size={14} /> : <Share2 size={14} />}
-          <span>{shareCopied ? ui("copied") : ui("share")}</span>
+        <button type="button" title={copyLabel} aria-label={copyLabel} onClick={shareCurrentView} className={toolButtonClass()}>
+          {shareCopied ? <Check size={16} className="text-emerald-700" /> : <Share2 size={15} />}
+          <span className="tool-label">{shareCopied ? ui("copied") : locale === "zh" ? "复制链接" : "Copy link"}</span>
         </button>
-        <button type="button" onClick={onResetLayout} className={toolButtonClass(false)}>
-          <span className="hidden xl:inline">{ui("resetLayout")}</span><span className="xl:hidden">{locale === "zh" ? "布局" : "Layout"}</span>
+        <button type="button" title={ui("resetLayout")} aria-label={ui("resetLayout")} onClick={onResetLayout} className={toolButtonClass()}>
+          <PanelsTopLeft size={16} /> <span className="tool-label">{ui("resetLayout")}</span>
         </button>
       </div>
     </div>

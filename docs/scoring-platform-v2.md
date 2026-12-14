@@ -18,7 +18,7 @@
 `evaluateLayoutBundle(context, ruleSet, targets, revision)` 共享一次路径与环境计算，并同时返回：
 
 - `evaluationResult`：五维十二指标、原始值、状态、输入、warning 和综合分。
-- `environmentLayers`：绿化与日照两个标量网格、通风向量网格，以及用户确认视点后按需追加的 2D 可视性分析。
+- `environmentLayers`：绿化与日照标量网格、通风向量网格和全场可视性网格。Studio 确认视点后以该视点的 2D 视线扇形替换同名可视性图层。
 
 Studio 对布局变化采用约 150ms 防抖和递增 run id；过期任务不能覆盖新布局结果。`public-space` 与 `circulation` 只提供总体评分，不生成空间矩阵。所有空间结果携带 provenance、精度说明和确定性声明。
 
@@ -53,6 +53,8 @@ Studio 对布局变化采用约 150ms 防抖和递增 run id；过期任务不�
 
 - S41 绿化率，权重 0.504，`green_ratio_v2`：绿化面积 / 占地面积，使用 Excel 的分段线性阈值和分值。参数：`gr_low`、`gr_mid`、`gr_high`、`gr_score_low`、`gr_score_mid`、`gr_score_high`。
 - S42 日照条件，权重 0.286，`sunlight_v2`：按配置日期、时段和步长计算确定性太阳位置，在网格采样点对建筑高度图进行遮挡射线判断，按目标日照小时评分。参数：`sl_eval_month_day`、`sl_start_time`、`sl_end_time`、`sl_step_minutes`、`sl_target_hours`、`sl_sample_spacing_m`、`sl_sample_height_m`、`sl_occlusion_mode`、`sl_longitude`、`sl_latitude`、`sl_timezone`。状态为 `estimated`，不是 Ladybug 仿真。
+  - `sunlight-interval-v1` 从每个时间段的起点采样，按该段实际分钟数累计，截止时刻不再单独计时。09:00 至 15:00、步长 30 分钟时，无遮挡上限为 6 小时。若截止时间为 14:45，末段只计 15 分钟，上限为 5.75 小时。
+  - 新评价的 `calculationRevision` 记录此口径。缺少该字段的历史快照保留原值。跨口径对比仅展示布局，重新保存可获得同口径新版本。规则权重和原始参数未变。
 - S43 通风条件，权重 0.139，`wind_v2`：按配置风向和权重计算上风向遮挡与贯通走廊潜力，再加权汇总。参数：`wd_directions`、`wd_direction_weights`、`wd_blockage_weight`、`wd_corridor_weight`、`wd_analysis_height_m`、`wd_method`。状态为 `estimated`，不是 CFD 结果。
 - S44 视觉通透性，权重 0.072，`visual_permeability_v2`：从公共、路径和景观网格发射固定数量的确定性水平射线；建筑终止射线，景观按通透率衰减。参数：`vp_ray_count`、`vp_max_distance_m`、`vp_observer_height_m`、`vp_viewpoint_source`、`vp_landscape_field`。这是 Platform v2 的场地级评分，不是用户创建的 VisibilityProbe。`visibility_probe_v1` 使用用户指定的位置、眼高、朝向、视场角和最大距离执行确定性 2D 简化包络射线采样；坐标为 X 向东、Z 向南，heading 从正北顺时针增加。该结果不是法规级、测绘级或 GLB 三角面级分析。
 

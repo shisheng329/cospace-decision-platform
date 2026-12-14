@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import { defaultSpatialAnalysisParameters } from "@/domain/spatial-analysis";
 import type { CandidateLayout, DesignVersion, SpatialAnalysisState } from "@/domain/design";
 import type { DecisionProposal } from "@/domain/decision";
 import type { LayoutOperationStatus, LayoutTransaction } from "@/domain/layout";
@@ -27,6 +28,8 @@ import {
 import {
   applyLayoutTransaction,
   createLayoutTransaction,
+  invertLayoutTransaction,
+  placementEquals,
   makeLayoutOperationId
 } from "@/engines/layout-operation-engine";
 import { evaluateLayoutBundle } from "@/engines/scoring-engine/platform-v2";
@@ -35,7 +38,7 @@ import { resolveGridSurface } from "@/engines/grid-surface-engine";
 import { LocalStorageAnalysisRepository, LocalStorageDesignRepository } from "@/repositories";
 import type { CoordinatedWorkingCommitResult } from "@/repositories/local-storage/LocalStorageDesignRepository";
 import { buildDecisionContext } from "@/engines/decision-engine/context";
-import { contextualPromptForTransaction, useDecisionAssistantStore } from "./decision-assistant-store";
+import { useDecisionAssistantStore } from "./decision-assistant-store";
 import { recordStudyEvent, recordStudyLayoutTransaction, recordStudyPostAiManualChange, useStudyStore } from "@/features/study/study-store";
 import { closeStudyEvidence, openStudyEvidence } from "@/features/study/study-view-lifecycle";
 import type { AnalysisAuxiliaryVisibility, PrimaryAnalysisLayer } from "@/repositories";
@@ -54,9 +57,9 @@ import {
   refreshRemainingCandidateOptionsActionAsync,
   replaceDecisionCandidateAction,
   replaceDecisionCandidateActionDetailed,
-  restoreDesignVersionAction
+  createRestoreTransaction
 } from "./p0b-actions";
-import { resolveProposalProvenance } from "./agent-runtime-bridge";
+import { getCurrentGoalSetVersion, observeStudioCandidate, revalidateAgent, resolveProposalProvenance } from "./agent-runtime-bridge";
 
 type ContextMenuState =
   | { visible: false }
@@ -108,7 +111,7 @@ type StudioState = {
   historyDepth: number;
   lastOperationStatus: LayoutOperationStatus;
   setInitialLayout: (project: Project, initialPlacedUnits?: PlacedSpaceUnit[], activeLayoutId?: string, workingRevisionId?: string, candidate?: CandidateLayout, nextInstanceNumberBySpaceUnitId?: Record<string, number>, analysisState?: SpatialAnalysisState) => void;
-  setVersionContext: (activeLayoutId: string, workingRevisionId: string, placedUnits?: PlacedSpaceUnit[], nextInstanceNumberBySpaceUnitId?: Record<string, number>) => void;
+  setVersionContext: (activeLayoutId: string, workingRevisionId: string, placedUnits?: PlacedSpaceUnit[], nextInstanceNumberBySpaceUnitId?: Record<string, number>, savedCandidate?: CandidateLayout) => void;
   ensureWorkingRevision: (project: Project) => string | undefined;
   selectSpaceUnit: (spaceUnitId?: string) => void;
   selectPlacedUnit: (placedId?: string) => void;
@@ -169,6 +172,18 @@ type StudioState = {
   isCandidateMutationBlocked: () => boolean;
 };
 
+function hydrateAnalysisState(state: SpatialAnalysisState, layer?: PrimaryAnalysisLayer) {
+  const { visibilityProbes, spatialAnalysisParameters } = structuredClone(state);
+  const visibilityProbe = visibilityProbes.find(probe => probe.id === state.activeProbeId) ?? visibilityProbes[0];
+  const visibilityProbeMode: StudioState["visibilityProbeMode"] = layer === "visibility" && !visibilityProbe ? "selecting" : "idle";
+  return {
+    visibilityProbes, visibilityProbe, activeProbeId: visibilityProbe?.id, spatialAnalysisParameters,
+    canvasInteractionMode: visibilityProbeMode === "selecting" ? "visibility_probe_create" as const : "select" as const,
+    visibilityProbeMode, visibilityProbeDraft: undefined, visibilityPreviewResult: undefined,
+    probeDraftValid: undefined, probeError: undefined
+  };
+}
+
 function resolveProbeDraftStatus(project: Project, placedUnits: PlacedSpaceUnit[], probe: VisibilityProbe): { status: VisibilityProbeStatus; error?: string } {
   const errors = validateVisibilityProbe(project, placedUnits, probe);
   if (errors.length === 0) return { status: "valid" };
@@ -224,10 +239,9 @@ function scheduleEvaluation(project: Project, placedUnits: PlacedSpaceUnit[]) {
       const currentProbe = useStudioStore.getState().visibilityProbe;
       useStudioStore.setState({
         evaluationResult: bundle.evaluationResult,
-        environmentLayers: [
-          ...bundle.environmentLayers,
-          ...(currentProbe ? [analyzeVisibilityProbe(project, placedUnits, currentProbe)] : [])
-        ],
+        environmentLayers: currentProbe
+          ? replaceVisibilityResult(project, placedUnits, currentProbe, bundle.environmentLayers)
+          : bundle.environmentLayers,
         evaluationStatus: bundle.evaluationResult.completion.completedIndicators === 12 && bundle.evaluationResult.overallScore !== null ? "complete" : "partial",
         evaluationError: undefined
       });
@@ -258,7 +272,9 @@ function persistWorkingRevisionAnalysisState(project: Project) {
       spatialAnalysisParameters: state.spatialAnalysisParameters
     }
   });
+  useDecisionAssistantStore.getState().invalidateForLayoutChange();
   useStudioStore.setState({ workingRevisionId: revision.id });
+  refreshGoalWithoutInsight(project);
 }
 
 function persistAnalysisPreferences(project: Project) {
@@ -275,8 +291,8 @@ function persistAnalysisPreferences(project: Project) {
   });
 }
 
-function replaceVisibilityResult(project: Project, placedUnits: PlacedSpaceUnit[], probe?: VisibilityProbe) {
-  const base = useStudioStore.getState().environmentLayers.filter((layer) => layer.layerId !== "visibility");
+function replaceVisibilityResult(project: Project, placedUnits: PlacedSpaceUnit[], probe?: VisibilityProbe, layers = useStudioStore.getState().environmentLayers) {
+  const base = layers.filter((layer) => layer.layerId !== "visibility");
   return probe ? [...base, analyzeVisibilityProbe(project, placedUnits, probe)] : base;
 }
 
@@ -375,8 +391,9 @@ function applyHistoryStep(direction: "undo" | "redo", project: Project) {
   });
   scheduleEvaluation(project, committedPlacedUnits);
   if (operationStep.transaction.operations.some((operation) => operation.kind !== "set-locked")) {
-    triggerDecisionInsight(project, current, committedPlacedUnits, { ...operationStep.transaction, id: `${operationStep.transaction.id}-${direction}` }, beforeState.workingRevisionId, committed.revision.id);
-  }
+    const applied = direction === "undo" ? invertLayoutTransaction(operationStep.transaction) : operationStep.transaction;
+    triggerDecisionInsight(project, current, committedPlacedUnits, { ...applied, id: `${operationStep.transaction.id}-${direction}` }, beforeState.workingRevisionId, committed.revision.id);
+  } else refreshGoalWithoutInsight(project);
   void recordStudyEvent(direction === "undo" ? "layout.undo" : "layout.redo", {
     transactionId: operationStep.transaction.id,
     status: "valid",
@@ -388,7 +405,7 @@ function applyHistoryStep(direction: "undo" | "redo", project: Project) {
 function persistWorkingRevisionAfterOperation(
   project: Project,
   placedUnits: PlacedSpaceUnit[],
-  options: { candidate?: CandidateLayout | null; revisionId?: string } = {}
+  options: { candidate?: CandidateLayout | null; revisionId?: string; restoreVersionId?: string } = {}
 ): CoordinatedWorkingCommitResult {
   const state: StudioState = useStudioStore.getState();
   const repository = new LocalStorageDesignRepository();
@@ -411,6 +428,7 @@ function persistWorkingRevisionAfterOperation(
     projectId: project.id,
     designId: state.activeLayoutId,
     expectedRevisionId: state.workingRevisionId,
+    restoreVersionId: options.restoreVersionId,
     revision,
     nextInstanceNumberBySpaceUnitId: state.nextInstanceNumberBySpaceUnitId,
     draftId: state.activeLayoutId ?? project.id,
@@ -419,10 +437,24 @@ function persistWorkingRevisionAfterOperation(
   });
 }
 
+// Lock and viewpoint edits change the baseline but do not generate an impact message.
+function refreshGoalWithoutInsight(project: Project) {
+  const state = useStudioStore.getState();
+  const revision = state.workingRevisionId;
+  if (!revision || !getCurrentGoalSetVersion()) return;
+  const current = () => useStudioStore.getState().workingRevisionId === revision && useStudioStore.getState().activeLayoutId === state.activeLayoutId;
+  void buildDecisionContext({
+    project, placedUnits: state.placedUnits, workingRevisionId: revision, designId: state.activeLayoutId,
+    selectedPlacementId: state.selectedPlacedId, selectedSpaceUnitId: state.selectedSpaceUnitId,
+    analysisState: { visibilityProbes: state.visibilityProbes, activeProbeId: state.activeProbeId, spatialAnalysisParameters: state.spatialAnalysisParameters }
+  }).then(bundle => revalidateAgent(bundle, current)).catch(error => {
+    if (current() && process.env.NODE_ENV !== "production") console.warn("[studio-goal] revalidation failed", error);
+  });
+}
+
 function triggerDecisionInsight(project: Project, beforePlacedUnits: PlacedSpaceUnit[], afterPlacedUnits: PlacedSpaceUnit[], transaction: LayoutTransaction, beforeRevisionId?: string, sourceRevisionId?: string) {
   const state = useStudioStore.getState();
   const revisionId = sourceRevisionId ?? state.workingRevisionId ?? `working-${project.id}`;
-  useDecisionAssistantStore.getState().setContextualPrompt(transaction.id, contextualPromptForTransaction(transaction));
   void useDecisionAssistantStore.getState().requestInsight(project, {
     beforePlacedUnits,
     afterPlacedUnits,
@@ -448,11 +480,15 @@ function triggerDecisionInsight(project: Project, beforePlacedUnits: PlacedSpace
 function commitTransaction(
   project: Project,
   transaction: LayoutTransaction,
-  selectedPlacedId?: string,
-  selectedSpaceUnitId?: string,
-  candidateOverride?: CandidateLayout,
-  revisionId?: string
+  options: {
+    selectedPlacedId?: string;
+    selectedSpaceUnitId?: string;
+    candidateOverride?: CandidateLayout;
+    revisionId?: string;
+    restoreVersionId?: string;
+  } = {}
 ): LayoutOperationStatus {
+  const { selectedPlacedId, selectedSpaceUnitId, candidateOverride, revisionId, restoreVersionId } = options;
   const beforeState = useStudioStore.getState();
   const before = beforeState.placedUnits;
   if (useStudyStore.getState().transitioning) {
@@ -471,7 +507,9 @@ function commitTransaction(
     source: transaction.source,
     operations: transaction.operations
   }, beforeState.workingRevisionId);
-  const result = applyLayoutTransaction(project, before, transaction);
+  const result = restoreVersionId && transaction.operations.length === 0
+    ? { ok: true as const, placedUnits: before }
+    : applyLayoutTransaction(project, before, transaction);
   if (!result.ok) {
     useStudioStore.setState({ lastOperationStatus: result.status });
     recordStudyLayoutTransaction(transaction, result.status, before, before, beforeState.workingRevisionId);
@@ -488,7 +526,7 @@ function commitTransaction(
   }
   let committed: ReturnType<typeof persistWorkingRevisionAfterOperation>;
   try {
-    committed = persistWorkingRevisionAfterOperation(project, result.placedUnits, { candidate: staleCandidate, revisionId });
+    committed = persistWorkingRevisionAfterOperation(project, result.placedUnits, { candidate: staleCandidate, revisionId, restoreVersionId });
   } catch {
     useStudioStore.setState({ lastOperationStatus: "invalid_transaction" });
     recordStudyLayoutTransaction(transaction, "invalid_transaction", before, before, beforeState.workingRevisionId);
@@ -497,9 +535,19 @@ function commitTransaction(
   const committedPlacedUnits = committed.revision.placedUnits;
   const committedCandidate = staleCandidate === null ? undefined : committed.candidate ?? staleCandidate;
   useDecisionAssistantStore.getState().invalidateForLayoutChange();
-  operationHistory.record(before, committedPlacedUnits, transaction);
-  legacySnapshotHistory.record(before, committedPlacedUnits, transaction);
+  if (transaction.operations.length) {
+    operationHistory.record(before, committedPlacedUnits, transaction);
+    legacySnapshotHistory.record(before, committedPlacedUnits, transaction);
+  }
   useStudioStore.setState({
+    ...(restoreVersionId && committed.revision.analysisState ? {
+      ...hydrateAnalysisState(committed.revision.analysisState, beforeState.activeAnalysisLayer),
+      environmentLayers: [],
+      candidatePreviewOpen: false,
+      candidatePlanningGate: undefined,
+      candidateRefreshRequestId: undefined,
+      candidateRefreshStatus: "idle" as const
+    } : {}),
     placedUnits: committedPlacedUnits,
     candidate: committedCandidate,
     nextInstanceNumberBySpaceUnitId: committed.nextInstanceNumberBySpaceUnitId,
@@ -513,7 +561,7 @@ function commitTransaction(
   scheduleEvaluation(project, committedPlacedUnits);
   if (transaction.operations.some((operation) => operation.kind !== "set-locked")) {
     triggerDecisionInsight(project, before, committedPlacedUnits, transaction, beforeState.workingRevisionId, committed.revision.id);
-  }
+  } else refreshGoalWithoutInsight(project);
   recordStudyLayoutTransaction(transaction, "valid", before, committedPlacedUnits, committed.revision.id);
   return "valid";
 }
@@ -529,7 +577,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   analysisOpacity: 0.55,
   analysisAuxiliary: { grid: true, unitOutlines: true, unitNames: true },
   visibilityProbeMode: "idle",
-  spatialAnalysisParameters: { sunlight: { azimuthDeg: 135, elevationDeg: 42 }, wind: { directionDeg: 315, referenceSpeed: 4 }, visibility: { defaultEyeHeightM: 1.6 } },
+  spatialAnalysisParameters: defaultSpatialAnalysisParameters(),
   visibilityProbes: [],
   environmentLayers: [],
   evaluationStatus: "idle",
@@ -565,25 +613,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
     operationHistory.clear();
     legacySnapshotHistory.clear();
-    useDecisionAssistantStore.getState().invalidateForLayoutChange();
+    useDecisionAssistantStore.getState().enterDesignScope(project.id, activeLayoutId);
     set({
       nextInstanceNumberBySpaceUnitId: hydrated.state.nextBySpaceUnitId,
       placedUnits,
       activeAnalysisLayer: preferences.activeLayer,
       analysisOpacity: preferences.opacity,
       analysisAuxiliary: preferences.auxiliary,
-      visibilityProbe: resolvedAnalysisState.visibilityProbes.find((probe) => probe.id === resolvedAnalysisState.activeProbeId) ?? resolvedAnalysisState.visibilityProbes[0],
-      visibilityProbes: resolvedAnalysisState.visibilityProbes,
-      activeProbeId: resolvedAnalysisState.activeProbeId ?? resolvedAnalysisState.visibilityProbes[0]?.id,
-      visibilityProbeDraft: undefined,
-      visibilityPreviewResult: undefined,
-      probeDraftValid: undefined,
-      visibilityProbeMode: preferences.activeLayer === "visibility" && resolvedAnalysisState.visibilityProbes.length === 0 ? "selecting" : "idle",
-      spatialAnalysisParameters: resolvedAnalysisState.spatialAnalysisParameters,
-      probeError: undefined,
+      ...hydrateAnalysisState(resolvedAnalysisState, preferences.activeLayer),
       selectedPlacedId: undefined,
       selectedSpaceUnitId: undefined,
-      canvasInteractionMode: "select",
       clipboardPlacedUnit: undefined,
       evaluationResult: undefined,
       environmentLayers: [],
@@ -601,11 +640,23 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     });
     scheduleEvaluation(project, placedUnits);
   },
-  setVersionContext: (activeLayoutId, workingRevisionId, placedUnits, nextInstanceNumberBySpaceUnitId) => {
-    // Switching design/revision supersedes any in-flight assistant request;
-    // without invalidation the assistant panel stays busy with no error.
-    useDecisionAssistantStore.getState().invalidateForLayoutChange();
-    set({ activeLayoutId, workingRevisionId, candidatePlanningGate: undefined, candidateRefreshRequestId: undefined, candidateRefreshStatus: "idle", ...(placedUnits ? { placedUnits } : {}), ...(nextInstanceNumberBySpaceUnitId ? { nextInstanceNumberBySpaceUnitId } : {}) });
+  setVersionContext: (activeLayoutId, workingRevisionId, placedUnits, nextInstanceNumberBySpaceUnitId, savedCandidate) => {
+    // A version save can keep the last comparison, never an in-flight request.
+    // Changes to analysis settings already invalidate the source working revision.
+    const current = get();
+    const unchangedSave = current.activeLayoutId === activeLayoutId && current.workingRevisionId
+      && placedUnits && placedUnits.length === current.placedUnits.length
+      && placedUnits.every((unit, i) => placementEquals(unit, current.placedUnits[i])
+        && unit.instanceNumber === current.placedUnits[i].instanceNumber)
+      ? { previousRevisionId: current.workingRevisionId, savedRevisionId: workingRevisionId } : undefined;
+    useDecisionAssistantStore.getState().enterDesignScope(undefined, activeLayoutId, unchangedSave);
+    set({
+      activeLayoutId, workingRevisionId, candidatePlanningGate: undefined,
+      candidateRefreshRequestId: undefined, candidateRefreshStatus: "idle",
+      ...(placedUnits ? { placedUnits } : {}),
+      ...(nextInstanceNumberBySpaceUnitId ? { nextInstanceNumberBySpaceUnitId } : {}),
+      ...(savedCandidate ? { candidate: savedCandidate, candidatePreviewOpen: isActiveCandidate(savedCandidate) } : {})
+    });
   },
   ensureWorkingRevision: (project): string | undefined => {
     if (get().workingRevisionId) return get().workingRevisionId;
@@ -627,7 +678,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   selectSpaceUnit: (spaceUnitId) => set({ selectedSpaceUnitId: spaceUnitId, selectedPlacedId: undefined, canvasInteractionMode: spaceUnitId ? "place_unit" : "select", visibilityProbeDraft: undefined, visibilityProbeMode: "idle", contextMenu: { visible: false } }),
   selectPlacedUnit: (placedId) => set({ selectedPlacedId: placedId, selectedSpaceUnitId: undefined, canvasInteractionMode: "select", visibilityProbeDraft: undefined, visibilityProbeMode: "idle", contextMenu: { visible: false } }),
   setCanvasInteractionMode: (mode) => set({ canvasInteractionMode: mode, selectedSpaceUnitId: mode === "place_unit" ? get().selectedSpaceUnitId : undefined, visibilityProbeDraft: mode === "visibility_probe_edit" ? get().visibilityProbeDraft : undefined, visibilityProbeMode: mode === "visibility_probe_create" ? "selecting" : mode === "visibility_probe_edit" ? "editing" : "idle", contextMenu: { visible: false } }),
-  executeTransaction: (project, transaction, selectedPlacedId, candidate, revisionId) => commitTransaction(project, transaction, selectedPlacedId, undefined, candidate, revisionId),
+  executeTransaction: (project, transaction, selectedPlacedId, candidate, revisionId) => commitTransaction(project, transaction, { selectedPlacedId, candidateOverride: candidate, revisionId }),
   placeSpaceUnit: (project, row, col) => {
     const selectedSpaceUnitId = get().selectedSpaceUnitId;
     const selectedUnit = project.spaceUnits.find((unit) => unit.id === selectedSpaceUnitId);
@@ -645,7 +696,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       id: makeLayoutOperationId("add"),
       kind: "add",
       placement
-    }]), placement.id, selectedSpaceUnitId);
+    }]), { selectedPlacedId: placement.id, selectedSpaceUnitId });
   },
   movePlacedSpaceUnit: (project, placedId, row, col) => {
     const before = get().placedUnits.find((placed) => placed.id === placedId);
@@ -655,7 +706,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       kind: "move",
       before,
       after: { ...before, row, col }
-    }]), placedId);
+    }]), { selectedPlacedId: placedId });
   },
   rotateSelectedSpaceUnit: (project) => {
     const selectedPlacedId = get().selectedPlacedId;
@@ -670,7 +721,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       kind: "rotate",
       before,
       after
-    }]), selectedPlacedId);
+    }]), { selectedPlacedId });
   },
   deleteSelectedSpaceUnit: (project) => {
     const selectedPlacedId = get().selectedPlacedId;
@@ -693,7 +744,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       kind: "set-locked",
       before,
       after: { ...before, locked: !before.locked }
-    }]), selectedPlacedId);
+    }]), { selectedPlacedId });
   },
   copySelectedSpaceUnit: () => {
     const selectedPlacedId = get().selectedPlacedId;
@@ -724,7 +775,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       id: makeLayoutOperationId("add"),
       kind: "add",
       placement: draft
-    }]), draft.id);
+    }]), { selectedPlacedId: draft.id });
   },
   duplicateSelectedSpaceUnit: (project) => {
     get().copySelectedSpaceUnit();
@@ -852,8 +903,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   resumeCandidateReview: () => { if (isActiveCandidate(get().candidate)) set({ candidatePreviewOpen: true, canvasInteractionMode: "candidate_review", selectedSpaceUnitId: undefined, hoveredCandidateOperationId: undefined, focusedCandidateOptionId: undefined }); },
   exitCandidatePreview: () => set({ candidatePreviewOpen: false, canvasInteractionMode: "select", hoveredCandidateOperationId: undefined, focusedCandidateOptionId: undefined }),
   restoreDesignVersion: (project, version) => {
-    set({ candidatePlanningGate: undefined, candidateRefreshRequestId: undefined, candidateRefreshStatus: "idle" });
-    return restoreDesignVersionAction(project, version, get, set);
+    const { activeLayoutId, placedUnits } = get();
+    if (!activeLayoutId || version.designId !== activeLayoutId) return "not_found";
+    return commitTransaction(project, createRestoreTransaction(placedUnits, version), { restoreVersionId: version.id });
   },
   beginCandidatePlanningGate: (assistantOperationId) => {
     const state = get();
@@ -999,6 +1051,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     return Boolean(state.candidatePlanningGate && state.candidate?.id === state.candidatePlanningGate.candidateId);
   }
 }));
+
+useStudioStore.subscribe((state, previous) => {
+  if (state.candidate !== previous.candidate) observeStudioCandidate(state.candidate);
+});
 
 registerCandidatePlanningGateClearer(() => useStudioStore.setState({
   candidatePlanningGate: undefined,

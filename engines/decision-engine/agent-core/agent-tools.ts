@@ -8,12 +8,7 @@ import type {
   DecisionRequestEnvelope
 } from "@/domain/decision";
 import type { DecisionIntent } from "@/domain/decision-assistant";
-import type { GroundedPlanningPreparation } from "../generalized-planner";
-import {
-  analyzeDecisionFeasibility,
-  groundDecisionIntent,
-  type DecisionFeasibility
-} from "../goal-grounder";
+import { prepareGroundedDecisionPlanning, type GroundedPlanningPreparation } from "../generalized-planner";
 import { metricCatalogEntry } from "../metric-catalog";
 import type { DeterministicDecisionPlanner } from "../local-provider";
 
@@ -360,13 +355,11 @@ function defineTools(): ToolDef[] {
       inputSchema: z.object({ snapshot: snapshotSchema, intent: intentSchema, sourceRequirement: z.string() }),
       outputSchema: feasibilitySchema,
       execute: async (input: { snapshot: AgentProjectSnapshot; intent: DecisionIntent; sourceRequirement: string }) => {
-        const grounded = await groundDecisionIntent({
-          intent: input.intent,
-          context: input.snapshot.context,
-          sourceRequirement: input.sourceRequirement
+        const preparation = await prepareGroundedDecisionPlanning({
+          intent: input.intent, context: input.snapshot.context, sourceRequirement: input.sourceRequirement
         });
-        const feasibility: DecisionFeasibility = analyzeDecisionFeasibility(input.snapshot.context, grounded);
-        return { feasible: feasibility.feasible, issues: feasibility.issues, groundedGoalSet: grounded };
+        const { feasibility, goalSet } = preparation;
+        return { feasible: feasibility.feasible, issues: feasibility.issues, groundedGoalSet: goalSet, preparation };
       }
     },
     {

@@ -46,7 +46,7 @@ export function ViewportContainer({ project }: { project: Project }) {
     <div className="relative h-full overscroll-contain" onWheel={(event) => { if (viewMode !== "2d" && viewMode !== "split") { event.preventDefault(); event.stopPropagation(); } }}>
       {content}
       {viewMode === "2d" ? <div className="pointer-events-none absolute inset-0 z-30" data-testid="viewport-bottom-right-overlays">
-        <div className="absolute bottom-12 right-3 flex flex-col items-end gap-2">
+        <div className="absolute bottom-8 right-3 flex flex-col items-end gap-2">
           <ViewportCompass northAngleDeg={project.site.northAngleDeg} />
         </div>
       </div> : null}

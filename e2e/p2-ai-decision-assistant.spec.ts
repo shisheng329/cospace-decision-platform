@@ -48,6 +48,25 @@ test.afterEach(() => {
   expect(modelRequests).toEqual([]);
 });
 
+test("the narrow results panel starts on the first suggestion and keeps the composer accessible", async ({ page }) => {
+  await page.setViewportSize({ width: 588, height: 686 });
+  await page.getByRole("button", { name: /^学习与活动空间/ }).first().click();
+  await page.getByRole("button", { name: "6-6", exact: true }).click();
+  await page.getByRole("button", { name: "6-9", exact: true }).click();
+  await page.getByRole("button", { name: "结束放置" }).click();
+  await page.getByRole("button", { name: "评分与建议" }).click();
+  await submitWithBasicParser(page, "帮我提高场地的视觉通透性。应该怎么做");
+  const first = page.locator("[data-candidate-option-card]").first();
+  await expect(first).toBeVisible({ timeout: 30_000 });
+  await expect(first).toBeInViewport({ ratio: 0.95 });
+  await expect(page.getByRole("button", { name: "放弃这些方案" })).not.toBeInViewport();
+  await expect(page.getByTestId("decision-generate")).toBeInViewport({ ratio: 0.95 });
+  await page.getByTestId("decision-requirement").fill("你能帮我做什么？");
+  await page.getByTestId("decision-generate").click();
+  await expect(page.getByTestId("assistant-response-answer")).toBeInViewport();
+  await expect(page.getByTestId("candidate-review")).toHaveCount(1);
+});
+
 test("generates a deterministic local proposal and enters Candidate review directly", async ({ page }) => {
   await submitWithBasicParser(page, "提高中央区域绿化");
   await expect(page.getByTestId("candidate-review")).toBeVisible({ timeout: 30_000 });

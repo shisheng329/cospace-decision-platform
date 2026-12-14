@@ -126,6 +126,58 @@ describe("AgentHostRuntime", () => {
     expect(runtime.getCurrent()?.version).toBe(1);
   });
 
+  it("A/D/I keeps constraints across turns and revalidates the authoritative revision before continuing", async () => {
+    const host = new AgentHostRuntime(deterministicDeps());
+    host.activate(scope);
+    const context = decisionContextFixture();
+    const input = { message: "提高开敞度", response: openRatioIntent(), context, contextFingerprint: "fp-1" };
+    await host.commitAssistantLifecycleTurn({ ...input, turnId: "new" });
+    const response = intent([]);
+    if (response.type !== "intent") throw new Error("expected intent");
+    response.intent.forbiddenOperations = ["remove"];
+    response.intent.maxOverallScoreDecrease = 2;
+    await host.commitAssistantLifecycleTurn({ ...input, turnId: "refine", message: "不要删除，最多降两分", response });
+    expect(host.planningIntent()).toMatchObject({
+      goals: [{ metricId: "target-open-cell-ratio" }], forbiddenOperations: ["remove"], maxOverallScoreDecrease: 2
+    });
+    host.getMemory()?.add({ kind: "planning_outcome", scope: "session", value: { feasible: true },
+      provenance: { source: "local_engine" }, observedRevisionId: context.workingRevisionId, observedFingerprint: "fp-1" });
+    const updated = { context: { ...context, workingRevisionId: "accepted" }, contextFingerprint: "fp-2" };
+    await host.revalidate(updated);
+    expect(host.getMemory()?.list().find(item => item.kind === "planning_outcome")?.status).toBe("stale");
+    expect(host.getCurrent()).toMatchObject({ transition: "system_revalidate", version: 3, baselineRevisionId: "accepted" });
+    await host.revalidate(updated);
+    expect(host.getCurrent()?.version).toBe(3);
+    await host.commitAssistantLifecycleTurn({ ...input, ...updated, turnId: "continue", message: "继续" });
+    expect(host.getCurrent()).toMatchObject({ transition: "continue", version: 4 });
+    expect(host.planningIntent()?.forbiddenOperations).toEqual(["remove"]);
+  });
+
+  it("E discards an in-flight turn after a scope switch without writing events into the next session", async () => {
+    const host = new AgentHostRuntime(deterministicDeps());
+    host.activate(scope);
+    const pending = host.commitAssistantLifecycleTurn({
+      turnId: "old", message: "优化", response: openRatioIntent(), context: decisionContextFixture(), contextFingerprint: "fp-1"
+    });
+    host.activate({ ...scope, designId: "new" });
+    await expect(pending).resolves.toMatchObject({ status: "no_session" });
+    expect(host.getCurrent()).toBeUndefined();
+    expect(host.getEventLog()?.list().map(event => event.eventType)).toEqual(["session_opened"]);
+  });
+
+  it("cannot commit a superseded request even within the same session", async () => {
+    const host = new AgentHostRuntime(deterministicDeps());
+    host.activate(scope);
+    let active = true;
+    const pending = host.commitAssistantLifecycleTurn({
+      turnId: "old", message: "优化", response: openRatioIntent(), context: decisionContextFixture(),
+      contextFingerprint: "fp-1", isCurrent: () => active
+    });
+    active = false;
+    await expect(pending).resolves.toMatchObject({ status: "rejected" });
+    expect(host.getCurrent()).toBeUndefined();
+  });
+
   it("performs deterministic whole-goal cancel via canonical command regardless of UI", async () => {
     const runtime = new AgentHostRuntime(deterministicDeps());
     runtime.activate(scope);

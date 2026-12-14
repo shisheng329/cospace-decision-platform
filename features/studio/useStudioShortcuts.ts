@@ -18,7 +18,7 @@ export function useStudioShortcuts(project: Project) {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.repeat || isEditableShortcutTarget(event.target)) return;
+      if (event.repeat || isEditableShortcutTarget(event.target) || document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) return;
       const command = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
 

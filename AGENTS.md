@@ -4,7 +4,11 @@ These rules apply to this repository. Follow them before making code changes.
 
 ## Read First
 
-- Read `PROJECT_CONTEXT.md`, `TODO.md`, `README.md`, and `开发记录.md` before non-trivial work.
+- Consult the documents that govern the change:
+  - Architecture and ownership: `PROJECT_CONTEXT.md`.
+  - Current scope and priorities: `TODO.md`.
+  - Setup and commands: `README.md`.
+  - Historical decisions and regressions: `开发记录.md`.
 - Check `git status -sb` before editing. Do not revert or overwrite user changes.
 - Use npm for this project. Keep `dev:cospace` in `package.json`.
 
@@ -47,13 +51,12 @@ These rules apply to this repository. Follow them before making code changes.
 
 ## Checks
 
-- Before significant edits, run or inspect:
-  - `git status -sb`
-  - `npm run typecheck`
-  - `npm run fallow:audit`
-- After edits, run:
-  - `npm run quality`
-  - `npm run build` separately with a hard timeout.
+- Select checks for the risks introduced by the change. Reuse passing results when their inputs are unchanged.
+  - Documentation only: check the diff and any affected links.
+  - Local UI or logic: check the affected behavior and run relevant tests.
+  - Types or dependencies: run `npm run typecheck` or `npm run fallow:audit` as applicable.
+  - Cross-layer, build-sensitive, or release changes: run `npm run quality` and a separate `npm run build` with a hard timeout.
+- Also run checks required by the active OpenSpec change.
 - `npm run build` must not run while `npm run dev` or `npm run dev:cospace` is also writing `.next`.
 - If build appears stuck at `Creating an optimized production build ...`, stop it quickly and inspect SWC/native-load errors instead of waiting indefinitely.
 - Use Node `22.23.1` for verification. The portable Node path used in this workspace is `C:\tmp\codex-node-22\node-v22.23.1-win-x64`.

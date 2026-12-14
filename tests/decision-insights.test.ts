@@ -33,6 +33,8 @@ describe("DecisionInsight generation", () => {
     const insights = generateDecisionInsights({ before: bundle(60), after: bundle(58), transaction });
     expect(insights).toHaveLength(1);
     expect(insights[0].severity).toBe("warning");
+    const tiny = generateDecisionInsights({ before: bundle(60), after: bundle(59.998), transaction });
+    expect(tiny[0].description).toContain("基本不变");
     expect(insights[0].relatedPlacementIds).toEqual(["p1"]);
     expect(insights[0].evidence.some((item) => item.label === "综合表现变化")).toBe(true);
   });

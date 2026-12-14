@@ -43,9 +43,11 @@ export type AgentCommitTurnInput = {
   contextFingerprint: string;
   metricAliases?: readonly string[];
   requestId?: string;
+  isCurrent?: () => boolean;
 };
 
 export type AgentEndGoalInput = {
+  isCurrent?: () => boolean;
   context: DecisionContext;
   contextFingerprint: string;
 };
@@ -58,7 +60,6 @@ export type AgentEndGoalResult =
 function defaultDeps(): Required<AgentHostRuntimeDeps> {
   let turnSeq = 0;
   let goalSetSeq = 0;
-  let versionSeq = 0;
   let memorySeq = 0;
   const randomId = () =>
     typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -68,7 +69,7 @@ function defaultDeps(): Required<AgentHostRuntimeDeps> {
     now: () => new Date().toISOString(),
     createSessionId: randomId,
     createGoalSetId: () => `goal-set-${++goalSetSeq}`,
-    createGoalSetVersionId: () => `goal-set-version-${++versionSeq}`,
+    createGoalSetVersionId: () => `goal-set-version-${randomId()}`,
     createTurnId: () => `agent-turn-${++turnSeq}`,
     createMemoryId: () => `memory-${++memorySeq}`
   };
@@ -153,34 +154,99 @@ export class AgentHostRuntime {
     return closed;
   }
 
+  planningIntent() {
+    return this.goalManager?.planningIntent();
+  }
+
+  private observeBaseline(input: AgentEndGoalInput) {
+    this.memory?.revalidate({
+      revisionId: input.context.workingRevisionId,
+      fingerprint: input.contextFingerprint,
+      displayCodes: input.context.placements.flatMap(placement => placement.displayCode ? [placement.displayCode] : []),
+      currentGoalSetVersionId: this.getCurrent()?.versionId
+    });
+  }
+
+  private recordVersion(version: AgentGoalSetVersion, input: AgentEndGoalInput) {
+    this.committedTurnIds.add(version.sourceTurnId);
+    this.observeBaseline(input);
+    if (!version.goals.some(goal => goal.status !== "cancelled" && goal.status !== "superseded")) return;
+    const reference = {
+      scope: "session" as const,
+      observedRevisionId: version.baselineRevisionId,
+      observedFingerprint: version.baselineFingerprint,
+      value: { goalSetVersionId: version.versionId },
+      provenance: { source: "local_engine" as const, turnId: version.sourceTurnId }
+    };
+    this.memory?.add({ ...reference, kind: "goal_reference" });
+    if (version.constraints.some(constraint => constraint.status === "active")) {
+      this.memory?.add({ ...reference, kind: "constraint" });
+    }
+  }
+
+  async revalidate(input: AgentEndGoalInput): Promise<AgentHostCommitResult> {
+    if (!this.session || !this.goalManager || !this.eventLog) return { status: "no_session" };
+    if (input.isCurrent && !input.isCurrent()) return { status: "unchanged" };
+    this.observeBaseline(input);
+    const current = this.getCurrent();
+    if (!current || !current.goals.some(goal => goal.status !== "cancelled" && goal.status !== "superseded")
+      || (current.baselineRevisionId === input.context.workingRevisionId && current.baselineFingerprint === input.contextFingerprint)) {
+      return { status: "unchanged" };
+    }
+    const proposal: AgentTransitionProposal = {
+      transition: "system_revalidate", sourceTurnId: this.deps.createTurnId(),
+      baselineRevisionId: input.context.workingRevisionId, baselineFingerprint: input.contextFingerprint
+    };
+    const manager = this.goalManager;
+    const scope = sessionToActionScope(this.session);
+    this.eventLog.recordTransitionProposed(scope, proposal);
+    const result = await manager.applyTransition({
+      ...input, proposal, expectedCurrentVersionId: current.versionId,
+      sourceRequirement: current.groundedGoalSet?.sourceRequirement ?? "",
+      isCurrent: () => this.goalManager === manager && (input.isCurrent?.() ?? true)
+    });
+    if (this.goalManager !== manager) return { status: "no_session" };
+    if (result.status === "committed") {
+      this.recordVersion(result.version, input);
+      this.eventLog.recordTransitionValidated(scope, result.version);
+    }
+    return result;
+  }
+
   async commitAssistantLifecycleTurn(input: AgentCommitTurnInput): Promise<AgentHostCommitResult> {
     if (this.committedTurnIds.has(input.turnId)) return { status: "unchanged" };
     if (!this.session || !this.goalManager || !this.eventLog) return { status: "no_session" };
 
+    const manager = this.goalManager;
     const proposal = deriveAgentTransitionProposal({
       message: input.message,
       response: input.response,
-      hasActiveGoalSet: this.goalManager.getCurrent() !== undefined,
+      hasActiveGoalSet: Boolean(this.getCurrent()?.goals.some(goal => goal.status !== "cancelled" && goal.status !== "superseded")),
       metricAliases: input.metricAliases,
       sourceTurnId: input.turnId,
       baselineRevisionId: input.context.workingRevisionId,
       baselineFingerprint: input.contextFingerprint
     });
     if (!proposal) return { status: "no_transition" };
+    // An explicit edit of one object may be valid without defining a long-lived metric goal.
+    if (input.response.type === "intent" && !input.response.intent.goals.length && proposal.transition === "new"
+      && ["add", "move", "rotate", "remove"].includes(input.response.intent.mode)) return { status: "no_transition" };
 
     const scope = sessionToActionScope(this.session);
     this.eventLog.recordTransitionProposed(scope, proposal);
     const result = await this.goalManager.applyTransition({
       proposal,
-      expectedCurrentVersionId: this.goalManager.getCurrent()?.versionId,
+      expectedCurrentVersionId: manager.getCurrent()?.versionId,
+      isCurrent: () => this.goalManager === manager && (input.isCurrent?.() ?? true),
       context: input.context,
       contextFingerprint: input.contextFingerprint,
       sourceRequirement: input.message,
       validatedIntent: input.response.type === "intent" ? input.response.intent : undefined
     });
 
+    if (this.goalManager !== manager) return { status: "no_session" };
     if (result.status === "committed") {
-      this.committedTurnIds.add(input.turnId);
+      this.recordVersion(result.version, input);
       this.eventLog.recordTransitionValidated(scope, result.version);
     }
     return result;
@@ -188,7 +254,8 @@ export class AgentHostRuntime {
 
   async endCurrentGoal(input: AgentEndGoalInput): Promise<AgentEndGoalResult> {
     if (!this.session || !this.goalManager || !this.eventLog) return { status: "no_session" };
-    const current = this.goalManager.getCurrent();
+    const manager = this.goalManager;
+    const current = manager.getCurrent();
     if (!current) return { status: "rejected", code: "no_active_goal_set", message: "No active GoalSet exists." };
 
     const proposal: AgentTransitionProposal = {
@@ -204,12 +271,14 @@ export class AgentHostRuntime {
       expectedCurrentVersionId: current.versionId,
       context: input.context,
       contextFingerprint: input.contextFingerprint,
+      isCurrent: () => this.goalManager === manager && (input.isCurrent?.() ?? true),
       // Canonical whole-goal lifecycle command, independent of UI locale.
       sourceRequirement: "结束当前目标",
       validatedIntent: undefined
     });
+    if (this.goalManager !== manager) return { status: "no_session" };
     if (result.status === "committed") {
-      this.committedTurnIds.add(proposal.sourceTurnId);
+      this.recordVersion(result.version, input);
       this.eventLog.recordTransitionValidated(scope, result.version);
       return { status: "committed", version: result.version };
     }

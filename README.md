@@ -1,197 +1,141 @@
-# CoSpace Decision Platform Prototype 0.1
+# CoSpace · 参与式空间决策平台
 
-CoSpace Decision Platform 是一个面向参与式空间决策的可配置前端原型。平台围绕 `Project` 组织数据和流程，支持从模板创建项目、配置空间单元、在 Studio 中摆放方案、查看 mock 评分与 mock 模拟反馈，并将方案保存到浏览器本地。
+**学生社区中央有一块空地。放一处社交空间，还是留给户外学习？**
 
-当前版本是 Prototype 0.1。DTwin Student Community 是第一个内置 mixed research-data 模板，不是平台唯一支持场景。
+CoSpace 让学生、设计者和项目组织者在同一张场地平面图上讨论这个问题。参与者可以摆放建筑和景观，转到三维视角观察空间关系，再用日照、视线和服务可达性等指标解释自己的选择。每个方案都可以保存，方便并排比较两个版本，查看一处调整带来了哪些变化。
 
-## 项目功能
+[设计案例](#设计案例) · [空间分析](#空间分析) · [方案比较](#方案比较) · [本地运行](#本地运行) · [开发指南](#开发指南)
 
-- 模板库：展示内置项目模板和空白模板占位。
-- 项目管理：展示内置 mock 项目和项目入口。
-- Studio 共创工作台：在网格上摆放 `SpaceUnit`，查看放置状态。
-- 空间单元库：按类别和关键词浏览可用 `SpaceUnit`。
-- 放置校验：检查越界、阻塞格、碰撞和项目数量限制。
-- 评分反馈：基于 mock scoring engine 生成五维评分结果。
-- 模拟图层反馈：基于 mock simulation engine 生成图层分数。
-- 方案保存：填写昵称后保存到 `localStorage`。
-- 方案库：读取浏览器本地保存的方案。
-- Unit Builder、评分规则、模拟规则、成员与设置页面：当前为初版；Unit Builder 可在浏览器本地保存基础单元组合草稿。
+![CoSpace 三维工作台，中央是学生社区建筑群，左侧为可布置的空间单元，右侧为五维评分与智能助手](docs/images/cospace/studio-3d.jpg)
 
-## 技术栈
+*DTwin 学生社区工作台。建筑和景观来自项目的三维模型库，图中布局是为演示搭建的方案。点击截图可查看原图。*
 
-- Next.js
-- React
-- TypeScript
-- Tailwind CSS
-- Zustand
-- Recharts
-- lucide-react
-- Three.js GLB 模型预览
-- JSON mixed research-data 与 mock 规则数据
-- localStorage
-- npm
+> **版本说明**　下文截图和连续对话来自 [P3 开发分支](https://github.com/shisheng329/cospace-decision-platform/tree/codex/feat-p3-personal-spatial-decision-agent-core)。默认分支 `main` 已提供布局编辑、空间分析和本地候选审阅。体验图中的新版界面、连续追问和版本对比，请按[本地运行](#本地运行)中的命令启动 P3。
 
-## 本地运行方式
+## 设计案例
 
-当前项目使用 npm。
+### 一块空地，两种用途
+
+内置案例位于武汉理工大学南湖校区卓越社区前。场地长 **216 米**、宽 **156 米**，划分为 **18 列 × 13 行**，每格边长 12 米。道路和限制区占用 66 格。下面从一个已放置 57 个空间单元的方案出发，看看调整如何发生。
+
+在工作台右下角输入 **“提高中央区域绿化”**。助手在当前布局上找到两个可行位置。点击「查看调整」，平面图用青色框标出候选落点。此时可以在两套建议之间切换，正式方案仍有 57 个单元。
+
+![中央区域绿化候选预览，青色方格位于 A2 右侧，助手面板列出方案 A 与方案 B](docs/images/cospace/candidate.jpg)
+
+| 候选 | 在哪里调整 | 新增用途 | 中央区域绿化率预估 |
+| --- | --- | --- | ---: |
+| A | 第 6 行第 7 列，A2 右侧 | 社交与综合空间 | 7.9% → **9.1%** |
+| B | 第 7 行第 10 列，S8 与 A3 之间 | 学习与知识共享空间 | 7.9% → **8.9%** |
+
+如果优先提高区域绿化率，A 比 B 多出 **0.2 个百分点**。如果参与者更需要户外学习场所，B 也值得保留讨论。本次选择 A，点击「采用此方案」后，原来的预览格变成了 **J1**，场地内共有 58 个单元。
+
+### 绿化改善了，视线呢？
+
+采用后可以直接问 **“那现在好点了吗？”**，再问 **“那视觉通透性呢？”**。助手会围绕刚才新增 J1 的操作，切换到新指标。继续问 **“它提高了多少？”**，这次的结果是下降了 0.13 分。
+
+![采用方案 A 后，J1 出现在 A2 右侧，右下角对话显示视觉通透性与综合评分的前后变化](docs/images/cospace/follow-up.jpg)
+
+| 全场评分 | 调整前 | 调整后 | 变化 |
+| --- | ---: | ---: | ---: |
+| 绿化率 | 46.75 | 47.12 | +0.37 分 |
+| 视觉通透性 | 18.73 | 18.60 | −0.13 分 |
+| **综合评分** | **85.08** | **85.28** | **+0.20 分** |
+
+这里有两种读数。**9.1%** 指中央区域的预计绿化面积占比，**47.12 分** 指全场绿化率按项目阈值换算后的得分。综合分上升的同时，视觉通透性略有下降。下一步可以在受影响的路径上放置观察点，检查具体遮挡，再决定保留或撤销。
+
+本例使用 P3 的本地基础解析和项目评分引擎。数字来自这一次演示布局，实际结果随单元位置、数量和项目规则变化。
+
+## 空间分析
+
+### 从单元组合到场地布局
+
+在 **Unit Builder** 中，可以把建筑和景观基础单元拼成一个可复用的空间单元。下图将两栋高度不同的建筑和一块景观组合在一起。中间网格确定相对位置，右侧同步预览体量，完成后可将组合保存到当前浏览器。
+
+![单元组合工具，左侧为基础单元，中间是六乘六的组合网格，右侧显示两栋建筑及一块景观](docs/images/cospace/unit-builder.jpg)
+
+进入 **Studio** 后，选取空间单元并点击空地放置。系统检查场地边界、禁放格、单元碰撞和数量限制。可以锁定要保留的建筑，再移动或旋转周围单元。2D 适合核对占地和道路，3D 与轴测视图便于观察高度和间距，分屏模式可以同时查看平面与模型。
+
+### 从全场分布到一个人的视角
+
+| 日照分布 | 视线分析 |
+| --- | --- |
+| ![日照图层，用色阶显示建筑周围日照差异](docs/images/cospace/sunlight.jpg) | ![二维视点向北展开，扇形区域标出可见范围及遮挡](docs/images/cospace/visibility.jpg) |
+| 按设定的日期和时段估算各网格的日照。比较楼栋南北两侧，可以发现遮挡集中在哪里。 | 在平面图选择站位，设置眼高、朝向、视场角和距离，观察从这个位置能看见哪些区域。 |
+
+也可以切换到**绿化率**图层查看绿地分布，或在**风环境**图层检查主导风向与上风向遮挡。日照和风环境采用简化估算，适合方案初期比较。二维视点描述单个位置的可见范围，全场视觉通透性则综合多个公共空间和路径上的采样结果。
+
+### 五个维度如何评价同一张图
+
+| 维度 | 设计讨论中的问题 | 指标 |
+| --- | --- | --- |
+| 功能合理性 | 从宿舍走到常用服务点方便吗？ | 功能覆盖率、服务可达性 |
+| 空间效率 | 用地是否充分，主要路线会在哪里交叉？ | 空间利用率、动线交叉率 |
+| 社会互动性 | 公共活动有多少空间，能容纳多少人？ | 公共开放空间比例、社区活动承载力 |
+| 环境品质 | 建筑布局如何影响绿化、阳光、风和视线？ | 绿化率、日照条件、通风条件、视觉通透性 |
+| 美学与文化适配性 | 建筑形式是否丰富，校园文化元素如何分布？ | 建筑形式丰富度、校园文化符号密度 |
+
+工作台用条形图或雷达图展示维度得分。展开某个维度可以检查组成指标和权重。平台区分完整、估算、数据不足和无效状态，缺失的指标会给出原因。详见 [12 项指标的公式、权重与缺失处理](docs/scoring-platform-v2.md)。
+
+## 方案比较
+
+填写昵称并保存第一版后，可以继续编辑同一方案。在方案库选择两个版本，先看左右平面图里的单元变化，再对照下方评分表。下图记录了另一次布局编辑。两个版本的综合分按一位小数显示均为 85.1，但右图在南侧增加了一个学习与活动空间 **A9**，单元总数由 57 变为 58。
+
+![方案库并排显示林荫学园的两个版本，南侧地块的单元不同，下方按维度列出评分差值](docs/images/cospace/versions.jpg)
+
+- **继续编辑**会把选定方案带回工作台。恢复历史版本时，系统会新增一条版本记录，方便回看原来的选择。
+- **参与方式**以单人编辑、现场讨论和方案比较为主。多人实时协作仍在规划中。
+- **存储范围**为当前浏览器和访问地址。刷新或切换方案会结束当前助手会话，已保存的版本可从方案库重新打开。清除站点数据会移除本地记录。
+
+## 本地运行
+
+使用 **Node.js 22.23.1** 和 **npm**。以下命令会下载图示版本并启动开发服务。
 
 ```bash
-npm install
-npm run dev
+git clone --branch codex/feat-p3-personal-spatial-decision-agent-core https://github.com/shisheng329/cospace-decision-platform.git
+cd cospace-decision-platform
+npm ci
+npm run dev:cospace
 ```
 
-打开：
+打开 [首页](http://localhost:3001) 选择「开始设计」，或直接进入 [DTwin 工作台](http://localhost:3001/projects/dtwin-student-community/studio)。运行默认分支时，在 `main` 下执行相同的安装和启动命令即可。
 
-```text
-http://localhost:3000
-```
+**第一次体验**可以先放一栋「学习与活动空间」，旋转后查看评分，再保存一个版本。接着试着增加绿化，预览建议后再采用。P3 在语言服务不可用时提供「使用基础解析」选项，仅对当前轮生效。新浏览器从空场地开始，截图中的「林荫学园」是手动搭建的本地示例。
 
-常用命令：
+## 开发指南
 
-```bash
-npm run dev
-npm run typecheck
-npm run lint
-npm test
-npm run build
-```
+CoSpace 以 `Project` 组织场地、空间单元、规则和方案。DTwin 学生社区是首个内置模板。项目使用 Next.js、React 和 TypeScript，Zustand 管理工作台状态，Three.js 渲染 GLB 模型，Recharts 绘制评分图表。
 
-说明：
+| 从哪里开始 | 负责什么 |
+| --- | --- |
+| [项目模板](data/templates/dtwin-student-community/) · [数据导入](docs/data-import.md) | 场地、网格、基础单元、组合关系与项目规则 |
+| [领域类型](domain/) · [数据访问](repositories/) | 项目和方案的数据结构、JSON 读取及浏览器本地存储 |
+| [计算引擎](engines/) · [评分实现](engines/scoring-engine/platform-v2/) | 放置校验、路径计算、环境分析、候选生成与评价 |
+| [路由](app/) · [工作台](features/studio/) | 页面入口、画布交互、图层、候选审阅与版本操作 |
+| [单元及组件测试](tests/) · [浏览器测试](e2e/) | 验证计算规则、界面交互和完整操作流程 |
 
-- `npm run typecheck` 执行 `tsc --noEmit --incremental false`。
-- `npm run lint` 使用 ESLint flat config 检查正式源码。
-- `npm test` 先执行 typecheck，再执行 Vitest 单元测试。
-- `npm run build` 必须使用硬超时验证；如卡在 Next SWC production build 阶段，不要长时间等待。
-- 当前已使用 portable Node 22.23.1 完成 fresh install 和 production build 验证；`.node-version` 固定为 `22.23.1`。
+<details>
+<summary><strong>常用命令与构建注意事项</strong></summary>
 
-## Node 22 构建环境
+| 命令 | 用途 |
+| --- | --- |
+| `npm run dev` | 在默认开发端口启动 Next.js |
+| `npm run dev:cospace` | 在 3001 端口启动工作台 |
+| `npm run typecheck` / `npm run lint` | 分别执行类型检查与 ESLint |
+| `npm test` | 运行类型检查、单元及接口测试和组件测试 |
+| `npm run quality` | 运行类型检查、静态检查、单元及组件测试和 Fallow 审计 |
+| `npm run test:e2e` | 使用 Chromium 验证浏览器流程，首次运行前执行 `npx playwright install chromium` |
+| `npm run build` | 执行生产构建，先停止写入同一 `.next` 目录的开发服务 |
 
-当前推荐使用 Node 22.23.1。若不修改全局 Node，可使用 portable Node：
+构建应设置超时。Windows 下如出现 SWC 原生模块加载错误，请检查 Node 版本和架构，并用 `npm ci --include=optional` 重新安装依赖。部署流程见[部署说明](docs/deployment.md)。
 
-```powershell
-$env:PATH = "C:\tmp\codex-node-22\node-v22.23.1-win-x64;$env:PATH"
-node -v
-npm install --include=optional
-npm run build
-```
+</details>
 
-如果再次出现 `next-swc.win32-x64-msvc.node is not a valid Win32 application`，优先清理并重新安装 `node_modules`，不要长时间等待 build。
+<details>
+<summary><strong>页面入口与扩展约定</strong></summary>
 
-## 主要路由
+- 项目入口包括 `/templates`、`/projects`、`/projects/new` 和 `/projects/[projectId]`。
+- 在项目路径后追加 `/studio`、`/units`、`/builder`、`/rules`、`/sim` 或 `/gallery` 进入对应模块。成员与项目设置位于 `/members` 和 `/settings`。
+- 单个方案详情位于 `/design/[designId]`，帮助页位于 `/docs`。
+- 新功能和跨层变更遵循 [OpenSpec](openspec/) 流程。开发前请阅读[项目上下文](PROJECT_CONTEXT.md)、[任务清单](TODO.md)和[开发记录](开发记录.md)。评分、模拟和几何规则由引擎层维护。
 
-- `/`
-- `/templates`
-- `/projects`
-- `/projects/new`
-- `/projects/dtwin-student-community`
-- `/projects/dtwin-student-community/studio`
-- `/projects/dtwin-student-community/units`
-- `/projects/dtwin-student-community/builder`
-- `/projects/dtwin-student-community/rules`
-- `/projects/dtwin-student-community/sim`
-- `/projects/dtwin-student-community/gallery`
-- `/projects/dtwin-student-community/members`
-- `/projects/dtwin-student-community/settings`
-- `/design/[designId]`
-- `/docs`
-
-## 项目目录结构
-
-```text
-app/                    Next.js App Router 路由入口
-components/             共享布局和 UI 组件
-data/templates/         内置 mock 项目模板数据
-docs/                   设计系统、交互说明、部署说明
-domain/                 核心 TypeScript 类型
-engines/                geometry、formula、scoring、simulation 逻辑
-features/               页面级功能模块
-public/placeholders/    占位图片和 SVG
-repositories/           JSON 和 localStorage 数据访问层
-tests/                  测试说明，正式测试待补充
-docs/data-import.md      未来真实数据导入边界说明
-```
-
-## 核心概念
-
-- `Project`：平台核心对象，包含场地、网格、空间单元、规则、参与配置和方案。
-- `ProjectTemplate`：项目模板元信息。
-- `BaseUnit`：基础空间单元。
-- `SpaceUnit`：Studio 中可摆放的空间单元。
-- `PlacedSpaceUnit`：已经放在网格上的空间单元实例。
-- `DesignLayout`：用户保存的方案。
-- `ScoringRuleSet`：评分规则集。
-- `SimulationRuleSet`：模拟规则集。
-
-## 数据边界
-
-所有 DTwin 内置数据位于：
-
-```text
-data/templates/dtwin-student-community/
-```
-
-项目、场地、网格、空间单元与 public/assets/dtwin/ 中的 GLB/PNG 均为导入的 research-data，因此项目声明为 mixed / research-data。评分和模拟规则仍为 mock，不能当作真实设计、真实调查或真实仿真结果。数据导入边界见 docs/data-import.md。
-
-## OpenSpec 工作流
-
-openspec/ 保存平台基线和未来变更规格。对于新功能、明显行为变更或跨层重构，先使用 /opsx:explore 澄清，再使用 /opsx:propose <change-id> 创建规格、设计和任务；实现并验证后使用 /opsx:archive 归档。既有仓库规则仍以 AGENTS.md 为准。
-
-Prototype 0.1 暂不包含：
-
-- Supabase
-- 登录
-- 真实上传
-- 实时协作
-- Docker
-- 高精度 CFD
-
-## 当前开发状态
-
-Prototype 0.1 已形成可读的模块化前端结构，主要页面、Studio 工作流、mock 数据、repository 层和 engine 层已经具备初版实现。
-
-当前仍存在以下已知问题：
-
-- `npm run build` 曾卡在 Next SWC 原生模块加载，根因是本地 `@next/swc-win32-x64-msvc` 二进制安装产物损坏或不完整；已通过 Node 22.23.1 fresh install 修复并验证 build。
-- `wendang/` 已移出源码目录，`npm run typecheck` 不再被参考原型文件阻断。
-- 已建立最小单元测试、lint 脚本和 localStorage 坏 JSON 防护。
-- UI 中英文切换入口尚未形成完整 i18n 方案。
-- 部分页面仍是占位或 mock 初版。
-
-## 后续计划
-
-- 保持 Node 22.23.1 作为当前推荐构建环境；如重新安装依赖，确保 optional dependencies 正常安装。
-- 继续完善中英文切换和 UI 文案一致性。
-- 继续优化首页、Studio 左侧栏和图层开关布局。
-- 在最小测试集基础上继续增加更多边界测试。
-- 在用户确认后，再考虑真实后端、登录、真实上传和更高精度模拟。
-
-## GitHub 和 Vercel
-
-部署说明见：
-
-```text
-docs/deployment.md
-```
-
-初次私有 GitHub 仓库建议命名为：
-
-```text
-cospace-decision-platform
-```
-
-计划中的基线标签：
-
-```text
-prototype-0.1-baseline
-```
-
-## 注意事项
-
-- 不要把 mock 数据当成真实数据。
-- 不要把评分或模拟算法硬写进 UI 组件。
-- 不要让参考资料或原型草稿进入正式构建和类型检查。
-- 不要随意改变 `Project` 作为核心抽象的设定。
-- 继续开发前建议先阅读 `PROJECT_CONTEXT.md`、`TODO.md` 和 `开发记录.md`。
-
-
-
+</details>
